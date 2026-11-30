@@ -1,0 +1,11 @@
+---
+title: "New notebook"
+format:
+  html:
+    page-layout: full
+    fig-align: center
+---
+
+# Chapter 1 — draft
+
+The prose being written around the results: interpretation, argument, caveats, the story the chapter tells. No new figures are made here; the draft cites the ones in `results`.

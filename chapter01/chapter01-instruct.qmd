@@ -1,0 +1,11 @@
+---
+title: "New notebook"
+format:
+  html:
+    page-layout: full
+    fig-align: center
+---
+
+# Chapter 1 — instructions
+
+The specification. What the agent must do for this chapter: which data, which figures, which conventions, what is out of scope. Written before the work and kept short enough to be read in one sitting — a spec, not a manual.

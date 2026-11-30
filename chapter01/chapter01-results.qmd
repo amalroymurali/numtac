@@ -1,0 +1,11 @@
+---
+title: "New notebook"
+format:
+  html:
+    page-layout: full
+    fig-align: center
+---
+
+# Chapter 1 — results
+
+What came out of the runs. Figures, tables, measured numbers — each one pointing at the file in `plots/` it is shown as and the dump in `data/` it was drawn from. No interpretation: this is the record of the output.

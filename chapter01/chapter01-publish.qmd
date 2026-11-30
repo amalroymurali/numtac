@@ -1,0 +1,11 @@
+---
+title: "New notebook"
+format:
+  html:
+    page-layout: full
+    fig-align: center
+---
+
+# Chapter 1 — publish
+
+The assembled chapter: the draft prose with the results placed in it, in reading order, as a reader would meet it. This is the version that is read straight through, not worked in.

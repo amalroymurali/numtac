@@ -1,0 +1,11 @@
+---
+title: "New notebook"
+format:
+  html:
+    page-layout: full
+    fig-align: center
+---
+
+# Chapter 1 — present
+
+The presentation-ready version: the same content reduced to what fits on slides or a handout, with the figures that carry the argument and the sentences that say why they matter.
