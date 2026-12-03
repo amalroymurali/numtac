@@ -1,0 +1,47 @@
+{
+  "root": "/Users/roymurali/Desktop/ARM_Projects/NumTacStudio/numtac-app/samples/demo-study",
+  "name": "demo-study",
+  "chapters": [
+    {
+      "id": "chapter-01",
+      "ordinal": 1,
+      "path": "/Users/roymurali/Desktop/ARM_Projects/NumTacStudio/numtac-app/samples/demo-study/chapter-01",
+      "title": "Turbulent channel flow — friction Reynolds sweep",
+      "status": {
+        "state": "valid"
+      }
+    },
+    {
+      "id": "chapter-02",
+      "ordinal": 2,
+      "path": "/Users/roymurali/Desktop/ARM_Projects/NumTacStudio/numtac-app/samples/demo-study/chapter-02",
+      "title": "Solver convergence study",
+      "status": {
+        "state": "valid"
+      }
+    },
+    {
+      "id": "chapter-03",
+      "ordinal": 3,
+      "path": "/Users/roymurali/Desktop/ARM_Projects/NumTacStudio/numtac-app/samples/demo-study/chapter-03",
+      "title": null,
+      "status": {
+        "state": "invalid",
+        "violations": [
+          {
+            "path": "plots",
+            "kind": "missingDir",
+            "detail": "required folder is missing"
+          },
+          {
+            "path": "README.txt",
+            "kind": "unexpectedEntry",
+            "detail": "chapter roots are closed: a file is not one of the six files or three folders"
+          }
+        ]
+      }
+    }
+  ],
+  "warnings": [],
+  "scannedAtMs": 1796311904418
+}

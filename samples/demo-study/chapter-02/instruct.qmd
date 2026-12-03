@@ -1,0 +1,19 @@
+---
+title: "Solver convergence study"
+---
+
+## Problem
+
+Establish the mesh and time-step sensitivity of the baseline solver before any
+production run is attempted.
+
+## Specification
+
+- Three meshes, refinement ratio 1.5, same physical time window.
+- Report the observed order of accuracy against the analytic solution.
+- Acceptance: order of accuracy within 10 % of the scheme's nominal order.
+
+## Deliverables
+
+- Convergence table and a log-log error plot in `results.qmd`.
+- The exact commands used, appended to `workbench.qmd` by the backend.

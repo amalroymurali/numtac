@@ -1,0 +1,102 @@
+# NumTacStudio
+
+A local macOS desktop application for managing long-running, Quarto-based
+computational scientific studies.
+
+Built to the *Complete Builder Agent Instruction Set* (`../NumTacStudio/Welcome.md`).
+That document is authoritative; this README only records the state of the build.
+
+> **Why `numtac-app/` and not `numtacstudio/`?** The folder next to this one is
+> the Obsidian vault `NumTacStudio`. macOS APFS is case-insensitive by default,
+> so a sibling named `numtacstudio` resolves to the *same* directory as the
+> vault. `numtac-app` avoids the collision.
+
+## Status
+
+| Phase | Scope | State |
+| ----- | ----- | ----- |
+| 0 | Tauri v2 + Svelte 5 skeleton, three-pane shell, study root picker, strict chapter discovery | **complete** |
+| 1 | Read-only studio: CodeMirror 6, live preview, preview server | not started |
+| 2 | Lossless editing, `fs_guard` writes, append-only workbench | not started |
+| 3 | Figure provenance validation | not started |
+| 4 | Decisions table, signing, agent gate | not started |
+| 5 | Draft / publish / present stages | not started |
+| 6 | Hardening and packaging | not started |
+
+## Stack (locked)
+
+- Tauri v2 (Rust backend, system WebView)
+- Svelte 5 + Vite (TypeScript, strict)
+- CodeMirror 6 (phase 1), KaTeX (phase 1)
+- axum/warp preview server inside the Tauri backend (phase 1)
+- `notify` filesystem watching (phase 1)
+- HMAC-SHA256 decision signatures inside `workbench.qmd` (phase 4)
+
+## Requirements
+
+- macOS 11 or newer, Xcode Command Line Tools
+- Rust stable (`~/.cargo/bin` on `PATH`)
+- Node 20+ and npm
+
+This machine needed a one-time setup:
+
+```sh
+brew install node rustup
+rustup toolchain install stable --profile minimal
+rustup default stable
+# Homebrew's rustup does not create the ~/.cargo/bin shims, so:
+ln -sf ~/.rustup/toolchains/stable-aarch64-apple-darwin/bin/{cargo,rustc,rustdoc,rustfmt} ~/.cargo/bin/
+```
+
+Add `export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$PATH"` to `~/.zshrc`
+so the terminal finds `cargo`.
+
+## Run
+
+```sh
+npm install
+npm run tauri dev      # dev window with HMR
+npm run tauri build    # release bundle: src-tauri/target/release/bundle/macos/NumTacStudio.app
+```
+
+Open `samples/demo-study` to see chapter discovery: two legal chapters and one
+deliberately broken chapter that the backend refuses to open.
+
+## Tests
+
+```sh
+cd src-tauri && cargo test     # fs_guard schema rules + chapter_index discovery
+npm run check                  # svelte-check, strict TypeScript
+```
+
+## Layout
+
+```
+numtacstudio/
+├── src/                       # Svelte 5 frontend (thin reactive view)
+│   ├── App.svelte
+│   └── lib/
+│       ├── api.ts             # typed bridge to the Rust commands
+│       ├── study.svelte.ts    # runes-based study store
+│       └── components/
+├── src-tauri/                 # Rust backend — all filesystem access lives here
+│   └── src/
+│       ├── fs_guard.rs        # closed chapter schema
+│       ├── chapter_index.rs   # study discovery + validation
+│       └── commands.rs        # Tauri command surface
+├── samples/demo-study/        # fixture study (2 valid chapters + 1 invalid)
+├── docs/
+└── tools/make_icon.py         # regenerates assets/icon-source.png
+```
+
+## Invariants already enforced
+
+1. **Closed chapter schema** — `fs_guard::validate_chapter_schema` accepts
+   exactly six `.qmd` files and exactly three folders; every deviation is
+   reported, and the chapter is marked invalid instead of being opened.
+2. **No hidden state** — the app only reads the study tree; nothing is written
+   anywhere in phase 0.
+
+Invariants 2–5 of the instruction set (append-only workbench, provenance,
+byte-identical round-trip) are scheduled for phases 2–3 and are not yet
+implemented; nothing in the current build may claim otherwise.

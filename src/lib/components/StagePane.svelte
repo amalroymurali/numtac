@@ -1,0 +1,169 @@
+<script lang="ts">
+  import type { Violation } from '../api'
+  import { STAGE_LABELS, study } from '../study.svelte'
+
+  let chapter = $derived(study.selected)
+  let violations = $derived(
+    chapter && chapter.status.state === 'invalid' ? chapter.status.violations : [],
+  )
+
+  const KIND_LABELS: Record<Violation['kind'], string> = {
+    missingFile: 'missing file',
+    missingDir: 'missing folder',
+    unexpectedEntry: 'unexpected entry',
+    wrongType: 'wrong type',
+    unreadable: 'unreadable',
+  }
+
+  /** Phase 0 has no editors yet: the stage surfaces are placeholders. */
+  let placeholder = $derived(
+    chapter ? `${STAGE_LABELS[study.stage]} stage — workspace arrives in a later phase.` : '',
+  )
+</script>
+
+<section class="stage">
+  {#if !study.index}
+    <div class="empty">
+      <h2>Open a study root</h2>
+      <p>
+        A study root contains <code>chapter-*</code> folders, each holding exactly six
+        <code>.qmd</code> files and the <code>code/</code>, <code>data/</code> and
+        <code>plots/</code> folders.
+      </p>
+      <p class="muted">Use <kbd>⌘O</kbd> or the button in the toolbar.</p>
+    </div>
+  {:else if !chapter}
+    <div class="empty">
+      <h2>No chapter selected</h2>
+      <p class="muted">Pick a chapter in the left pane.</p>
+    </div>
+  {:else if violations.length > 0}
+    <div class="violations">
+      <header>
+        <h2>Schema violation — chapter blocked</h2>
+        <p>
+          <code>{chapter.id}</code> does not match the closed chapter schema. The backend
+          refuses to open it until the folder is fixed on disk.
+        </p>
+      </header>
+      <ul>
+        {#each violations as violation (violation.path + violation.kind)}
+          <li>
+            <span class="kind">{KIND_LABELS[violation.kind]}</span>
+            <code class="path">{violation.path}</code>
+            <span class="detail">{violation.detail}</span>
+          </li>
+        {/each}
+      </ul>
+    </div>
+  {:else}
+    <div class="empty">
+      <h2>{chapter.title ?? chapter.id}</h2>
+      <p class="muted">{placeholder}</p>
+    </div>
+  {/if}
+</section>
+
+<style>
+  .stage {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+  }
+
+  .empty {
+    margin: auto;
+    max-width: 34rem;
+    padding: 2rem;
+    text-align: center;
+  }
+
+  .empty h2 {
+    margin: 0 0 0.6rem;
+    font-size: 1.05rem;
+    font-weight: 600;
+  }
+
+  .empty p {
+    margin: 0.35rem 0;
+    font-size: 0.86rem;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+
+  code {
+    font-family: var(--mono);
+    font-size: 0.82em;
+    padding: 0.08em 0.32em;
+    border-radius: 3px;
+    background: var(--code-bg);
+  }
+
+  kbd {
+    font-family: var(--mono);
+    font-size: 0.8em;
+    padding: 0.1em 0.35em;
+    border: 1px solid var(--border-strong);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    background: var(--panel);
+  }
+
+  .violations {
+    margin: 1.5rem auto;
+    padding: 0 1.5rem;
+    max-width: 52rem;
+    width: 100%;
+  }
+
+  .violations header h2 {
+    margin: 0 0 0.4rem;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--danger);
+  }
+
+  .violations header p {
+    margin: 0 0 1rem;
+    font-size: 0.85rem;
+    line-height: 1.55;
+    color: var(--muted);
+  }
+
+  .violations ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .violations li {
+    display: grid;
+    grid-template-columns: 9.5rem 1fr;
+    gap: 0.25rem 0.75rem;
+    padding: 0.6rem 0.85rem;
+    font-size: 0.82rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .violations li:last-child {
+    border-bottom: none;
+  }
+
+  .kind {
+    color: var(--danger);
+    font-weight: 600;
+  }
+
+  .path {
+    justify-self: start;
+  }
+
+  .detail {
+    grid-column: 2;
+    color: var(--muted);
+  }
+</style>

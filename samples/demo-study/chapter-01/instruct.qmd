@@ -1,0 +1,20 @@
+---
+title: "Turbulent channel flow — friction Reynolds sweep"
+subtitle: "Demo chapter for NumTacStudio phase 0"
+---
+
+## Problem
+
+Quantify how the mean velocity profile of a turbulent channel flow departs
+from the logarithmic law as the friction Reynolds number is varied.
+
+## Specification
+
+- `Re_tau` in {180, 395, 590, 1000}, one run per value.
+- Statistics accumulated over at least 20 flow-through times.
+- Reference data: Moser, Kim & Mansour (1999) for `Re_tau = 180` and `590`.
+
+## Deliverables
+
+- `results.qmd` — one figure per `Re_tau`, each naming its data dump.
+- `draft.qmd` — the chapter text.
