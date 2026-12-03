@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
+use crate::error::{AppError, AppResult};
 use crate::fs_guard::{self, Violation, SITE_DIR};
 
 /// How much of `instruct.qmd` is inspected when looking for a `title:`.
@@ -49,41 +50,25 @@ pub enum ChapterStatus {
     Invalid { violations: Vec<Violation> },
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StudyError {
-    pub code: &'static str,
-    pub message: String,
-}
-
-impl StudyError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-        }
-    }
-}
-
 /// Opens a study root and indexes every chapter folder it contains.
-pub fn open_study(root: &str) -> Result<StudyIndex, StudyError> {
+pub fn open_study(root: &str) -> AppResult<StudyIndex> {
     let requested = PathBuf::from(root);
 
     if !requested.exists() {
-        return Err(StudyError::new(
+        return Err(AppError::new(
             "notFound",
             format!("Study root does not exist: {}", requested.display()),
         ));
     }
     if !requested.is_dir() {
-        return Err(StudyError::new(
+        return Err(AppError::new(
             "notADirectory",
             format!("Study root is not a folder: {}", requested.display()),
         ));
     }
 
     let root = requested.canonicalize().map_err(|err| {
-        StudyError::new(
+        AppError::new(
             "io",
             format!("Cannot resolve {}: {err}", requested.display()),
         )
@@ -93,12 +78,12 @@ pub fn open_study(root: &str) -> Result<StudyIndex, StudyError> {
     let mut candidates: Vec<(String, PathBuf)> = Vec::new();
 
     let read_dir = fs::read_dir(&root).map_err(|err| {
-        StudyError::new("io", format!("Cannot list {}: {err}", root.display()))
+        AppError::new("io", format!("Cannot list {}: {err}", root.display()))
     })?;
 
     for entry in read_dir {
         let entry = entry.map_err(|err| {
-            StudyError::new("io", format!("Cannot read an entry of {}: {err}", root.display()))
+            AppError::new("io", format!("Cannot read an entry of {}: {err}", root.display()))
         })?;
         let name = entry.file_name().to_string_lossy().into_owned();
 

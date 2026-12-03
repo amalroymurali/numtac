@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Violation } from '../api'
-  import { STAGE_LABELS, study } from '../study.svelte'
+  import { study } from '../study.svelte'
+  import StageWorkspace from './StageWorkspace.svelte'
 
   let chapter = $derived(study.selected)
   let violations = $derived(
@@ -14,11 +15,6 @@
     wrongType: 'wrong type',
     unreadable: 'unreadable',
   }
-
-  /** Phase 0 has no editors yet: the stage surfaces are placeholders. */
-  let placeholder = $derived(
-    chapter ? `${STAGE_LABELS[study.stage]} stage — workspace arrives in a later phase.` : '',
-  )
 </script>
 
 <section class="stage">
@@ -57,10 +53,7 @@
       </ul>
     </div>
   {:else}
-    <div class="empty">
-      <h2>{chapter.title ?? chapter.id}</h2>
-      <p class="muted">{placeholder}</p>
-    </div>
+    <StageWorkspace {chapter} stage={study.stage} />
   {/if}
 </section>
 
@@ -68,8 +61,9 @@
   .stage {
     flex: 1;
     min-height: 0;
-    overflow-y: auto;
     display: flex;
+    flex-direction: column;
+    overflow: hidden;
   }
 
   .empty {
@@ -115,6 +109,7 @@
     padding: 0 1.5rem;
     max-width: 52rem;
     width: 100%;
+    overflow-y: auto;
   }
 
   .violations header h2 {

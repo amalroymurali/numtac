@@ -16,7 +16,7 @@ That document is authoritative; this README only records the state of the build.
 | Phase | Scope | State |
 | ----- | ----- | ----- |
 | 0 | Tauri v2 + Svelte 5 skeleton, three-pane shell, study root picker, strict chapter discovery | **complete** |
-| 1 | Read-only studio: CodeMirror 6, live preview, preview server | not started |
+| 1 | Read-only studio: CodeMirror 6, live preview, preview server | **complete** |
 | 2 | Lossless editing, `fs_guard` writes, append-only workbench | not started |
 | 3 | Figure provenance validation | not started |
 | 4 | Decisions table, signing, agent gate | not started |
@@ -27,9 +27,9 @@ That document is authoritative; this README only records the state of the build.
 
 - Tauri v2 (Rust backend, system WebView)
 - Svelte 5 + Vite (TypeScript, strict)
-- CodeMirror 6 (phase 1), KaTeX (phase 1)
-- axum/warp preview server inside the Tauri backend (phase 1)
-- `notify` filesystem watching (phase 1)
+- CodeMirror 6 + KaTeX (in use)
+- axum preview server inside the Tauri backend (in use)
+- `notify` filesystem watching (phase 2)
 - HMAC-SHA256 decision signatures inside `workbench.qmd` (phase 4)
 
 ## Requirements
@@ -87,11 +87,15 @@ numtacstudio/
 │   └── lib/
 │       ├── api.ts             # typed bridge to the Rust commands
 │       ├── study.svelte.ts    # runes-based study store
+│       ├── docs.svelte.ts     # per-chapter/per-stage document cache
+│       ├── editor/            # CodeMirror 6 Quarto decorations + theme
+│       ├── markdown/          # markdown-it + KaTeX + callouts + sanitising
 │       └── components/
 ├── src-tauri/                 # Rust backend — all filesystem access lives here
 │   └── src/
-│       ├── fs_guard.rs        # closed chapter schema
+│       ├── fs_guard.rs        # closed chapter schema + stage-file reads
 │       ├── chapter_index.rs   # study discovery + validation
+│       ├── preview_server.rs  # loopback axum server for plots/
 │       └── commands.rs        # Tauri command surface
 ├── samples/demo-study/        # fixture study (2 valid chapters + 1 invalid)
 ├── docs/
@@ -104,7 +108,10 @@ numtacstudio/
    exactly six `.qmd` files and exactly three folders; every deviation is
    reported, and the chapter is marked invalid instead of being opened.
 2. **No hidden state** — the app only reads the study tree; nothing is written
-   anywhere in phase 0.
+   anywhere. The preview is a pure function of the buffer.
+3. **Plot server confinement** — the loopback server only serves files that
+   canonicalise inside `<chapter>/plots`; traversal, absolute paths and escaping
+   symlinks are refused.
 
 Invariants 2–5 of the instruction set (append-only workbench, provenance,
 byte-identical round-trip) are scheduled for phases 2–3 and are not yet

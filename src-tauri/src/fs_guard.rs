@@ -12,6 +12,8 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use crate::error::{AppError, AppResult};
+
 /// The six files every chapter root must contain — and nothing else.
 pub const CHAPTER_FILES: [&str; 6] = [
     "instruct.qmd",
@@ -169,6 +171,86 @@ pub fn validate_chapter_schema(chapter: &Path) -> Result<(), Vec<Violation>> {
     }
 }
 
+/// The six stage names, in canonical order (parallel to [`CHAPTER_FILES`]).
+pub const STAGES: [&str; 6] = [
+    "instruct",
+    "workbench",
+    "results",
+    "draft",
+    "publish",
+    "present",
+];
+
+/// Maps a stage name to its file name, e.g. `draft` → `draft.qmd`.
+pub fn stage_file_name(stage: &str) -> Option<&'static str> {
+    STAGES
+        .iter()
+        .position(|candidate| *candidate == stage)
+        .map(|index| CHAPTER_FILES[index])
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageFile {
+    pub path: String,
+    pub stage: String,
+    pub text: String,
+    /// Size in bytes on disk (equal to `text.len()` for valid UTF-8).
+    pub bytes: usize,
+    pub modified_at_ms: u64,
+}
+
+/// Reads one of the six stage files of a chapter. Read-only.
+///
+/// The file name comes from the closed schema, never from caller input, so no
+/// traversal is possible. The chapter folder is canonicalised first and the
+/// file must be a regular file inside it. Non-UTF-8 files are refused rather
+/// than lossily converted: a later lossless save must never corrupt bytes.
+pub fn read_stage_file(chapter: &Path, stage: &str) -> AppResult<StageFile> {
+    let file_name = stage_file_name(stage)
+        .ok_or_else(|| AppError::new("unknownStage", format!("unknown stage: {stage}")))?;
+
+    if !chapter.is_dir() {
+        return Err(AppError::new(
+            "notADirectory",
+            format!("chapter is not a folder: {}", chapter.display()),
+        ));
+    }
+
+    let chapter = chapter.canonicalize().map_err(|err| {
+        AppError::new("io", format!("cannot resolve {}: {err}", chapter.display()))
+    })?;
+
+    let path = chapter.join(file_name);
+    let metadata = fs::metadata(&path)
+        .map_err(|_| AppError::new("notFound", format!("{} does not exist", path.display())))?;
+    if !metadata.is_file() {
+        return Err(AppError::new(
+            "wrongType",
+            format!("{} is not a regular file", path.display()),
+        ));
+    }
+
+    let bytes = fs::read(&path)
+        .map_err(|err| AppError::new("io", format!("cannot read {}: {err}", path.display())))?;
+    let text = String::from_utf8(bytes).map_err(|_| {
+        AppError::new("notUtf8", format!("{} is not valid UTF-8", path.display()))
+    })?;
+
+    Ok(StageFile {
+        stage: stage.to_string(),
+        path: path.display().to_string(),
+        bytes: text.len(),
+        modified_at_ms: metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|elapsed| elapsed.as_millis() as u64)
+            .unwrap_or(0),
+        text,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,5 +343,60 @@ mod tests {
         for name in ["notes.txt", "data.csv", "instruct.qmd.bak", "_site", "Code"] {
             assert!(!is_allowed_chapter_entry(name), "{name} should be rejected");
         }
+    }
+
+    #[test]
+    fn stage_names_match_the_six_files() {
+        for (index, stage) in STAGES.iter().enumerate() {
+            assert_eq!(stage_file_name(stage), Some(CHAPTER_FILES[index]));
+        }
+        assert_eq!(stage_file_name("notes"), None);
+    }
+
+    #[test]
+    fn reads_a_stage_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path(), "chapter-01");
+        fs::write(
+            chapter.join("draft.qmd"),
+            "---\ntitle: x\n---\n\nHello **world**\n",
+        )
+        .unwrap();
+
+        let file = read_stage_file(&chapter, "draft").unwrap();
+        assert_eq!(file.stage, "draft");
+        assert!(file.text.contains("Hello **world**"));
+        assert_eq!(file.bytes, file.text.len());
+        assert!(file.path.ends_with("draft.qmd"));
+        assert!(file.modified_at_ms > 0);
+    }
+
+    #[test]
+    fn rejects_unknown_stages_and_missing_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path(), "chapter-01");
+
+        assert_eq!(
+            read_stage_file(&chapter, "notes").unwrap_err().code,
+            "unknownStage"
+        );
+
+        fs::remove_file(chapter.join("present.qmd")).unwrap();
+        assert_eq!(
+            read_stage_file(&chapter, "present").unwrap_err().code,
+            "notFound"
+        );
+    }
+
+    #[test]
+    fn refuses_non_utf8_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path(), "chapter-01");
+        fs::write(chapter.join("results.qmd"), [0xff, 0xfe, 0x00]).unwrap();
+
+        assert_eq!(
+            read_stage_file(&chapter, "results").unwrap_err().code,
+            "notUtf8"
+        );
     }
 }

@@ -1,3 +1,11 @@
-# results
+---
+title: "Results — turbulent channel flow"
+---
 
-Placeholder — Phase 0 does not edit content yet.
+## Velocity profiles
+
+![Mean velocity profile at $Re_\tau = 180$, computed from `data/re180-profile.csv`.](plots/velocity-profile.html){#fig-profile}
+
+The buffer layer shows the expected overshoot relative to the log law; the
+deviation above $y^+ \approx 400$ is within the sampling uncertainty of the
+reference data.

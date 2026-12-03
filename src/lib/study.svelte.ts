@@ -4,40 +4,29 @@
 // can read `study.index` / `study.selectedId` directly and stay in sync.
 
 import {
-  isStudyError,
   openStudy,
   pickStudyRoot,
+  startPreviewServer,
   type ChapterEntry,
   type StudyIndex,
 } from './api'
+import { docs } from './docs.svelte'
+import { describeError } from './errors'
+import { STAGES, STAGE_LABELS, type Stage } from './stages'
 
-/** The six fixed stages of a chapter, in canonical order. */
-export const STAGES = [
-  'instruct',
-  'workbench',
-  'results',
-  'draft',
-  'publish',
-  'present',
-] as const
-
-export type Stage = (typeof STAGES)[number]
-
-export const STAGE_LABELS: Record<Stage, string> = {
-  instruct: 'Instruct',
-  workbench: 'Workbench',
-  results: 'Results',
-  draft: 'Draft',
-  publish: 'Publish',
-  present: 'Present',
-}
+export { STAGES, STAGE_LABELS }
+export type { Stage }
 
 class StudyStore {
   index = $state<StudyIndex | null>(null)
   selectedId = $state<string | null>(null)
   stage = $state<Stage>('instruct')
+  /** Which view the right pane shows; kept across chapter/stage switches. */
+  rightPane = $state<'preview' | 'plots'>('preview')
   busy = $state(false)
   error = $state<string | null>(null)
+  /** Loopback base URL of the plot server, once started. */
+  previewBaseUrl = $state<string | null>(null)
 
   get selected(): ChapterEntry | null {
     if (!this.index || !this.selectedId) return null
@@ -58,7 +47,7 @@ class StudyStore {
       const root = await pickStudyRoot()
       if (root) await this.load(root)
     } catch (cause) {
-      this.error = describe(cause)
+      this.error = describeError(cause)
     }
   }
 
@@ -68,6 +57,7 @@ class StudyStore {
     try {
       const index = await openStudy(root)
       this.index = index
+      docs.clear()
       const keep = index.chapters.some((c) => c.id === this.selectedId)
       if (!keep) {
         this.selectedId =
@@ -75,16 +65,18 @@ class StudyStore {
           index.chapters[0]?.id ??
           null
       }
+      await this.startPreview(index)
     } catch (cause) {
       this.index = null
       this.selectedId = null
-      this.error = describe(cause)
+      this.previewBaseUrl = null
+      this.error = describeError(cause)
     } finally {
       this.busy = false
     }
   }
 
-  /** Re-validates the currently open study (no filesystem watching yet). */
+  /** Re-validates the currently open study and drops cached stage files. */
   async reload(): Promise<void> {
     if (this.index) await this.load(this.index.root)
   }
@@ -96,12 +88,21 @@ class StudyStore {
   setStage(stage: Stage): void {
     this.stage = stage
   }
+
+  setRightPane(pane: 'preview' | 'plots'): void {
+    this.rightPane = pane
+  }
+
+  private async startPreview(index: StudyIndex): Promise<void> {
+    try {
+      const info = await startPreviewServer(index.root)
+      this.previewBaseUrl = info.baseUrl
+    } catch (cause) {
+      // The plots pane degrades to a message; the studio itself still works.
+      this.previewBaseUrl = null
+      console.warn('preview server unavailable:', describeError(cause))
+    }
+  }
 }
 
 export const study = new StudyStore()
-
-function describe(cause: unknown): string {
-  if (isStudyError(cause)) return `${cause.message} (${cause.code})`
-  if (cause instanceof Error) return cause.message
-  return String(cause)
-}

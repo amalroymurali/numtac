@@ -1,0 +1,412 @@
+//! `preview_server` — a loopback HTTP server for chapter `plots/` assets.
+//!
+//! Instruction Set §2/§5: a Rust (axum) server inside the Tauri backend serves
+//! interactive plot HTML to an `<iframe>`. It must never expose anything
+//! outside `<study>/<chapter>/plots`, so every request is canonicalised and
+//! checked against that folder before a byte is read.
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::UNIX_EPOCH;
+
+use axum::{
+    extract::{Path as AxumPath, State},
+    http::{header, HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+    routing::get,
+    Router,
+};
+use serde::Serialize;
+use tokio::sync::oneshot;
+
+use crate::error::{AppError, AppResult};
+
+/// Tauri-managed state: at most one preview server per app instance.
+#[derive(Default)]
+pub struct PreviewServer {
+    running: Mutex<Option<Running>>,
+}
+
+struct Running {
+    port: u16,
+    root: PathBuf,
+    shutdown: Option<oneshot::Sender<()>>,
+}
+
+struct ServerState {
+    root: PathBuf,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewInfo {
+    pub port: u16,
+    /// e.g. `http://127.0.0.1:51234`
+    pub base_url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlotEntry {
+    /// Path relative to `plots/`, with forward slashes.
+    pub name: String,
+    pub bytes: u64,
+    pub modified_at_ms: u64,
+}
+
+fn base_url(port: u16) -> String {
+    format!("http://127.0.0.1:{port}")
+}
+
+impl PreviewServer {
+    /// Starts (or reuses) the server for `root` on an ephemeral loopback port.
+    pub async fn start(&self, root: &Path) -> AppResult<PreviewInfo> {
+        let root = root.canonicalize().map_err(|err| {
+            AppError::new("io", format!("cannot resolve {}: {err}", root.display()))
+        })?;
+
+        {
+            let guard = self
+                .running
+                .lock()
+                .map_err(|_| AppError::new("internal", "preview server lock poisoned"))?;
+            if let Some(running) = guard.as_ref() {
+                if running.root == root {
+                    return Ok(PreviewInfo {
+                        port: running.port,
+                        base_url: base_url(running.port),
+                    });
+                }
+            }
+        }
+
+        let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .await
+            .map_err(|err| AppError::new("io", format!("cannot bind preview server: {err}")))?;
+        let port = listener
+            .local_addr()
+            .map_err(|err| {
+                AppError::new("io", format!("cannot read preview server address: {err}"))
+            })?
+            .port();
+
+        let (shutdown, signal) = oneshot::channel::<()>();
+        let served_root = root.clone();
+        tauri::async_runtime::spawn(async move {
+            let stopped = serve(listener, served_root, async move {
+                let _ = signal.await;
+            })
+            .await;
+            if let Err(err) = stopped {
+                eprintln!("NumTacStudio preview server stopped: {err}");
+            }
+        });
+
+        let mut guard = self
+            .running
+            .lock()
+            .map_err(|_| AppError::new("internal", "preview server lock poisoned"))?;
+        let previous = guard.replace(Running {
+            port,
+            root,
+            shutdown: Some(shutdown),
+        });
+        drop(guard);
+
+        if let Some(mut previous) = previous {
+            if let Some(sender) = previous.shutdown.take() {
+                let _ = sender.send(());
+            }
+        }
+
+        Ok(PreviewInfo {
+            port,
+            base_url: base_url(port),
+        })
+    }
+
+    pub fn stop(&self) -> AppResult<()> {
+        let mut guard = self
+            .running
+            .lock()
+            .map_err(|_| AppError::new("internal", "preview server lock poisoned"))?;
+        if let Some(mut running) = guard.take() {
+            if let Some(sender) = running.shutdown.take() {
+                let _ = sender.send(());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn current(&self) -> Option<PreviewInfo> {
+        let guard = self.running.lock().ok()?;
+        let running = guard.as_ref()?;
+        Some(PreviewInfo {
+            port: running.port,
+            base_url: base_url(running.port),
+        })
+    }
+}
+
+/// Serves `root` on an already-bound listener until `shutdown` resolves.
+///
+/// Split out from [`PreviewServer::start`] so the HTTP surface can be tested
+/// without a Tauri runtime.
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    root: PathBuf,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    let app = Router::new()
+        .route("/health", get(health))
+        .route("/plots/{chapter}/{*path}", get(plot))
+        .with_state(Arc::new(ServerState { root }));
+
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown)
+        .await
+}
+
+async fn health() -> &'static str {
+    "ok"
+}
+
+async fn plot(
+    State(state): State<Arc<ServerState>>,
+    AxumPath((chapter, path)): AxumPath<(String, String)>,
+) -> Response {
+    let file = match resolve_plot(&state.root, &chapter, &path) {
+        Ok(file) => file,
+        Err(status) => return status.into_response(),
+    };
+
+    match tokio::fs::read(&file).await {
+        Ok(bytes) => {
+            let mut response = bytes.into_response();
+            let headers = response.headers_mut();
+            headers.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static(content_type(&file)),
+            );
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            headers.insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            );
+            response
+        }
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            format!("cannot read plot: {err}"),
+        )
+            .into_response(),
+    }
+}
+
+/// Resolves `<root>/<chapter>/plots/<path>` and proves it stays inside that
+/// plots folder. Symlinks are followed by `canonicalize`, then the resolved
+/// path is checked, so a link cannot smuggle a file in from elsewhere.
+pub fn resolve_plot(root: &Path, chapter: &str, relative: &str) -> Result<PathBuf, StatusCode> {
+    if !is_safe_segment(chapter) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let plots = root.join(chapter).join("plots");
+    let plots = plots.canonicalize().map_err(|_| StatusCode::NOT_FOUND)?;
+
+    let candidate = plots.join(relative);
+    let candidate = candidate.canonicalize().map_err(|_| StatusCode::NOT_FOUND)?;
+
+    if !candidate.starts_with(&plots) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if !candidate.is_file() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(candidate)
+}
+
+fn is_safe_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment != "."
+        && segment != ".."
+        && !segment.contains('/')
+        && !segment.contains('\\')
+        && !segment.contains('\0')
+}
+
+fn content_type(path: &Path) -> &'static str {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.to_ascii_lowercase());
+
+    match extension.as_deref() {
+        Some("html") | Some("htm") => "text/html; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("js") | Some("mjs") => "text/javascript; charset=utf-8",
+        Some("json") => "application/json",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("pdf") => "application/pdf",
+        Some("csv") => "text/csv; charset=utf-8",
+        Some("woff2") => "font/woff2",
+        Some("woff") => "font/woff",
+        Some("txt") | Some("md") => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Lists every regular file under `<chapter>/plots`, recursively (depth 3).
+pub fn list_plots(chapter: &Path) -> AppResult<Vec<PlotEntry>> {
+    let plots = chapter.join("plots");
+    let plots = plots.canonicalize().map_err(|_| {
+        AppError::new("notFound", format!("{} does not exist", plots.display()))
+    })?;
+
+    let mut entries = Vec::new();
+    walk(&plots, &plots, 0, &mut entries)?;
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(entries)
+}
+
+fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<PlotEntry>) -> AppResult<()> {
+    if depth > 3 {
+        return Ok(());
+    }
+
+    let entries = std::fs::read_dir(dir)
+        .map_err(|err| AppError::new("io", format!("cannot list {}: {err}", dir.display())))?;
+
+    for entry in entries {
+        let entry =
+            entry.map_err(|err| AppError::new("io", format!("cannot read entry: {err}")))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+
+        let path = entry.path();
+        let kind = entry.file_type().map_err(|err| {
+            AppError::new("io", format!("cannot stat {}: {err}", path.display()))
+        })?;
+
+        if kind.is_dir() {
+            walk(root, &path, depth + 1, out)?;
+        } else if kind.is_file() {
+            let metadata = entry.metadata().ok();
+            out.push(PlotEntry {
+                name: path
+                    .strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+                bytes: metadata.as_ref().map(|meta| meta.len()).unwrap_or(0),
+                modified_at_ms: metadata
+                    .as_ref()
+                    .and_then(|meta| meta.modified().ok())
+                    .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                    .map(|elapsed| elapsed.as_millis() as u64)
+                    .unwrap_or(0),
+            });
+        }
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn study_with_plot() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        let plots = tmp.path().join("chapter-01").join("plots");
+        std::fs::create_dir_all(plots.join("nested")).unwrap();
+        std::fs::write(plots.join("figure.html"), "<html>ok</html>").unwrap();
+        std::fs::write(plots.join("nested").join("data.csv"), "a,b\n").unwrap();
+        std::fs::create_dir_all(tmp.path().join("chapter-01").join("data")).unwrap();
+        std::fs::write(tmp.path().join("chapter-01").join("data").join("secret.csv"), "x").unwrap();
+        tmp
+    }
+
+    #[test]
+    fn serves_a_file_inside_plots() {
+        let tmp = study_with_plot();
+        let resolved = resolve_plot(tmp.path(), "chapter-01", "figure.html").unwrap();
+        assert!(resolved.ends_with("figure.html"));
+        assert_eq!(content_type(&resolved), "text/html; charset=utf-8");
+    }
+
+    #[test]
+    fn serves_nested_files_inside_plots() {
+        let tmp = study_with_plot();
+        let resolved = resolve_plot(tmp.path(), "chapter-01", "nested/data.csv").unwrap();
+        assert_eq!(content_type(&resolved), "text/csv; charset=utf-8");
+    }
+
+    #[test]
+    fn rejects_traversal_out_of_plots() {
+        let tmp = study_with_plot();
+        assert_eq!(
+            resolve_plot(tmp.path(), "chapter-01", "../data/secret.csv").unwrap_err(),
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    #[test]
+    fn rejects_absolute_paths_and_bad_chapters() {
+        let tmp = study_with_plot();
+        assert_eq!(
+            resolve_plot(tmp.path(), "chapter-01", "/etc/hosts").unwrap_err(),
+            StatusCode::FORBIDDEN
+        );
+        for chapter in ["..", ".", "", "chapter/01"] {
+            assert_eq!(
+                resolve_plot(tmp.path(), chapter, "figure.html").unwrap_err(),
+                StatusCode::BAD_REQUEST
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_chapters_and_missing_files() {
+        let tmp = study_with_plot();
+        assert_eq!(
+            resolve_plot(tmp.path(), "chapter-09", "figure.html").unwrap_err(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            resolve_plot(tmp.path(), "chapter-01", "nope.html").unwrap_err(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[test]
+    fn lists_plot_files_recursively_and_skips_hidden() {
+        let tmp = study_with_plot();
+        std::fs::write(
+            tmp.path().join("chapter-01").join("plots").join(".DS_Store"),
+            "junk",
+        )
+        .unwrap();
+
+        let chapter = tmp.path().join("chapter-01");
+        let entries = list_plots(&chapter).unwrap();
+        let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, ["figure.html", "nested/data.csv"]);
+        assert!(entries[0].bytes > 0);
+    }
+
+    #[test]
+    fn maps_known_content_types() {
+        assert_eq!(content_type(Path::new("a.png")), "image/png");
+        assert_eq!(content_type(Path::new("a.JSON")), "application/json");
+        assert_eq!(content_type(Path::new("a.unknown")), "application/octet-stream");
+        assert_eq!(content_type(Path::new("noext")), "application/octet-stream");
+    }
+}

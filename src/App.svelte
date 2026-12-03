@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
+  import { initialStudy } from './lib/api'
   import ChapterList from './lib/components/ChapterList.svelte'
   import StagePane from './lib/components/StagePane.svelte'
   import StageTabs from './lib/components/StageTabs.svelte'
@@ -16,6 +18,18 @@
   }
 
   let studyName = $derived(study.index?.name ?? 'No study open')
+
+  // `NumTacStudio.app --args <study-root>` opens a study without the picker.
+  onMount(() => {
+    void (async () => {
+      try {
+        const root = await initialStudy()
+        if (root) await study.load(root)
+      } catch {
+        // Running in a plain browser (demo harness): no backend, nothing to do.
+      }
+    })()
+  })
 
   /** Middle-truncates long paths so both the root and the leaf stay visible. */
   function shortPath(path: string, max = 72): string {
