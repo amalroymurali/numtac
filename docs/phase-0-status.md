@@ -14,6 +14,7 @@ Date: 2026-12-03 · Build: 0.1.0 · Schema revision: 1
 | Typed command surface | `src-tauri/src/commands.rs`, `docs/commands.md` |
 | Sample study: 2 valid chapters + 1 deliberately invalid | `samples/demo-study/` |
 | App icon set generated from `assets/icon-source.png` | `tools/make_icon.py` |
+| Dev-only UI harness (real components, captured backend payload) | `demo.html`, `src/demo.ts`, `src-tauri/examples/dump_index.rs` |
 
 ## Invariants
 
@@ -44,6 +45,23 @@ cd numtac-app && npm run check               # svelte-check: 0 errors, 0 warning
 cd numtac-app && npm run tauri build         # release .app bundle
 open numtac-app/src-tauri/target/release/bundle/macos/NumTacStudio.app
 ```
+
+Observed on this machine (2026-12-03):
+
+- `cargo test` → 11 unit + 2 integration tests pass.
+- `npm run check` → 0 errors, 0 warnings.
+- `npm run tauri build` → `NumTacStudio.app`, 11.09 MiB, exit 0.
+- The bundle launches (`Contents/MacOS/numtacstudio` stays resident) and the
+  webview renders the three-pane shell.
+- The loaded states were rendered from the real backend payload
+  (`cargo run --example dump_index`) and inspected:
+  two green chapters, one red chapter, and the violations panel listing
+  `plots` (missing folder) and `README.txt` (unexpected entry).
+
+Known cosmetic warning: the release link step reports
+`stripping debug info with rust-objcopy failed` because the `minimal` Rust
+toolchain profile has no `llvm-tools` component. The bundle is unaffected;
+`rustup component add llvm-tools` silences it.
 
 Manual check:
 

@@ -62,6 +62,15 @@ npm run tauri build    # release bundle: src-tauri/target/release/bundle/macos/N
 Open `samples/demo-study` to see chapter discovery: two legal chapters and one
 deliberately broken chapter that the backend refuses to open.
 
+`npm run dev` also serves `demo.html`, a dev-only harness that mounts the real
+components against a payload captured from the backend, so the loaded states can
+be inspected in a plain browser:
+
+```sh
+cd src-tauri && cargo run --example dump_index -- ../samples/demo-study > ../samples/demo-index.json
+npm run dev   # http://localhost:1420/demo.html?chapter=chapter-03
+```
+
 ## Tests
 
 ```sh
