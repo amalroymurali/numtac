@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Violation } from '../api'
   import { study } from '../study.svelte'
+  import InstructStage from './InstructStage.svelte'
   import StageWorkspace from './StageWorkspace.svelte'
   import WorkbenchStage from './WorkbenchStage.svelte'
 
@@ -53,6 +54,8 @@
         {/each}
       </ul>
     </div>
+  {:else if study.stage === 'instruct'}
+    <InstructStage {chapter} />
   {:else if study.stage === 'workbench'}
     <WorkbenchStage {chapter} />
   {:else}

@@ -25,7 +25,12 @@ use crate::workbench_log::{self, Decision};
 pub const ALLOWED_AGENTS: [&str; 2] = ["opencode", "claude"];
 
 const DEFAULT_TIMEOUT_SECONDS: u64 = 900;
+/// Insertion only drafts text, so it is bounded much tighter.
+const INSERT_TIMEOUT_SECONDS: u64 = 300;
 const MAX_TOOL_LINES: usize = 40;
+const MAX_INSERT_LOG_CHARS: usize = 8000;
+/// A cursor insertion is a paragraph or two, not a chapter.
+const MAX_INSERT_CHARS: usize = 20_000;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +81,147 @@ pub fn run(
     decision: &Decision,
     task_override: Option<String>,
 ) -> AppResult<AgentRun> {
+    let (id, parameters) = authorise(decision)?;
+    let agent = allowed_agent(&parameters)?;
+
+    let task = task_override
+        .map(|task| task.trim().to_string())
+        .filter(|task| !task.is_empty())
+        .or(parameters.task.clone())
+        .unwrap_or_else(|| decision.action.clone().unwrap_or_default());
+
+    if task.is_empty() {
+        return Err(AppError::new(
+            "emptyTask",
+            "the decision has no task; add one in its parameters or in the agent box",
+        ));
+    }
+
+    let chapter = canonical(&chapter)?;
+    let prompt = build_prompt(&chapter, &task)?;
+    let spawned = execute(
+        &chapter,
+        &agent,
+        parameters.model.as_deref(),
+        &prompt,
+        &format!("numtac-agent-{id}.md"),
+        true,
+        parameters.timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS),
+    )?;
+
+    let label = outcome_label(&spawned);
+    append_log(
+        &chapter,
+        &id,
+        &agent,
+        parameters.model.as_deref(),
+        &task,
+        &label,
+        &spawned,
+    )?;
+
+    Ok(AgentRun {
+        decision_id: id,
+        agent,
+        model: parameters.model,
+        task,
+        exit_code: spawned.exit_code,
+        timed_out: spawned.timed_out,
+        duration_ms: spawned.duration_ms,
+        tool_calls: spawned.parsed.tool_calls,
+        output: spawned.parsed.text,
+        stderr: spawned.stderr,
+        cost: spawned.parsed.cost,
+        truncated: spawned.truncated,
+    })
+}
+
+/// Asks the agent for a snippet to insert at the cursor.
+///
+/// This runs **without** `--auto`: the insertion agent has no business calling
+/// tools, so it can only answer with text. The caller inserts the snippet into
+/// the editor buffer; nothing on disk changes until the scientist saves.
+pub fn insert(
+    chapter: &Path,
+    decision: &Decision,
+    stage: &str,
+    document: &str,
+) -> AppResult<(AgentRun, String)> {
+    let (id, parameters) = authorise(decision)?;
+    let agent = allowed_agent(&parameters)?;
+
+    let instruction = parameters
+        .task
+        .clone()
+        .unwrap_or_else(|| decision.action.clone().unwrap_or_default());
+    if instruction.is_empty() {
+        return Err(AppError::new("emptyTask", "the insertion has no instruction"));
+    }
+
+    let chapter = canonical(&chapter)?;
+    let prompt = build_insert_prompt(&chapter, stage, &instruction, document)?;
+    let spawned = execute(
+        &chapter,
+        &agent,
+        parameters.model.as_deref(),
+        &prompt,
+        &format!("numtac-agent-{id}-insert.md"),
+        false,
+        parameters.timeout_seconds.unwrap_or(INSERT_TIMEOUT_SECONDS),
+    )?;
+
+    let insertion = clean_insertion(&spawned.parsed.text);
+    if insertion.chars().count() > MAX_INSERT_CHARS {
+        return Err(AppError::new(
+            "insertionTooLarge",
+            format!(
+                "the agent drafted {} characters; the limit for a cursor insertion is {MAX_INSERT_CHARS}",
+                insertion.chars().count()
+            ),
+        ));
+    }
+    if insertion.is_empty() {
+        return Err(AppError::new(
+            "emptyInsertion",
+            format!(
+                "the agent returned no text to insert (exit {:?}); nothing was added",
+                spawned.exit_code
+            ),
+        ));
+    }
+
+    let label = outcome_label(&spawned);
+    append_insert_log(
+        &chapter,
+        &id,
+        &agent,
+        parameters.model.as_deref(),
+        stage,
+        &instruction,
+        &label,
+        &spawned,
+        &insertion,
+    )?;
+
+    let run = AgentRun {
+        decision_id: id,
+        agent,
+        model: parameters.model,
+        task: instruction,
+        exit_code: spawned.exit_code,
+        timed_out: spawned.timed_out,
+        duration_ms: spawned.duration_ms,
+        tool_calls: spawned.parsed.tool_calls,
+        output: spawned.parsed.text,
+        stderr: spawned.stderr,
+        cost: spawned.parsed.cost,
+        truncated: spawned.truncated,
+    };
+
+    Ok((run, insertion))
+}
+
+fn authorise(decision: &Decision) -> AppResult<(String, AgentParameters)> {
     let id = decision
         .id
         .clone()
@@ -100,57 +246,91 @@ pub fn run(
     let parameters: AgentParameters =
         serde_json::from_str(decision.parameters.as_deref().unwrap_or("{}")).unwrap_or_default();
 
-    let agent = parameters.agent.unwrap_or_else(|| "opencode".to_string());
+    Ok((id, parameters))
+}
+
+fn allowed_agent(parameters: &AgentParameters) -> AppResult<String> {
+    let agent = parameters
+        .agent
+        .clone()
+        .unwrap_or_else(|| "opencode".to_string());
     if !ALLOWED_AGENTS.contains(&agent.as_str()) {
         return Err(AppError::new(
             "agentNotAllowed",
-            format!("{agent:?} is not one of the allowed agents ({})", ALLOWED_AGENTS.join(", ")),
+            format!(
+                "{agent:?} is not one of the allowed agents ({})",
+                ALLOWED_AGENTS.join(", ")
+            ),
         ));
     }
+    Ok(agent)
+}
 
-    let task = task_override
-        .map(|task| task.trim().to_string())
-        .filter(|task| !task.is_empty())
-        .or(parameters.task)
-        .unwrap_or_else(|| decision.action.clone().unwrap_or_default());
-
-    if task.is_empty() {
-        return Err(AppError::new(
-            "emptyTask",
-            "the decision has no task; add one in its parameters or in the agent box",
-        ));
-    }
-
-    let chapter = chapter.canonicalize().map_err(|err| {
+fn canonical(chapter: &Path) -> AppResult<std::path::PathBuf> {
+    chapter.canonicalize().map_err(|err| {
         AppError::new("io", format!("cannot resolve {}: {err}", chapter.display()))
-    })?;
+    })
+}
 
-    let prompt = build_prompt(&chapter, &task)?;
-    let prompt_path = std::env::temp_dir().join(format!("numtac-agent-{id}.md"));
-    std::fs::write(&prompt_path, &prompt)
+fn outcome_label(spawned: &Spawned) -> String {
+    match (spawned.timed_out, spawned.exit_code) {
+        (true, _) => "timeout".to_string(),
+        (false, Some(0)) => "ok".to_string(),
+        (false, Some(code)) => format!("exit {code}"),
+        (false, None) => "killed".to_string(),
+    }
+}
+
+struct Spawned {
+    parsed: Parsed,
+    exit_code: Option<i32>,
+    timed_out: bool,
+    duration_ms: u64,
+    stderr: String,
+    truncated: bool,
+}
+
+/// Runs one agent process, snapshots the log around it, and parses the events.
+#[allow(clippy::too_many_arguments)]
+fn execute(
+    chapter: &Path,
+    agent: &str,
+    model: Option<&str>,
+    prompt: &str,
+    prompt_name: &str,
+    auto_tools: bool,
+    timeout_seconds: u64,
+) -> AppResult<Spawned> {
+    let prompt_path = std::env::temp_dir().join(prompt_name);
+    std::fs::write(&prompt_path, prompt)
         .map_err(|err| AppError::new("io", format!("cannot write the prompt file: {err}")))?;
 
-    let mut command = Command::new(&agent);
+    let mut command = Command::new(agent);
     command
         .arg("run")
-        .arg("--auto")
         .arg("--archived")
         .arg("--format")
         .arg("json")
         .arg("--file")
         .arg(&prompt_path);
-
-    if let Some(model) = &parameters.model {
+    if auto_tools {
+        command.arg("--auto");
+    }
+    if let Some(model) = model {
         command.arg("--model").arg(model);
     }
 
     command
-        .arg("Work through the attached NumTacStudio brief and carry out its task.")
-        .current_dir(&chapter)
+        .arg(if auto_tools {
+            "Work through the attached NumTacStudio brief and carry out its task."
+        } else {
+            "Answer the attached NumTacStudio insertion request with the Markdown to insert."
+        })
+        .current_dir(chapter)
         .env_clear()
         .env("PATH", tool_path())
         .env("HOME", std::env::var("HOME").unwrap_or_default())
-        .env("NUMTAC_CHAPTER", &chapter)
+        .env("NUMTAC_CHAPTER", chapter)
         .env("NUMTAC_WRITE_ROOTS", "code:data:plots")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -177,7 +357,7 @@ pub fn run(
     let out_handle = std::thread::spawn(move || read_capped(stdout_pipe));
     let err_handle = std::thread::spawn(move || read_capped(stderr_pipe));
 
-    let timeout = Duration::from_secs(parameters.timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS));
+    let timeout = Duration::from_secs(timeout_seconds);
     let mut timed_out = false;
 
     let status = loop {
@@ -213,41 +393,12 @@ pub fn run(
         ));
     }
 
-    let parsed = parse_events(&stdout);
-    let exit_code = status.and_then(|status| status.code());
-    let duration_ms = started.elapsed().as_millis() as u64;
-
-    let label = match (timed_out, exit_code) {
-        (true, _) => "timeout".to_string(),
-        (false, Some(0)) => "ok".to_string(),
-        (false, Some(code)) => format!("exit {code}"),
-        (false, None) => "killed".to_string(),
-    };
-
-    append_log(
-        &chapter,
-        &id,
-        &agent,
-        parameters.model.as_deref(),
-        &task,
-        &label,
-        exit_code,
-        duration_ms,
-        &parsed,
-    )?;
-
-    Ok(AgentRun {
-        decision_id: id,
-        agent,
-        model: parameters.model,
-        task,
-        exit_code,
+    Ok(Spawned {
+        parsed: parse_events(&stdout),
+        exit_code: status.and_then(|status| status.code()),
         timed_out,
-        duration_ms,
-        tool_calls: parsed.tool_calls,
-        output: parsed.text,
+        duration_ms: started.elapsed().as_millis() as u64,
         stderr,
-        cost: parsed.cost,
         truncated: out_truncated || err_truncated,
     })
 }
@@ -274,6 +425,66 @@ fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
     );
 
     Ok(prompt)
+}
+
+/// The brief for an insertion: the target document with a marker at the cursor.
+fn build_insert_prompt(
+    chapter: &Path,
+    stage: &str,
+    instruction: &str,
+    document: &str,
+) -> AppResult<String> {
+    let mut prompt = String::new();
+    prompt.push_str("# NumTacStudio insertion request\n\n## Stage\n\n");
+    prompt.push_str(stage);
+    prompt.push_str(".qmd\n\n## Instruction\n\n");
+    prompt.push_str(instruction.trim());
+    prompt.push_str(
+        "\n\n## Target document\n\nThe marker `<!-- NUMTAC_INSERT -->` shows exactly where the new text goes.\n\n~~~markdown\n",
+    );
+    prompt.push_str(document.trim_end());
+    prompt.push_str("\n~~~\n\n## Other chapter documents (context)\n\n");
+
+    let target = format!("{stage}.qmd");
+    for file in CHAPTER_FILES {
+        if file == target {
+            continue;
+        }
+        let text = std::fs::read_to_string(chapter.join(file))
+            .unwrap_or_else(|_| "(unreadable)".to_string());
+        prompt.push_str(&format!("### {file}\n\n~~~markdown\n{}\n~~~\n\n", text.trim_end()));
+    }
+
+    prompt.push_str(
+        "## Rules\n\n\
+         - Reply with ONLY the Markdown to insert at the marker.\n\
+         - Do not repeat the marker, do not wrap the answer in code fences, do not add commentary before or after.\n\
+         - Match the heading levels, list style and voice of the target document.\n\
+         - Never invent numerical results or citations; refer to the chapter's own data and plots.\n\
+         - Do not modify any file: you are only drafting text.\n",
+    );
+
+    Ok(prompt)
+}
+
+/// Removes a fence that wraps the whole answer and any echoed marker.
+fn clean_insertion(text: &str) -> String {
+    let mut body = text.trim().to_string();
+
+    for fence in ["```", "~~~"] {
+        if let Some(rest) = body.strip_prefix(fence) {
+            if let Some((_, rest)) = rest.split_once('\n') {
+                let rest = rest.trim_end();
+                if let Some(inner) = rest.strip_suffix(fence) {
+                    body = inner.trim().to_string();
+                }
+            }
+            break;
+        }
+    }
+
+    body = body.replace("<!-- NUMTAC_INSERT -->", "");
+    body.trim().to_string()
 }
 
 struct Parsed {
@@ -407,7 +618,6 @@ fn one_line(value: &str, max: usize) -> String {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn append_log(
     chapter: &Path,
     decision_id: &str,
@@ -415,46 +625,88 @@ fn append_log(
     model: Option<&str>,
     task: &str,
     label: &str,
-    exit_code: Option<i32>,
-    duration_ms: u64,
-    parsed: &Parsed,
+    spawned: &Spawned,
 ) -> AppResult<()> {
     let mut block = format!(
-        "### Agent {} [{label}]\n- decision: {decision_id}\n- agent: {agent}\n- model: {}\n- task: {}\n- exit-code: {}\n- duration-ms: {duration_ms}\n- tool-calls: {}\n",
+        "### Agent {} [{label}]\n- decision: {decision_id}\n- agent: {agent}\n- model: {}\n- task: {}\n- exit-code: {}\n- duration-ms: {}\n- tool-calls: {}\n",
         signing::now_iso8601(),
         model.unwrap_or("default"),
         one_line(task, 200),
-        exit_code
+        spawned
+            .exit_code
             .map(|code| code.to_string())
             .unwrap_or_else(|| "none".to_string()),
-        parsed.tool_calls.len(),
+        spawned.duration_ms,
+        spawned.parsed.tool_calls.len(),
     );
 
-    if let Some(cost) = parsed.cost {
+    if let Some(cost) = spawned.parsed.cost {
         block.push_str(&format!("- cost: {cost:.4}\n"));
     }
 
-    if !parsed.tool_calls.is_empty() {
+    if !spawned.parsed.tool_calls.is_empty() {
         block.push_str("\n#### Tool calls\n\n");
-        for call in parsed.tool_calls.iter().take(MAX_TOOL_LINES) {
+        for call in spawned.parsed.tool_calls.iter().take(MAX_TOOL_LINES) {
             block.push_str(&format!(
                 "- `{}` [{}] {} → {}\n",
                 call.tool, call.status, call.input, call.output
             ));
         }
-        if parsed.tool_calls.len() > MAX_TOOL_LINES {
+        if spawned.parsed.tool_calls.len() > MAX_TOOL_LINES {
             block.push_str(&format!(
                 "- … {} more\n",
-                parsed.tool_calls.len() - MAX_TOOL_LINES
+                spawned.parsed.tool_calls.len() - MAX_TOOL_LINES
             ));
         }
     }
 
-    if !parsed.text.trim().is_empty() {
+    if !spawned.parsed.text.trim().is_empty() {
         block.push_str("\n#### Output\n\n~~~text\n");
-        block.push_str(parsed.text.trim_end());
+        block.push_str(spawned.parsed.text.trim_end());
         block.push_str("\n~~~\n");
     }
+
+    workbench_log::append(chapter, &block).map(|_| ())
+}
+
+/// Records the snippet the agent drafted, even if the scientist edits it after.
+#[allow(clippy::too_many_arguments)]
+fn append_insert_log(
+    chapter: &Path,
+    decision_id: &str,
+    agent: &str,
+    model: Option<&str>,
+    stage: &str,
+    instruction: &str,
+    label: &str,
+    spawned: &Spawned,
+    insertion: &str,
+) -> AppResult<()> {
+    let mut block = format!(
+        "### Agent {} [insert {label}]\n- decision: {decision_id}\n- agent: {agent}\n- model: {}\n- stage: {stage}.qmd\n- instruction: {}\n- exit-code: {}\n- duration-ms: {}\n- chars: {}\n",
+        signing::now_iso8601(),
+        model.unwrap_or("default"),
+        one_line(instruction, 200),
+        spawned
+            .exit_code
+            .map(|code| code.to_string())
+            .unwrap_or_else(|| "none".to_string()),
+        spawned.duration_ms,
+        insertion.chars().count(),
+    );
+
+    if let Some(cost) = spawned.parsed.cost {
+        block.push_str(&format!("- cost: {cost:.4}\n"));
+    }
+
+    block.push_str("\n#### Inserted at the cursor\n\n~~~markdown\n");
+    if insertion.chars().count() > MAX_INSERT_LOG_CHARS {
+        block.push_str(&insertion.chars().take(MAX_INSERT_LOG_CHARS).collect::<String>());
+        block.push_str("\n… truncated in the log\n");
+    } else {
+        block.push_str(insertion);
+    }
+    block.push_str("\n~~~\n");
 
     workbench_log::append(chapter, &block).map(|_| ())
 }
@@ -493,6 +745,42 @@ mod tests {
         let parsed = parse_events(stdout);
         assert_eq!(parsed.tool_calls[0].status, "error");
         assert_eq!(parsed.tool_calls[0].output, "permission denied");
+    }
+
+    #[test]
+    fn strips_a_wrapping_fence_and_an_echoed_marker() {
+        assert_eq!(
+            clean_insertion("```markdown\n## New section\n\nText.\n```"),
+            "## New section\n\nText."
+        );
+        assert_eq!(clean_insertion("~~~\ntext\n~~~"), "text");
+        assert_eq!(
+            clean_insertion("## A\n<!-- NUMTAC_INSERT -->\n## B"),
+            "## A\n\n## B"
+        );
+        assert_eq!(clean_insertion("   \n "), "");
+        // A fence that does not wrap the whole answer is left alone.
+        assert_eq!(clean_insertion("```sh\nls\n```\nAfter"), "```sh\nls\n```\nAfter");
+    }
+
+    #[test]
+    fn builds_an_insert_prompt_with_the_marker_and_context() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = tmp.path().join("chapter-01");
+        std::fs::create_dir_all(&chapter).unwrap();
+        for file in crate::fs_guard::CHAPTER_FILES {
+            std::fs::write(chapter.join(file), format!("content of {file}\n")).unwrap();
+        }
+
+        let document = "## Intro\n\nBefore.\n\n<!-- NUMTAC_INSERT -->\n\nAfter.\n";
+        let prompt = build_insert_prompt(&chapter, "instruct", "Add a paragraph", document).unwrap();
+
+        assert!(prompt.contains("Add a paragraph"));
+        assert!(prompt.contains("<!-- NUMTAC_INSERT -->"));
+        assert!(prompt.contains("Before."));
+        assert!(prompt.contains("### results.qmd"));
+        assert!(!prompt.contains("### instruct.qmd"));
+        assert!(prompt.contains("Reply with ONLY the Markdown"));
     }
 
     #[test]

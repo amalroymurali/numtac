@@ -1,0 +1,10 @@
+/** Imperative surface a mounted CodeMirror editor exposes to its host. */
+export interface EditorHandle {
+  /** Inserts text and selects it; returns the offset just after the insert. */
+  insert(offset: number, text: string): number
+  cursorOffset(): number
+  /** Viewport coordinates of a position, for anchoring a popover. */
+  coords(offset: number): { left: number; top: number; bottom: number } | null
+  focus(): void
+  setReadOnly(readOnly: boolean): void
+}

@@ -114,6 +114,80 @@ pub fn run_agent(
     agent_bridge::run(chapter, &decision, task)
 }
 
+/// Asks the agent for a snippet at the cursor, without touching any file.
+///
+/// The signed decision is appended first; the snippet is returned to the editor
+/// and only reaches disk when the scientist saves.
+#[tauri::command(async)]
+pub fn agent_insert(
+    chapter_path: String,
+    stage: String,
+    instruction: String,
+    document: String,
+    agent: Option<String>,
+    model: Option<String>,
+) -> AppResult<AgentInsert> {
+    let chapter = Path::new(&chapter_path);
+
+    if stage == "workbench" || !fs_guard::CHAPTER_FILES.contains(&format!("{stage}.qmd").as_str()) {
+        return Err(AppError::new(
+            "badStage",
+            format!("cannot insert into {stage}.qmd; pick one of the five prose stages"),
+        ));
+    }
+    if instruction.trim().is_empty() {
+        return Err(AppError::new(
+            "emptyTask",
+            "write an instruction for the agent first",
+        ));
+    }
+
+    let agent = agent
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "opencode".to_string());
+    let model = model
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+
+    let parameters = serde_json::json!({
+        "agent": agent,
+        "model": model,
+        "mode": "insert",
+        "stage": stage,
+        "task": instruction.trim(),
+        "timeout_seconds": 300,
+    })
+    .to_string();
+
+    let action = format!("Insert into {stage}: {}", instruction.trim());
+    let decision = workbench_log::sign_new(chapter, &action, &parameters)?;
+    let id = decision.id.clone().unwrap_or_default();
+
+    match agent_bridge::insert(chapter, &decision, &stage, &document) {
+        Ok((run, insertion)) => Ok(AgentInsert {
+            decision,
+            run,
+            insertion,
+        }),
+        Err(err) => Err(AppError::new(
+            err.code,
+            format!(
+                "decision {id} was signed, but the insertion failed: {}",
+                err.message
+            ),
+        )),
+    }
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentInsert {
+    pub decision: Decision,
+    pub run: AgentRun,
+    pub insertion: String,
+}
+
 /// One click from the agent composer: sign a decision, then run the agent.
 ///
 /// The signed block is written first, so the audit log always contains the

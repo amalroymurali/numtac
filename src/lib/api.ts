@@ -191,6 +191,14 @@ export interface AgentDispatch {
   run: AgentRun
 }
 
+export interface AgentInsert {
+  /** The signed block that authorised the insertion (already appended). */
+  decision: Decision
+  run: AgentRun
+  /** The markdown the agent drafted, ready to insert at the cursor. */
+  insertion: string
+}
+
 export interface JobSubmission {
   host: string
   remoteDir: string
@@ -297,6 +305,25 @@ export async function dispatchAgent(
   model?: string,
 ): Promise<AgentDispatch> {
   return invoke<AgentDispatch>('dispatch_agent', { chapterPath, task, agent, model })
+}
+
+/** Asks the agent for a snippet to insert at the cursor; touches no file. */
+export async function agentInsert(
+  chapterPath: string,
+  stage: string,
+  instruction: string,
+  document: string,
+  agent?: string,
+  model?: string,
+): Promise<AgentInsert> {
+  return invoke<AgentInsert>('agent_insert', {
+    chapterPath,
+    stage,
+    instruction,
+    document,
+    agent,
+    model,
+  })
 }
 
 /** Submits a signed decision's script over SSH and logs the job id. */

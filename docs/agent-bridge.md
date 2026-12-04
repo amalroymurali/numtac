@@ -67,6 +67,26 @@ The dialog shows all of it. The same data is appended to `workbench.qmd` as:
 ~~~
 ```
 
+## Insertion at the cursor
+
+The Instruct live editor has its own entry point: **✦ Agent at cursor** (⌘⏎)
+opens a popover, signs a decision for the instruction, and asks the agent for a
+snippet instead of a chapter-wide task.
+
+- The caret snaps to the end of the current block, so a list item or a paragraph
+  is never split.
+- The target document is sent with `<!-- NUMTAC_INSERT -->` at that position,
+  plus the other five documents as context.
+- This run passes **no `--auto`**: the agent can only reply with text, so it
+  cannot edit files or call tools. Its answer is cleaned (wrapping fence and
+  echoed marker removed) and inserted into the buffer, selected for review.
+- The snippet is appended to the log as `### Agent … [insert ok]` with the
+  decision id, stage, instruction and the drafted text (capped at 8 000
+  characters). Nothing reaches disk until the scientist presses ⌘S.
+
+Errors: `badStage`, `emptyTask`, `emptyInsertion`, `insertionTooLarge`,
+`logTampered`, plus the gate errors above.
+
 ## Non-interactive tool use needs `--auto`
 
 A plain `opencode run` **rejects every tool call** in a non-interactive session

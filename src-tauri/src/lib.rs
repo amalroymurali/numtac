@@ -45,6 +45,7 @@ pub fn run() {
             commands::run_decision,
             commands::run_agent,
             commands::dispatch_agent,
+            commands::agent_insert,
             commands::submit_job,
             commands::initial_study,
             commands::app_info

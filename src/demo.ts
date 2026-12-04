@@ -190,6 +190,75 @@ function demoStamp(): string {
         }
       }
 
+      case 'agent_insert': {
+        // Keep the "Drafting…" state visible long enough to inspect it.
+        await new Promise((resolve) => setTimeout(resolve, 1200))
+
+        const instruction = String(args.instruction ?? '').trim()
+        if (!instruction) fail('emptyTask', 'write an instruction for the agent first')
+
+        const stage = String(args.stage ?? 'instruct')
+        const agent = String(args.agent ?? 'opencode')
+        const model = args.model ? String(args.model) : null
+        const id = Math.random().toString(16).slice(2, 10)
+        const stamp = demoStamp()
+        const parameters = JSON.stringify({
+          agent,
+          model,
+          mode: 'insert',
+          stage,
+          task: instruction,
+          timeout_seconds: 300,
+        })
+
+        const decision: Decision = {
+          id,
+          heading: `## Decision ${stamp} [SIGNED]`,
+          timestamp: stamp,
+          status: 'SIGNED',
+          action: `Insert into ${stage}: ${instruction}`,
+          parameters,
+          signature: `demo-${id}`,
+          signedBy: 'demo',
+          signedAt: stamp,
+          line: 0,
+          raw: '',
+          verified: true,
+          historyCount: 1,
+        }
+        decisionsState.push(decision)
+        appendWorkbenchBlock(
+          `## Decision ${stamp} [SIGNED]\n- id: ${id}\n- action: ${decision.action}\n- parameters: ${parameters}\n- signature: demo-${id}\n- signed-by: demo\n- signed-at: ${stamp}`,
+        )
+
+        const insertion =
+          '## Why $Re_\\tau = 180$\n\n' +
+          'The friction Reynolds number $Re_\\tau = u_\\tau \\delta / \\nu$ sets the scale separation of the channel. ' +
+          'At $Re_\\tau = 180$ the near-wall cycle is resolved by the M2 mesh: the first cell stays inside $y^+ < 1$ while the run remains cheap enough to repeat.\n\n' +
+          'The reference profiles come from `data/re180-profile.csv`, digitised from Moser, Kim & Mansour (1999).'
+
+        const run = {
+          decisionId: id,
+          agent,
+          model,
+          task: instruction,
+          exitCode: 0,
+          timedOut: false,
+          durationMs: 12400,
+          toolCalls: [],
+          output: insertion,
+          stderr: '',
+          cost: 0.0086,
+          truncated: false,
+        }
+
+        appendWorkbenchBlock(
+          `### Agent ${stamp} [insert ok]\n- decision: ${id}\n- agent: ${agent}\n- model: ${model ?? 'default'}\n- stage: ${stage}.qmd\n- instruction: ${instruction}\n- exit-code: 0\n- duration-ms: 12400\n- chars: ${insertion.length}\n- cost: 0.0086\n\n#### Inserted at the cursor\n\n~~~markdown\n${insertion}\n~~~`,
+        )
+
+        return { decision: { ...decision }, run, insertion }
+      }
+
       case 'dispatch_agent': {
         // Keep the spinner visible long enough to inspect it in the harness.
         await new Promise((resolve) => setTimeout(resolve, 1400))

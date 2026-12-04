@@ -144,6 +144,26 @@ agent starts, so it exists even when the run fails.
 Errors: `emptyTask`, plus every `run_agent` error (prefixed with the decision
 id).
 
+## `agent_insert`
+
+Asks the agent for a Markdown snippet at the cursor; touches no file.
+
+```ts
+agentInsert(chapterPath, stage, instruction, document, agent?, model?): Promise<AgentInsert>
+```
+
+`AgentInsert`: `{ decision, run, insertion }`. `document` is the stage text with
+`<!-- NUMTAC_INSERT -->` at the insertion point; the other five documents are
+added as context by the backend. The stage must be one of `instruct`, `results`,
+`draft`, `publish`, `present` — never `workbench`.
+
+The decision is signed and appended first. The agent runs without `--auto`, so it
+can only answer with text. The reply is cleaned and returned; the caller inserts
+it into the buffer and the scientist saves.
+
+Errors: `badStage`, `emptyTask`, `emptyInsertion`, `insertionTooLarge`,
+`notSigned`, `badSignature`, `agentNotAllowed`, `spawn`, `logTampered`.
+
 ## `submit_job`
 
 Submits a signed decision's script over SSH and logs the Slurm job id.

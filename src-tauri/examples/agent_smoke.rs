@@ -57,6 +57,43 @@ fn main() {
         println!("--- stderr ---\n{}", run.stderr.trim());
     }
 
+    // --- insertion mode: draft a paragraph at the end of instruct.qmd --------
+    let instruct = std::fs::read_to_string(chapter.join("instruct.qmd")).unwrap();
+    let marked = format!(
+        "{}\n\n<!-- NUMTAC_INSERT -->\n",
+        instruct.trim_end()
+    );
+    let instruction = "Add one short paragraph explaining that the study varies the friction Reynolds number.";
+    let insert_parameters = serde_json::json!({
+        "agent": "opencode",
+        "mode": "insert",
+        "stage": "instruct",
+        "task": instruction,
+        "timeout_seconds": 300,
+    })
+    .to_string();
+
+    let insert_decision =
+        workbench_log::sign_new(&chapter, instruction, &insert_parameters).expect("sign insert");
+    println!(
+        "insert decision {} signed, verified={}",
+        insert_decision.id.as_deref().unwrap_or("?"),
+        insert_decision.verified
+    );
+
+    match agent_bridge::insert(&chapter, &insert_decision, "instruct", &marked) {
+        Ok((run, insertion)) => {
+            println!(
+                "insert exit={:?} duration={} ms tools={}",
+                run.exit_code,
+                run.duration_ms,
+                run.tool_calls.len()
+            );
+            println!("--- insertion ---\n{insertion}");
+        }
+        Err(err) => println!("insert failed: {}: {}", err.code, err.message),
+    }
+
     let log = std::fs::read_to_string(chapter.join("workbench.qmd")).unwrap();
     println!("--- log tail ---");
     for line in log.lines().rev().take(12).collect::<Vec<_>>().iter().rev() {

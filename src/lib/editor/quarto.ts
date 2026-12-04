@@ -137,6 +137,14 @@ export const studioTheme = EditorView.theme({
   '.cm-selectionBackground, .cm-content ::selection': {
     backgroundColor: 'var(--selected)',
   },
+  // CodeMirror's base theme ships a light lavender with higher specificity.
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
+    backgroundColor: 'var(--selected)',
+  },
+  '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground.cm-selectionBackground':
+    {
+      backgroundColor: 'var(--selected)',
+    },
   '.cm-qmd-frontmatter': {
     color: 'var(--muted)',
     fontStyle: 'italic',

@@ -130,7 +130,11 @@ numtacstudio/
    block (never a rewrite), and RUN re-verifies the HMAC before spawning
    anything. Only allow-listed executables run, in the chapter directory, with
    the result appended to the log.
-8. **The agent is a subprocess behind the same gate** — **Agent…** builds one
+8. **Instruct is edited in place** — the live Markdown view styles headings,
+   emphasis, lists and maths where they are written, and reveals the raw syntax
+   on the caret's line. The buffer is still the file; **✦ Agent at cursor**
+   drafts a snippet into the buffer without touching disk until ⌘S.
+9. **The agent is a subprocess behind the same gate** — **Agent…** builds one
    brief from all six chapter documents, signs a decision for the task, runs
    `opencode`/`claude` with the chapter as cwd, and appends every tool call and
    the final answer to the log. The log is snapshotted before the run; a rewrite
