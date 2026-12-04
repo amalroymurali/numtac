@@ -143,6 +143,31 @@ export interface Decision {
   signedAt: string | null
   line: number
   raw: string
+  /** The block's signature matches its own fields. */
+  verified: boolean
+  /** Blocks for this id (transitions are appended, never rewritten). */
+  historyCount: number
+}
+
+export interface RunRecord {
+  decisionId: string
+  command: string
+  exitCode: number | null
+  timedOut: boolean
+  durationMs: number
+  stdout: string
+  stderr: string
+  truncated: boolean
+  sandbox: string
+}
+
+export interface JobSubmission {
+  host: string
+  remoteDir: string
+  script: string
+  jobId: string
+  command: string
+  raw: string
 }
 
 /** UTF-16 offsets of a caption inside `results.qmd` (JavaScript string indices). */
@@ -215,6 +240,31 @@ export async function checkProvenance(chapterPath: string): Promise<ProvenanceRe
 
 export async function listDecisions(chapterPath: string): Promise<Decision[]> {
   return invoke<Decision[]>('list_decisions', { chapterPath })
+}
+
+/** Appends a signed status transition (`SIGNED`, `REJECTED`, `DEFERRED`, `POSTPONED`). */
+export async function decide(
+  chapterPath: string,
+  decisionId: string,
+  status: string,
+): Promise<Decision> {
+  return invoke<Decision>('decide', { chapterPath, decisionId, status })
+}
+
+/** Runs a signed decision's command inside the chapter. */
+export async function runDecision(
+  chapterPath: string,
+  decisionId: string,
+): Promise<RunRecord> {
+  return invoke<RunRecord>('run_decision', { chapterPath, decisionId })
+}
+
+/** Submits a signed decision's script over SSH and logs the job id. */
+export async function submitJob(
+  chapterPath: string,
+  decisionId: string,
+): Promise<JobSubmission> {
+  return invoke<JobSubmission>('submit_job', { chapterPath, decisionId })
 }
 
 export async function appendWorkbenchEntry(

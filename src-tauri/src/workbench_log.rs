@@ -16,6 +16,10 @@ use serde::Serialize;
 
 use crate::error::{AppError, AppResult};
 use crate::fs_guard::{self, WORKBENCH_FILE};
+use crate::signing;
+
+/// The statuses a decision transition may carry.
+pub const STATUSES: [&str; 4] = ["SIGNED", "REJECTED", "DEFERRED", "POSTPONED"];
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +38,10 @@ pub struct Decision {
     /// 1-based line of the heading, for jump-to-source in later phases.
     pub line: usize,
     pub raw: String,
+    /// True when the block carries a signature that matches its own fields.
+    pub verified: bool,
+    /// How many blocks exist for this id (transitions are appended, not rewritten).
+    pub history_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -73,6 +81,8 @@ pub fn parse_decisions(text: &str) -> Vec<Decision> {
             signed_at: None,
             line: index + 1,
             raw: String::new(),
+            verified: false,
+            history_count: 1,
         };
 
         let mut cursor = index + 1;
@@ -133,10 +143,143 @@ fn split_status(rest: &str) -> (Option<String>, String) {
     )
 }
 
-/// Reads the decisions of a chapter's workbench log.
+/// Reads the decisions of a chapter's workbench log, one row per decision id.
+///
+/// Transitions are appended, never rewritten, so a decision can have several
+/// blocks; the last one wins and `history_count` records how many exist.
 pub fn list_decisions(chapter: &Path) -> AppResult<Vec<Decision>> {
     let file = fs_guard::read_stage_file(chapter, "workbench")?;
-    Ok(parse_decisions(&file.text))
+    Ok(summarise(parse_decisions(&file.text)))
+}
+
+/// Collapses the parsed blocks to the latest per id and verifies each one.
+pub fn summarise(all: Vec<Decision>) -> Vec<Decision> {
+    use std::collections::HashMap;
+
+    let key = signing::load_key();
+    let mut order: Vec<String> = Vec::new();
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut latest: HashMap<String, Decision> = HashMap::new();
+
+    for decision in all {
+        let id = decision
+            .id
+            .clone()
+            .unwrap_or_else(|| format!("line-{}", decision.line));
+        if !latest.contains_key(&id) {
+            order.push(id.clone());
+        }
+        *counts.entry(id.clone()).or_insert(0) += 1;
+        latest.insert(id, decision);
+    }
+
+    order
+        .into_iter()
+        .filter_map(|id| {
+            let mut decision = latest.remove(&id)?;
+            decision.history_count = *counts.get(&id).unwrap_or(&1);
+            decision.verified = key
+                .as_deref()
+                .map(|key| verify_with_key(key, &decision))
+                .unwrap_or(false);
+            Some(decision)
+        })
+        .collect()
+}
+
+/// True when the block's signature matches the fields it claims to cover.
+pub fn verify(decision: &Decision) -> bool {
+    signing::load_key()
+        .map(|key| verify_with_key(&key, decision))
+        .unwrap_or(false)
+}
+
+fn verify_with_key(key: &[u8], decision: &Decision) -> bool {
+    let (Some(id), Some(signature), Some(signed_by), Some(signed_at)) = (
+        &decision.id,
+        &decision.signature,
+        &decision.signed_by,
+        &decision.signed_at,
+    ) else {
+        return false;
+    };
+
+    let payload = signing::canonical(
+        id,
+        decision.action.as_deref().unwrap_or(""),
+        decision.parameters.as_deref().unwrap_or(""),
+        &decision.status,
+        signed_by,
+        signed_at,
+    );
+    signing::verify_with(key, &payload, signature)
+}
+
+/// Appends a status transition for an existing decision.
+///
+/// The block is signed with HMAC-SHA256 over its own fields, and the previous
+/// blocks stay untouched — the audit trail keeps every transition.
+pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision> {
+    let status = status.trim().to_ascii_uppercase();
+    if !STATUSES.contains(&status.as_str()) {
+        return Err(AppError::new(
+            "unknownStatus",
+            format!("unknown decision status: {status}"),
+        ));
+    }
+
+    let file = fs_guard::read_stage_file(chapter, "workbench")?;
+    let blocks = parse_decisions(&file.text);
+    let current = blocks
+        .iter()
+        .rev()
+        .find(|decision| decision.id.as_deref() == Some(id))
+        .ok_or_else(|| {
+            AppError::new("unknownDecision", format!("no decision with id {id}"))
+        })?;
+
+    let action = one_line(current.action.as_deref().unwrap_or(""));
+    let parameters = one_line(current.parameters.as_deref().unwrap_or("{}"));
+    let signed_by = signing::current_user();
+    let signed_at = signing::now_iso8601();
+
+    let payload = signing::canonical(
+        id,
+        &action,
+        &parameters,
+        &status,
+        &signed_by,
+        &signed_at,
+    );
+    let signature = signing::sign(&payload)?;
+
+    let heading = format!("## Decision {signed_at} [{status}]");
+    let block = format!(
+        "{heading}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}"
+    );
+
+    append(chapter, &block)?;
+
+    Ok(Decision {
+        id: Some(id.to_string()),
+        heading,
+        timestamp: Some(signed_at.clone()),
+        status,
+        action: Some(action),
+        parameters: Some(parameters),
+        signature: Some(signature),
+        signed_by: Some(signed_by),
+        signed_at: Some(signed_at),
+        line: 0,
+        raw: block,
+        verified: true,
+        history_count: current.history_count + 1,
+    })
+}
+
+/// Decision fields live on a single `- key: value` line.
+fn one_line(value: &str) -> String {
+    value.replace(['\n', '\r'], " ").trim().to_string()
 }
 
 /// Appends one entry at the very end of `workbench.qmd`.

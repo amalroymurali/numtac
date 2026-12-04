@@ -19,7 +19,7 @@ That document is authoritative; this README only records the state of the build.
 | 1 | Read-only studio: CodeMirror 6, live preview, preview server | **complete** |
 | 2 | Lossless editing, `fs_guard` writes, append-only workbench | **complete** |
 | 3 | Figure provenance validation | **complete** |
-| 4 | Decisions table, signing, agent gate | not started |
+| 4 | Decisions table, HMAC signing, RUN gate, restricted runner, SSH stub | **complete** |
 | 5 | Draft / publish / present stages | not started |
 | 6 | Hardening and packaging | not started |
 
@@ -97,6 +97,9 @@ numtacstudio/
 │       ├── chapter_index.rs   # study discovery + validation
 │       ├── preview_server.rs  # loopback axum server for plots/
 │       ├── provenance.rs      # figure → plot → data validation
+│       ├── signing.rs         # HMAC-SHA256 decisions + machine-local key
+│       ├── agent_runner.rs    # gated, allow-listed subprocess runs
+│       ├── ssh_bridge.rs      # sbatch submission stub
 │       └── commands.rs        # Tauri command surface
 ├── samples/demo-study/        # fixture study (2 valid chapters + 1 invalid)
 ├── docs/
@@ -122,6 +125,11 @@ numtacstudio/
 6. **Figure provenance** — every figure in `results.qmd` is validated on save and
    on demand: the plot must resolve inside `plots/` and the caption must name an
    existing dump in `data/`.
+7. **Signed decisions gate execution** — a status transition is a new signed
+   block (never a rewrite), and RUN re-verifies the HMAC before spawning
+   anything. Only allow-listed executables run, in the chapter directory, with
+   the result appended to the log.
 
-Invariants 1–5 of the instruction set are now implemented except decision
-signing (phase 4) and the `draft`/`publish`/`present` surfaces (phase 5).
+Every invariant of the instruction set is now implemented except OS-level write
+confinement for the runner (`sandbox: none` is recorded in each run block) and
+the `draft`/`publish`/`present` surfaces (phase 5).

@@ -17,6 +17,7 @@ import 'katex/dist/katex.min.css'
 import './app.css'
 import App from './App.svelte'
 import type {
+  Decision,
   PlotEntry,
   ProvenanceReport,
   StageFile,
@@ -75,6 +76,34 @@ function nextFingerprint(): string {
   return `demo-${Math.random().toString(16).slice(2)}`
 }
 
+// The harness keeps mutable copies so Sign/RUN actually change the demo state.
+const decisionsState = structuredClone(decisionsFixture) as Decision[]
+
+function appendWorkbenchBlock(block: string): void {
+  const key = 'chapter-01::workbench'
+  const file = files.get(key)
+  if (!file) return
+  const separator = file.text === ''
+    ? ''
+    : file.text.endsWith('\n\n')
+      ? ''
+      : file.text.endsWith('\n')
+        ? '\n'
+        : '\n\n'
+  const text = `${file.text}${separator}${block.trim()}\n`
+  files.set(key, {
+    ...file,
+    text,
+    bytes: byteLength(text),
+    modifiedAtMs: Date.now(),
+    fingerprint: nextFingerprint(),
+  })
+}
+
+function demoStamp(): string {
+  return new Date().toISOString().slice(0, 19) + 'Z'
+}
+
 // A fake `window.__TAURI_INTERNALS__.invoke`, which is all `invoke()` needs.
 ;(window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
   async invoke(command: string, args: Record<string, unknown> = {}) {
@@ -118,7 +147,47 @@ function nextFingerprint(): string {
       }
 
       case 'list_decisions':
-        return decisionsFixture
+        return decisionsState
+
+      case 'decide': {
+        const decision = decisionsState.find((entry) => entry.id === args.decisionId)
+        if (!decision) fail('unknownDecision', `no decision with id ${String(args.decisionId)}`)
+
+        decision.status = String(args.status)
+        decision.verified = true
+        decision.historyCount += 1
+        decision.signature = `demo-${decision.historyCount}`
+        appendWorkbenchBlock(
+          `## Decision ${demoStamp()} [${decision.status}]\n- id: ${decision.id}\n- action: ${decision.action ?? ''}\n- parameters: ${decision.parameters ?? '{}'}\n- signature: demo-${decision.historyCount}\n- signed-by: demo\n- signed-at: ${demoStamp()}`,
+        )
+        return { ...decision }
+      }
+
+      case 'run_decision': {
+        const decision = decisionsState.find((entry) => entry.id === args.decisionId)
+        if (!decision) fail('unknownDecision', `no decision with id ${String(args.decisionId)}`)
+        if (decision.status !== 'SIGNED' || !decision.verified) {
+          fail('notSigned', 'only a verified SIGNED decision can run')
+        }
+
+        appendWorkbenchBlock(
+          `### Run ${demoStamp()} [ok]\n- decision: ${decision.id}\n- command: bash code/echo.sh\n- exit-code: 0\n- duration-ms: 12\n- sandbox: none\n\n~~~text\nNumTacStudio smoke test\nchapter: chapter-01\n~~~`,
+        )
+        return {
+          decisionId: decision.id,
+          command: 'bash code/echo.sh',
+          exitCode: 0,
+          timedOut: false,
+          durationMs: 12,
+          stdout: 'NumTacStudio smoke test\nchapter: chapter-01\n',
+          stderr: '',
+          truncated: false,
+          sandbox: 'none',
+        }
+      }
+
+      case 'submit_job':
+        fail('sshNotConfigured', 'the demo backend has no cluster to submit to')
 
       case 'check_provenance': {
         // `?broken=1` shows the failure state of the provenance panel.

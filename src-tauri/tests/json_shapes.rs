@@ -36,6 +36,8 @@ fn decision_uses_camel_case_keys() {
         signed_at: Some("2026-12-03T10:16:12Z".into()),
         line: 3,
         raw: "…".into(),
+        verified: true,
+        history_count: 2,
     };
 
     let json = serde_json::to_value(&decision).unwrap();
@@ -50,6 +52,8 @@ fn decision_uses_camel_case_keys() {
         "signedAt",
         "line",
         "raw",
+        "verified",
+        "historyCount",
     ] {
         assert!(json.get(key).is_some(), "missing {key} in {json}");
     }

@@ -3,15 +3,14 @@
 Append-only audit log. The backend is the only writer; history is never
 rewritten.
 
-## Decision 2026-11-28T09:12:00Z [SIGNED]
+## Decision 2026-11-28T09:12:00Z [PROPOSED]
 - id: 7d1f0c4a
 - action: Run the Re_tau = 180 baseline on the M2 mesh
-- parameters: {"mesh": "M2", "re_tau": 180, "flow_through": 20}
-- signature: 3f9a1c7d2e
+- parameters: {"command": "bash", "args": ["code/echo.sh"], "timeout_seconds": 30}
 - signed-by: roymurali
-- signed-at: 2026-11-28T09:14:31Z
+- signed-at: 2026-11-28T09:12:00Z
 
-Submitted to calypso (job 481223), completed in 3 h 12 min.
+Proposed by the scientist. Sign it in the Decisions table to unlock RUN.
 
 ## Decision 2026-11-29T14:05:00Z [REJECTED]
 - id: c2b8e510

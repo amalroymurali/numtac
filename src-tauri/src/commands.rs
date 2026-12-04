@@ -8,11 +8,13 @@ use std::path::Path;
 use serde::Serialize;
 use tauri::State;
 
+use crate::agent_runner::{self, RunRecord};
 use crate::chapter_index::{self, StudyIndex};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::fs_guard::{self, StageFile};
 use crate::preview_server::{self, PlotEntry, PreviewInfo, PreviewServer};
 use crate::provenance::{self, ProvenanceReport};
+use crate::ssh_bridge::{self, JobSubmission};
 use crate::workbench_log::{self, AppendResult, Decision};
 
 /// Validates a study root and returns its chapter index.
@@ -75,6 +77,41 @@ pub fn check_provenance(chapter_path: String) -> AppResult<ProvenanceReport> {
 #[tauri::command]
 pub fn list_decisions(chapter_path: String) -> AppResult<Vec<Decision>> {
     workbench_log::list_decisions(Path::new(&chapter_path))
+}
+
+/// Appends a signed status transition for a decision.
+#[tauri::command]
+pub fn decide(
+    chapter_path: String,
+    decision_id: String,
+    status: String,
+) -> AppResult<Decision> {
+    workbench_log::transition(Path::new(&chapter_path), &decision_id, &status)
+}
+
+/// Runs a signed decision's command inside the chapter and logs the result.
+#[tauri::command]
+pub fn run_decision(chapter_path: String, decision_id: String) -> AppResult<RunRecord> {
+    let chapter = Path::new(&chapter_path);
+    let decision = find_decision(chapter, &decision_id)?;
+    agent_runner::run(chapter, &decision)
+}
+
+/// Submits a signed decision's script over SSH and logs the job id.
+#[tauri::command]
+pub fn submit_job(chapter_path: String, decision_id: String) -> AppResult<JobSubmission> {
+    let chapter = Path::new(&chapter_path);
+    let decision = find_decision(chapter, &decision_id)?;
+    ssh_bridge::submit(chapter, &decision)
+}
+
+fn find_decision(chapter: &Path, decision_id: &str) -> AppResult<Decision> {
+    workbench_log::list_decisions(chapter)?
+        .into_iter()
+        .find(|decision| decision.id.as_deref() == Some(decision_id))
+        .ok_or_else(|| {
+            AppError::new("unknownDecision", format!("no decision with id {decision_id}"))
+        })
 }
 
 /// Appends one entry at the end of `workbench.qmd`; never rewrites history.

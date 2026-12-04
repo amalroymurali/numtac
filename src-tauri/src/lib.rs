@@ -6,14 +6,17 @@
 //!   preview_server — loopback HTTP server for plots/ (implemented)
 //!   workbench_log  — append-only decision log (implemented)
 //!   provenance     — figure → plot → data validation (implemented)
-//!   ssh_bridge     — job submission and polling (phase 4)
-//!   agent_runner   — gated agent subprocesses (phase 4)
+//!   ssh_bridge     — job submission stub (implemented)
+//!   agent_runner   — gated agent subprocesses (implemented)
 //!   watcher        — debounced filesystem events (phase 1, pending)
 
+pub mod agent_runner;
 pub mod chapter_index;
 pub mod error;
 pub mod fs_guard;
 pub mod preview_server;
+pub mod signing;
+pub mod ssh_bridge;
 pub mod provenance;
 pub mod workbench_log;
 
@@ -36,6 +39,9 @@ pub fn run() {
             commands::check_provenance,
             commands::list_decisions,
             commands::append_workbench_entry,
+            commands::decide,
+            commands::run_decision,
+            commands::submit_job,
             commands::initial_study,
             commands::app_info
         ])

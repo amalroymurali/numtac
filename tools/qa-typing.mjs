@@ -57,6 +57,44 @@ await send('Page.enable')
 await send('Runtime.enable')
 await sleep(1500)
 
+if (process.env.QA_WORKBENCH === '1') {
+  const state = {}
+
+  await evaluate("document.querySelector('.pick')?.click()")
+  await sleep(300)
+  state.before = await evaluate(`JSON.stringify({
+    runDisabled: document.querySelector('.run')?.disabled,
+    hint: document.querySelector('.hint')?.innerText,
+    status: document.querySelector('tbody tr .status')?.innerText,
+  })`)
+
+  await evaluate("[...document.querySelectorAll('.actions button')].find((b) => b.innerText === 'Sign')?.click()")
+  await sleep(1200)
+  state.afterSign = await evaluate(`JSON.stringify({
+    runDisabled: document.querySelector('.run')?.disabled,
+    hint: document.querySelector('.hint')?.innerText,
+    status: document.querySelector('tbody tr .status')?.innerText,
+    verified: Boolean(document.querySelector('tbody tr .tick')),
+    banner: document.querySelector('.banner')?.innerText ?? null,
+  })`)
+
+  await evaluate("document.querySelector('.run')?.click()")
+  await sleep(1500)
+  state.afterRun = await evaluate(`JSON.stringify({
+    banner: document.querySelector('.banner')?.innerText ?? null,
+    logHasRun: (document.querySelector('.log-body')?.innerText ?? '').includes('NumTacStudio smoke test'),
+    logBytes: document.querySelector('.log .meta')?.innerText ?? null,
+  })`)
+
+  console.log(JSON.stringify(state, null, 1))
+
+  const shot = await send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(out, Buffer.from(shot.data, 'base64'))
+  console.log(`screenshot: ${out}`)
+  socket.close()
+  process.exit(0)
+}
+
 if (process.env.QA_FIX === '1') {
   const picked = await evaluate(`(() => {
     const select = document.querySelector('.fix select')

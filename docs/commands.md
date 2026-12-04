@@ -69,6 +69,59 @@ The write goes to a scratch file inside `code/` and is renamed over the target,
 so the chapter root never holds an entry outside the schema and a partial write
 is never observable.
 
+## `decide`
+
+Appends a signed status transition for a decision. Never rewrites history: the
+previous blocks stay, and the table shows the latest one per id.
+
+```ts
+decide(chapterPath, decisionId, status): Promise<Decision>
+```
+
+`status` is one of `SIGNED`, `REJECTED`, `DEFERRED`, `POSTPONED` (case
+insensitive). The backend signs
+`numtacstudio/decision/v1` over id, action, parameters, status, signed-by and
+signed-at with HMAC-SHA256 and stores the hex signature in the new block.
+
+Errors: `unknownStatus`, `unknownDecision`, `invalidChapter`, `notFound`, `io`.
+
+## `run_decision`
+
+Runs a signed decision's command inside its chapter and appends the result to
+`workbench.qmd`.
+
+```ts
+runDecision(chapterPath, decisionId): Promise<RunRecord>
+```
+
+`RunRecord`: `{ decisionId, command, exitCode, timedOut, durationMs, stdout,
+stderr, truncated, sandbox }`.
+
+The decision's `parameters` must be JSON:
+`{"command": "bash", "args": ["code/run.sh"], "timeout_seconds": 30}`. Only bare
+names from `bash, sh, zsh, python3, Rscript, quarto` are accepted; an absolute
+path is refused. The child runs with the chapter as cwd, a cleared environment,
+null stdin, 64 KiB output caps and a kill on timeout.
+
+Errors: `notSigned`, `badSignature`, `badParameters`, `commandNotAllowed`,
+`unknownDecision`, `spawn`, `io`.
+
+## `submit_job`
+
+Submits a signed decision's script over SSH and logs the Slurm job id.
+
+```ts
+submitJob(chapterPath, decisionId): Promise<JobSubmission>
+```
+
+`parameters` must be JSON with `host`, `remote_dir`, `script` and optional
+`partition`, `time_limit`. Runs
+`ssh <host> "cd <dir> && sbatch [-p …] [-t …] <script>"` and parses
+`Submitted batch job <id>`.
+
+Errors: `notSigned`, `badSignature`, `badParameters`, `sshFailed`,
+`unknownDecision`.
+
 ## `check_provenance`
 
 Re-validates every figure in a chapter's `results.qmd`.
