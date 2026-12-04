@@ -85,18 +85,25 @@ existing SSH agent/keys; the app stores none.
 
 ## Agent bridge (added after the phase-4 review)
 
-The titlebar **Agent…** button hands the chapter to a local coding agent. It
-builds one brief containing all six documents, signs a decision for the task,
-then runs `opencode`/`claude` in the chapter and logs every tool call and the
-final answer. The gate is the same one: the signature is re-verified before the
-subprocess starts, and the log is snapshotted so an agent rewrite is detected.
-See `docs/agent-bridge.md` for the brief, the `--auto` finding and the honest
+The **Build agent…** button in the Decisions panel hands the chapter to a local
+coding agent. It builds one brief containing all six documents, signs a decision
+for the task, then runs `opencode`/`claude` in the chapter and logs every tool
+call and the final answer. The gate is the same one: the signature is re-verified
+before the subprocess starts, and the log is snapshotted so an agent rewrite is
+detected.
+
+The ScratchPad has a separate **read-only Chat** tab: it signs a read-only
+decision, runs OpenCode's `plan` agent without `--auto`, and verifies the chapter
+tree is unchanged before logging the turn. It is the only LLM in the ScratchPad;
+the build agent is only reachable from Decisions.
+
+See `docs/agent-bridge.md` for the briefs, the `--auto` finding and the honest
 limitations (no OS sandbox; the agent inherits the user's opencode config).
 
 ## Verification
 
 ```sh
-cd numtac-app/src-tauri && cargo test    # 67 tests
+cd numtac-app/src-tauri && cargo test    # 73 tests
 cd numtac-app && npm run check           # svelte-check: 0 errors, 0 warnings
 cd numtac-app && npm run tauri build     # release .app
 ```
