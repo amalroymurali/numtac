@@ -61,7 +61,7 @@
 <svelte:window onkeydown={onKeydown} />
 
 <div class="app">
-  <header class="titlebar">
+  <header class="titlebar" data-tauri-drag-region="deep">
     <div class="brand">
       <span class="mark" aria-hidden="true"></span>
       <span class="product">NumTacStudio</span>

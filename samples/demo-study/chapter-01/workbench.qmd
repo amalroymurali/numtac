@@ -24,3 +24,15 @@ Rejected: the current domain already captures the two-point correlation.
 ## Note
 
 Reference values digitised from Moser, Kim & Mansour (1999), table 1.
+
+Hello
+
+Helllo
+
+## Decision 2026-12-04T09:54:21Z [SIGNED]
+- id: c2b8e510
+- action: Increase the domain length to 8π and rerun
+- parameters: {"length": "8pi"}
+- signature: d8a8c48eb1e8d0700f7e910321a0db5ae86c9bc66082be1604e3150787980b7f
+- signed-by: roymurali
+- signed-at: 2026-12-04T09:54:21Z
