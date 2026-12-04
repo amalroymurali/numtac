@@ -72,6 +72,19 @@ The dialog shows all of it. The same data is appended to `decisions.qmd` as:
 ~~~
 ```
 
+## The signed execute queue
+
+The Decisions panel proposes entries unsigned (`propose_entry`), and the row's
+**Sign** button appends the signed transition (`decide`). Once a build decision
+is `SIGNED` and its signature verifies, it joins the panel's execute queue.
+
+**EXECUTE n** calls `run_agent` for each queued decision in order. Every run
+appends a `### Agent …` block with its tool calls and final update; the panel
+parses those blocks with `list_executions` and shows them under the row's
+**Exec** button. The queue stops on the first failed run, leaving the rest
+signed for the next call. Chat, insert and draft decisions are excluded, as
+are decisions with a shell command or a job submission.
+
 ## Insertion at the cursor
 
 The Instruct and Results live editors have their own entry point: **✦ Agent at

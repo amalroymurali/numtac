@@ -71,21 +71,39 @@ is never observable.
 
 ## `add_entry`
 
-Signs and appends a user-authored surprise or decision.
+Signs and appends a user-authored surprise or decision in one step.
 
 ```ts
 addEntry(chapterPath, kind, text): Promise<Decision>
 ```
 
 `kind` is `surprise` or `decision`. The block is signed with the machine key
-and appended to `decisions.qmd`; nothing unsigned can enter the log.
+and appended to `decisions.qmd`; nothing unsigned can enter the log. The
+Decisions panel uses `propose_entry` instead so the scientist can review the
+entry before signing it.
+
+Errors: `unknownKind`, `emptyAction`, `invalidChapter`, `io`.
+
+## `propose_entry`
+
+Appends an **unsigned** `PROPOSED` block. This is the normal Decisions-panel
+flow: enter or draft, add the proposal, then sign it with `decide`.
+
+```ts
+proposeEntry(chapterPath, kind, text): Promise<Decision>
+```
+
+`kind` is `surprise` or `decision`. The returned block has an id, status
+`PROPOSED` and no signature; `verified` is false. `decide(chapterPath, id,
+'SIGNED')` appends the signed transition and makes it eligible for the execute
+queue.
 
 Errors: `unknownKind`, `emptyAction`, `invalidChapter`, `io`.
 
 ## `draft_entry`
 
 Asks the agent for a one-line entry draft; nothing is signed until the user
-presses **Sign & add**.
+presses **Add proposal** and signs the row.
 
 ```ts
 draftEntry(chapterPath, kind, instruction, agent?, model?): Promise<AgentDraft>
@@ -107,7 +125,8 @@ decide(chapterPath, decisionId, status): Promise<Decision>
 ```
 
 `status` is one of `SIGNED`, `REJECTED`, `DEFERRED`, `POSTPONED` (case
-insensitive). The backend signs
+insensitive). `DEFERRED` is kept for existing logs; the Decisions panel exposes
+Sign / Reject / Postpone. The backend signs
 `numtacstudio/decision/v1` over id, action, parameters, status, signed-by and
 signed-at with HMAC-SHA256 and stores the hex signature in the new block.
 
@@ -152,7 +171,8 @@ optional `parameters.model` is passed as `--model`. `task` overrides
 `parameters.task`, which overrides the decision's `action`.
 
 The chapter's prose documents are attached as one brief, the child runs with the
-chapter as cwd, and the run is appended to `decisions.qmd`.
+chapter as cwd, and the run is appended to `decisions.qmd`. The Decisions
+panel's **EXECUTE** queue calls this for each signed, unexecuted build decision.
 
 Errors: `notADecision`, `notSigned`, `badSignature`, `agentNotAllowed`,
 `emptyTask`, `spawn`, `logTampered`, `io`.
@@ -274,6 +294,24 @@ listDecisions(chapterPath): Promise<Decision[]>
 signedBy, signedAt, line, raw }`. `status` comes from the heading brackets and
 defaults to `UNMARKED`; unknown keys are ignored, so a malformed block never
 hides its neighbours.
+
+## `list_executions`
+
+Parses the post-execute blocks of `decisions.qmd`: any `### …` block that
+carries a `- decision: <id>` line (`### Agent`, `### Run`, `### Chat`,
+`### Job`, …).
+
+```ts
+listExecutions(chapterPath): Promise<ExecutionEntry[]>
+```
+
+`ExecutionEntry`: `{ kind, timestamp, status, decisionId, line, agent, model,
+task, command, exitCode, durationMs, cost, toolCalls, output, stderr }`.
+`kind` is lower-case; `status` is the heading label (`ok`, `timeout`,
+`exit 1`). The Decisions panel groups these entries by `decisionId` and shows
+them under the row's **Exec** button.
+
+Errors: `invalidChapter`, `notFound`, `io`.
 
 ## `start_preview_server`
 

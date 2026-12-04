@@ -187,6 +187,27 @@ export interface AgentRun {
   truncated: boolean
 }
 
+/** One post-execute record attached to a decision by `- decision: <id>`. */
+export interface ExecutionEntry {
+  /** Lower-case heading kind: `agent`, `run`, `chat`, `job`, … */
+  kind: string
+  timestamp: string
+  /** Label from the heading brackets: `ok`, `timeout`, `exit 1`, … */
+  status: string
+  decisionId: string
+  line: number
+  agent: string | null
+  model: string | null
+  task: string | null
+  command: string | null
+  exitCode: number | null
+  durationMs: number | null
+  cost: number | null
+  toolCalls: AgentToolCall[]
+  output: string
+  stderr: string
+}
+
 export interface AgentDispatch {
   /** The signed block that authorised the run (already appended). */
   decision: Decision
@@ -318,6 +339,11 @@ export async function listDecisions(chapterPath: string): Promise<Decision[]> {
   return invoke<Decision[]>('list_decisions', { chapterPath })
 }
 
+/** Reads the post-execute records (agent, run, chat, job) from the log. */
+export async function listExecutions(chapterPath: string): Promise<ExecutionEntry[]> {
+  return invoke<ExecutionEntry[]>('list_executions', { chapterPath })
+}
+
 /** Appends a signed status transition (`SIGNED`, `REJECTED`, `DEFERRED`, `POSTPONED`). */
 export async function decide(
   chapterPath: string,
@@ -335,6 +361,15 @@ export async function runDecision(
   return invoke<RunRecord>('run_decision', { chapterPath, decisionId })
 }
 
+/** Hands an already-signed decision to the local coding agent. */
+export async function runAgent(
+  chapterPath: string,
+  decisionId: string,
+  task?: string,
+): Promise<AgentRun> {
+  return invoke<AgentRun>('run_agent', { chapterPath, decisionId, task })
+}
+
 /** Signs and appends a user-authored surprise or decision. */
 export async function addEntry(
   chapterPath: string,
@@ -342,6 +377,15 @@ export async function addEntry(
   text: string,
 ): Promise<Decision> {
   return invoke<Decision>('add_entry', { chapterPath, kind, text })
+}
+
+/** Appends an unsigned proposal; the row's Sign button calls `decide`. */
+export async function proposeEntry(
+  chapterPath: string,
+  kind: 'decision' | 'surprise',
+  text: string,
+): Promise<Decision> {
+  return invoke<Decision>('propose_entry', { chapterPath, kind, text })
 }
 
 export interface AgentDraft {

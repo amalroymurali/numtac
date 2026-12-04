@@ -3,7 +3,7 @@
 
 use numtacstudio_lib::agent_bridge::{ChatTurn, ToolCall};
 use numtacstudio_lib::fs_guard::StageFile;
-use numtacstudio_lib::decision_log::{AppendResult, Decision};
+use numtacstudio_lib::decision_log::{AppendResult, Decision, ExecutionEntry};
 
 #[test]
 fn stage_file_uses_camel_case_keys() {
@@ -110,6 +110,56 @@ fn chat_turn_uses_camel_case_keys() {
         "exitCode",
         "durationMs",
         "cost",
+    ] {
+        assert!(json.get(key).is_some(), "missing {key} in {json}");
+    }
+    for key in ["tool", "status", "input", "output"] {
+        assert!(json["toolCalls"][0].get(key).is_some(), "missing tool call {key}");
+    }
+}
+
+#[test]
+fn execution_entry_uses_camel_case_keys() {
+    let entry = ExecutionEntry {
+        kind: "agent".into(),
+        timestamp: "2026-12-04T12:00:00Z".into(),
+        status: "ok".into(),
+        decision_id: "abc123".into(),
+        line: 12,
+        agent: Some("opencode".into()),
+        model: Some("default".into()),
+        task: Some("Run the mesh study".into()),
+        command: None,
+        exit_code: Some(0),
+        duration_ms: Some(1234),
+        cost: Some(0.001),
+        tool_calls: vec![ToolCall {
+            tool: "read".into(),
+            status: "completed".into(),
+            input: "results.qmd".into(),
+            output: "42 lines".into(),
+        }],
+        output: "The mesh is 188.6 M nodes.".into(),
+        stderr: String::new(),
+    };
+
+    let json = serde_json::to_value(&entry).unwrap();
+    for key in [
+        "kind",
+        "timestamp",
+        "status",
+        "decisionId",
+        "line",
+        "agent",
+        "model",
+        "task",
+        "command",
+        "exitCode",
+        "durationMs",
+        "cost",
+        "toolCalls",
+        "output",
+        "stderr",
     ] {
         assert!(json.get(key).is_some(), "missing {key} in {json}");
     }

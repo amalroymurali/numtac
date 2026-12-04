@@ -21,6 +21,7 @@ use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
 
+use crate::agent_bridge::ToolCall;
 use crate::error::{AppError, AppResult};
 use crate::fs_guard::{self, DECISIONS_FILE};
 use crate::signing;
@@ -60,6 +61,31 @@ pub struct AppendResult {
     pub total_bytes: u64,
     pub fingerprint: String,
     pub modified_at_ms: u64,
+}
+
+/// One post-execute record attached to a decision by `- decision: <id>`.
+///
+/// The heading kind is lower-case (`agent`, `run`, `chat`, `job`, …); the
+/// status is the label in the heading brackets (`ok`, `timeout`, `exit 1`).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecutionEntry {
+    pub kind: String,
+    pub timestamp: String,
+    pub status: String,
+    pub decision_id: String,
+    /// 1-based line of the heading, for jump-to-source later.
+    pub line: usize,
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub task: Option<String>,
+    pub command: Option<String>,
+    pub exit_code: Option<i32>,
+    pub duration_ms: Option<u64>,
+    pub cost: Option<f64>,
+    pub tool_calls: Vec<ToolCall>,
+    pub output: String,
+    pub stderr: String,
 }
 
 /// Parses every `## Decision …` and `## Surprise …` block in the log.
@@ -207,6 +233,193 @@ pub fn summarise(all: Vec<Decision>) -> Vec<Decision> {
         .collect()
 }
 
+/// Reads every post-execute record out of `decisions.qmd`.
+pub fn list_executions(chapter: &Path) -> AppResult<Vec<ExecutionEntry>> {
+    let file = fs_guard::read_stage_file(chapter, "decisions")?;
+    Ok(parse_executions(&file.text))
+}
+
+/// Parses every `### …` block that carries a `- decision: <id>` line.
+///
+/// This covers agent runs (`### Agent`), shell runs (`### Run`), chat turns
+/// (`### Chat`), job submissions (`### Job`) and any future block that follows
+/// the same shape.
+pub fn parse_executions(text: &str) -> Vec<ExecutionEntry> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut entries = Vec::new();
+    let mut index = 0;
+
+    while index < lines.len() {
+        let Some(rest) = lines[index].strip_prefix("### ") else {
+            index += 1;
+            continue;
+        };
+
+        let (kind, timestamp, status) = split_execution_heading(rest);
+        if kind.is_empty() {
+            index += 1;
+            continue;
+        }
+
+        let mut entry = ExecutionEntry {
+            kind,
+            timestamp,
+            status,
+            decision_id: String::new(),
+            line: index + 1,
+            agent: None,
+            model: None,
+            task: None,
+            command: None,
+            exit_code: None,
+            duration_ms: None,
+            cost: None,
+            tool_calls: Vec::new(),
+            output: String::new(),
+            stderr: String::new(),
+        };
+
+        index += 1;
+        while index < lines.len() {
+            let line = lines[index].trim_end();
+            let Some(body) = line.strip_prefix("- ") else {
+                break;
+            };
+            if let Some((key, value)) = body.split_once(':') {
+                let value = value.trim().to_string();
+                match key.trim() {
+                    "decision" => entry.decision_id = value,
+                    "agent" => entry.agent = Some(value),
+                    "model" => entry.model = Some(value),
+                    "task" => entry.task = Some(value),
+                    "user" if entry.task.is_none() => entry.task = Some(value),
+                    "command" => entry.command = Some(value),
+                    "exit-code" => {
+                        entry.exit_code = value.parse::<i32>().ok();
+                    }
+                    "duration-ms" => {
+                        entry.duration_ms = value.parse::<u64>().ok();
+                    }
+                    "cost" => {
+                        entry.cost = value.parse::<f64>().ok();
+                    }
+                    _ => {}
+                }
+            }
+            index += 1;
+        }
+
+        while index < lines.len()
+            && !lines[index].starts_with("### ")
+            && !lines[index].starts_with("## ")
+        {
+            let line = lines[index].trim_end();
+
+            if let Some(section) = line.strip_prefix("#### ") {
+                let section = section.trim().to_string();
+                index += 1;
+
+                if section.eq_ignore_ascii_case("Tool calls") {
+                    while index < lines.len()
+                        && !lines[index].starts_with("#### ")
+                        && !lines[index].starts_with("### ")
+                        && !lines[index].starts_with("## ")
+                    {
+                        if let Some(call) = parse_execution_tool(lines[index]) {
+                            entry.tool_calls.push(call);
+                        }
+                        index += 1;
+                    }
+                } else {
+                    while index < lines.len()
+                        && !lines[index].trim_start().starts_with("~~~")
+                        && !lines[index].starts_with("#### ")
+                        && !lines[index].starts_with("### ")
+                        && !lines[index].starts_with("## ")
+                    {
+                        index += 1;
+                    }
+                    if index < lines.len() && lines[index].trim_start().starts_with("~~~") {
+                        let body = read_fence(&lines, &mut index);
+                        assign_execution_body(&mut entry, &section, body);
+                    }
+                }
+            } else if line.trim_start().starts_with("~~~") {
+                let body = read_fence(&lines, &mut index);
+                assign_execution_body(&mut entry, "", body);
+            } else {
+                index += 1;
+            }
+        }
+
+        if !entry.decision_id.is_empty() {
+            entries.push(entry);
+        }
+    }
+
+    entries
+}
+
+fn split_execution_heading(rest: &str) -> (String, String, String) {
+    let trimmed = rest.trim_end();
+    let (without_status, status) = if trimmed.ends_with(']') {
+        match trimmed.rfind('[') {
+            Some(open) => (
+                trimmed[..open].trim_end(),
+                trimmed[open + 1..trimmed.len() - 1].trim().to_string(),
+            ),
+            None => (trimmed, "unknown".to_string()),
+        }
+    } else {
+        (trimmed, "unknown".to_string())
+    };
+
+    let mut parts = without_status.split_whitespace();
+    let kind = parts.next().unwrap_or("").to_ascii_lowercase();
+    let timestamp = parts.next().unwrap_or("").to_string();
+    (kind, timestamp, status)
+}
+
+fn read_fence(lines: &[&str], index: &mut usize) -> String {
+    // The caller points at the opening `~~~`; skip it and collect to the close.
+    *index += 1;
+    let mut body = Vec::new();
+    while *index < lines.len() {
+        if lines[*index].trim() == "~~~" {
+            *index += 1;
+            break;
+        }
+        body.push(lines[*index]);
+        *index += 1;
+    }
+    body.join("\n")
+}
+
+fn assign_execution_body(entry: &mut ExecutionEntry, section: &str, body: String) {
+    let section = section.trim().to_ascii_lowercase();
+    if section == "output" || section == "reply" || section == "inserted at the cursor" {
+        entry.output = body;
+    } else if entry.output.is_empty() {
+        entry.output = body;
+    } else if entry.stderr.is_empty() {
+        entry.stderr = body;
+    }
+}
+
+fn parse_execution_tool(line: &str) -> Option<ToolCall> {
+    let line = line.trim();
+    let rest = line.strip_prefix("- `")?;
+    let (tool, rest) = rest.split_once("` [")?;
+    let (status, rest) = rest.split_once("] ")?;
+    let (input, output) = rest.split_once(" → ").unwrap_or((rest, ""));
+    Some(ToolCall {
+        tool: tool.to_string(),
+        status: status.to_string(),
+        input: input.to_string(),
+        output: output.to_string(),
+    })
+}
+
 /// True when the block's signature matches the fields it claims to cover.
 pub fn verify(decision: &Decision) -> bool {
     signing::load_key()
@@ -300,6 +513,52 @@ pub fn sign_new(
         line: 0,
         raw: block,
         verified: true,
+        history_count: 1,
+    })
+}
+
+/// Appends an unsigned proposal for a scientist to sign or reject.
+///
+/// The block carries an id and the action, but no signature: `transition` is
+/// the only path that turns it into a signed decision. This is the normal
+/// Decisions-panel flow — enter or draft, add the proposal, then sign it.
+pub fn propose(
+    chapter: &Path,
+    kind: &str,
+    action: &str,
+    parameters: &str,
+) -> AppResult<Decision> {
+    let kind = normalize_kind(kind)?;
+    let action = one_line(action);
+    let parameters = one_line(parameters);
+    if action.is_empty() {
+        return Err(AppError::new("emptyAction", "a decision needs an action"));
+    }
+
+    let id = signing::new_id();
+    let timestamp = signing::now_iso8601();
+    let status = "PROPOSED".to_string();
+    let heading = format!("## {} {timestamp} [{status}]", kind_heading(&kind));
+    let block = format!(
+        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}"
+    );
+
+    append(chapter, &block)?;
+
+    Ok(Decision {
+        kind,
+        id: Some(id),
+        heading,
+        timestamp: Some(timestamp),
+        status,
+        action: Some(action),
+        parameters: Some(parameters),
+        signature: None,
+        signed_by: None,
+        signed_at: None,
+        line: 0,
+        raw: block,
+        verified: false,
         history_count: 1,
     })
 }
@@ -555,6 +814,106 @@ mod tests {
             sign_new(&chapter, "rumour", "x", "{}").unwrap_err().code,
             "unknownKind"
         );
+    }
+
+    #[test]
+    fn proposes_an_unsigned_block_then_signs_it() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        fs::write(chapter.join(DECISIONS_FILE), "# Workbench\n").unwrap();
+
+        let proposed = propose(&chapter, "decision", "Rerun the mesh at Re_tau = 395", "{}")
+            .unwrap();
+        assert_eq!(proposed.status, "PROPOSED");
+        assert!(!proposed.verified);
+        assert!(proposed.signature.is_none());
+
+        let id = proposed.id.clone().unwrap();
+        let listed = list_decisions(&chapter).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].status, "PROPOSED");
+        assert!(!listed[0].verified);
+
+        let signed = transition(&chapter, &id, "SIGNED").unwrap();
+        assert_eq!(signed.status, "SIGNED");
+        assert!(signed.verified);
+
+        let listed = list_decisions(&chapter).unwrap();
+        assert_eq!(listed[0].status, "SIGNED");
+        assert!(listed[0].verified);
+        assert_eq!(listed[0].history_count, 2);
+        assert_eq!(
+            listed[0].action.as_deref(),
+            Some("Rerun the mesh at Re_tau = 395")
+        );
+    }
+
+    #[test]
+    fn parses_post_execute_entries() {
+        let text = "\
+## Decision 2026-12-04T10:00:00Z [SIGNED]
+- id: abc123
+- action: Run the mesh study
+
+### Agent 2026-12-04T10:05:00Z [ok]
+- decision: abc123
+- agent: opencode
+- model: default
+- task: Run the mesh study
+- exit-code: 0
+- duration-ms: 1234
+- tool-calls: 1
+- cost: 0.0010
+
+#### Tool calls
+
+- `read` [completed] results.qmd → 42 lines
+
+#### Output
+
+~~~text
+The mesh is 188.6 M nodes.
+~~~
+
+### Run 2026-12-04T10:06:00Z [exit 1]
+- decision: abc123
+- command: bash code/run.sh
+- exit-code: 1
+- duration-ms: 42
+- sandbox: none
+
+~~~text
+stdout line
+~~~
+
+~~~text
+stderr line
+~~~
+";
+
+        let entries = parse_executions(text);
+        assert_eq!(entries.len(), 2);
+
+        let agent = &entries[0];
+        assert_eq!(agent.kind, "agent");
+        assert_eq!(agent.decision_id, "abc123");
+        assert_eq!(agent.status, "ok");
+        assert_eq!(agent.agent.as_deref(), Some("opencode"));
+        assert_eq!(agent.task.as_deref(), Some("Run the mesh study"));
+        assert_eq!(agent.exit_code, Some(0));
+        assert_eq!(agent.duration_ms, Some(1234));
+        assert_eq!(agent.cost, Some(0.001));
+        assert_eq!(agent.tool_calls.len(), 1);
+        assert_eq!(agent.tool_calls[0].tool, "read");
+        assert!(agent.output.contains("188.6 M nodes"));
+
+        let run = &entries[1];
+        assert_eq!(run.kind, "run");
+        assert_eq!(run.status, "exit 1");
+        assert_eq!(run.command.as_deref(), Some("bash code/run.sh"));
+        assert_eq!(run.output, "stdout line");
+        assert_eq!(run.stderr, "stderr line");
     }
 
     #[test]

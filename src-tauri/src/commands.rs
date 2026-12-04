@@ -120,6 +120,20 @@ pub fn add_entry(chapter_path: String, kind: String, text: String) -> AppResult<
     decision_log::sign_new(Path::new(&chapter_path), &kind, text.trim(), "{}")
 }
 
+/// Appends an unsigned proposal; the row's Sign button calls `decide`.
+#[tauri::command]
+pub fn propose_entry(chapter_path: String, kind: String, text: String) -> AppResult<Decision> {
+    decision_log::propose(Path::new(&chapter_path), &kind, text.trim(), "{}")
+}
+
+/// Reads the post-execute records (agent, run, chat, job) from the log.
+#[tauri::command]
+pub fn list_executions(
+    chapter_path: String,
+) -> AppResult<Vec<decision_log::ExecutionEntry>> {
+    decision_log::list_executions(Path::new(&chapter_path))
+}
+
 /// Asks the agent for a one-line surprise/decision draft. Nothing is signed
 /// until the scientist presses Sign & add in the composer.
 #[tauri::command(async)]

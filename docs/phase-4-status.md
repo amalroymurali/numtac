@@ -97,20 +97,26 @@ decision, runs OpenCode's `plan` agent without `--auto`, and verifies the chapte
 tree is unchanged before logging the turn. It is the only LLM in the ScratchPad;
 the build agent is only reachable from Decisions.
 
+The Decisions panel now proposes unsigned entries, signs them through the row's
+Sign/Reject/Postpone buttons, and queues every signed, verified build decision.
+**EXECUTE n** runs the queue through the build agent and appends a `### Agent`
+post-execute entry for each decision; `list_executions` parses those entries back
+into the row's **Exec** view.
+
 See `docs/agent-bridge.md` for the briefs, the `--auto` finding and the honest
 limitations (no OS sandbox; the agent inherits the user's opencode config).
 
 ## Verification
 
 ```sh
-cd numtac-app/src-tauri && cargo test    # 87 tests
+cd numtac-app/src-tauri && cargo test    # 90 tests
 cd numtac-app && npm run check           # svelte-check: 0 errors, 0 warnings
 cd numtac-app && npm run tauri build     # release .app
 ```
 
 Observed on this machine (2026-12-04):
 
-- `cargo test` → 74 unit + 2 fixture + 4 payload-shape + 7 HTTP tests pass.
+- `cargo test` → 76 unit + 2 fixture + 5 payload-shape + 7 HTTP tests pass.
   New coverage: the RFC 4231 HMAC-SHA256 vector, canonical-payload separation,
   ISO-8601 conversion, UUID shape, 0600 key creation, signed transitions,
   latest-status summarisation, refusal of an unsigned decision, refusal of a

@@ -45,14 +45,23 @@ Two tabs share the panel:
 The panel groups **Surprises above Decisions**, both read from the same
 append-only `decisions.qmd`:
 
-- A surprise can be signed. A decision additionally gets Sign / Reject / Defer /
-  Postpone.
-- The composer writes a surprise or a decision, signs it and appends it. The
-  agent can draft one line with **✦ Ask agent**, but the scientist must press
-  **Sign & add**.
-- **RUN** is enabled only for a signed, verified decision; surprises cannot run.
-- **✦ Build agent…** opens the only build-mode LLM: it may write under `code/`,
-  `data/` and `plots/`. The signed decision is appended before the agent starts.
+- **Propose an entry** writes an unsigned `PROPOSED` block. The row's
+  **Sign / Reject / Postpone** buttons append a signed status transition; a
+  surprise only gets **Sign**. Nothing enters the execute queue until it is
+  signed and its signature verifies.
+- **✦ Ask agent** in the composer drafts one line; the scientist reviews it,
+  presses **Add proposal**, then signs the row.
+- **EXECUTE n** runs every signed, verified build decision that has no
+  successful agent execution yet. It calls the build agent sequentially, so
+  each decision gets its own `### Agent …` post-execute entry with the tool
+  calls and the final update. Execution stops on the first failure; the
+  remaining decisions stay queued.
+- **Exec** on each row shows the post-execute entries (`agent`, `run`, `chat`,
+  `job`). Click it to expand the update, its tool calls and its output.
+- **Run cmd** runs a decision's allow-listed shell command; **Submit** sends a
+  job over SSH. These are separate from the LLM execute queue.
+- **✦ Build…** opens the ad-hoc build agent. It is the only build-mode entry
+  point outside the queue, and it still signs a decision before running.
 - The log below the composer renders the whole file read-only.
 
 ## Dashboard

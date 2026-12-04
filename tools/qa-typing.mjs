@@ -796,6 +796,101 @@ if (process.env.QA_WORKBENCH === '1') {
   process.exit(0)
 }
 
+if (process.env.QA_QUEUE === '1') {
+  const state = {}
+
+  const clickTab = async (label) =>
+    evaluate(
+      `[...document.querySelectorAll('.tabs button')].find((b) => b.innerText.includes(${JSON.stringify(label)}))?.click()`,
+    )
+  const rowFor = async (needle) =>
+    evaluate(`(() => {
+      const row = [...document.querySelectorAll('tbody tr')]
+        .find((tr) => tr.innerText.includes(${JSON.stringify(needle)}))
+      if (!row) return null
+      return {
+        text: row.innerText.replace(/\\s+/g, ' ').trim(),
+        status: row.querySelector('.status')?.innerText ?? null,
+        signature: row.children[4]?.innerText ?? null,
+        exec: row.querySelector('.history-btn')?.innerText.trim() ?? null,
+        actions: [...row.querySelectorAll('.actions button')].map((b) => b.innerText.trim()),
+      }
+    })()`)
+
+  await clickTab('Decisions')
+  await sleep(700)
+
+  await evaluate(`(() => {
+    const textarea = document.querySelector('.composer textarea')
+    if (!textarea) return false
+    textarea.focus()
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    setter.call(textarea, 'Rerun the mesh at Re_tau = 395')
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  })()`)
+  await sleep(150)
+  await evaluate(
+    `[...document.querySelectorAll('.composer-actions button')].find((b) => b.innerText.includes('Add proposal'))?.click()`,
+  )
+  await sleep(700)
+
+  state.proposed = await rowFor('Rerun the mesh at Re_tau = 395')
+  state.proposedExecute = await evaluate(
+    `[...document.querySelectorAll('.panel-head button')].find((b) => b.innerText.includes('EXECUTE'))?.innerText ?? null`,
+  )
+
+  await evaluate(`(() => {
+    const row = [...document.querySelectorAll('tbody tr')]
+      .find((tr) => tr.innerText.includes('Rerun the mesh at Re_tau = 395'))
+    const sign = [...(row?.querySelectorAll('.actions button') ?? [])]
+      .find((b) => b.innerText.trim() === 'Sign')
+    sign?.click()
+  })()`)
+  await sleep(700)
+
+  state.signed = await rowFor('Rerun the mesh at Re_tau = 395')
+  state.signedExecute = await evaluate(
+    `[...document.querySelectorAll('.panel-head button')].find((b) => b.innerText.includes('EXECUTE'))?.innerText ?? null`,
+  )
+
+  await evaluate(
+    `[...document.querySelectorAll('.panel-head button')].find((b) => b.innerText.includes('EXECUTE'))?.click()`,
+  )
+  await sleep(500)
+  state.running = await evaluate(`JSON.stringify({
+    button: [...document.querySelectorAll('.panel-head button')].find((b) => b.innerText.includes('EXECUTING'))?.innerText ?? null,
+    hint: document.querySelector('.panel-head .hint')?.innerText ?? null,
+  })`)
+
+  await sleep(1900)
+  state.executed = await rowFor('Rerun the mesh at Re_tau = 395')
+  state.executedExecute = await evaluate(
+    `[...document.querySelectorAll('.panel-head button')].find((b) => b.innerText.includes('EXECUTE'))?.innerText ?? null`,
+  )
+
+  await evaluate(`(() => {
+    const row = [...document.querySelectorAll('tbody tr')]
+      .find((tr) => tr.innerText.includes('Rerun the mesh at Re_tau = 395'))
+    row?.querySelector('.history-btn')?.click()
+  })()`)
+  await sleep(500)
+  state.history = await evaluate(`JSON.stringify({
+    entries: document.querySelectorAll('.exec-list .exec').length,
+    kind: document.querySelector('.exec .kind')?.innerText ?? null,
+    status: document.querySelector('.exec .status')?.innerText ?? null,
+    output: document.querySelector('.exec .output')?.innerText.replace(/\\s+/g, ' ').trim() ?? null,
+    tools: document.querySelector('.exec .tools summary')?.innerText ?? null,
+  })`)
+
+  console.log(JSON.stringify(state, null, 1))
+  const shot = await send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(out, Buffer.from(shot.data, 'base64'))
+  console.log(`screenshot: ${out}`)
+  socket.close()
+  process.exit(0)
+}
+
 if (process.env.QA_CHAT === '1') {
   const state = {}
 

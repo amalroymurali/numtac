@@ -19,6 +19,7 @@ import App from './App.svelte'
 import type {
   ChatTurn,
   Decision,
+  ExecutionEntry,
   PlotEntry,
   ProvenanceReport,
   StageFile,
@@ -94,6 +95,10 @@ const decisionsState = structuredClone(decisionsFixture) as Decision[]
 // from `### Chat …` blocks in decisions.qmd.
 const chatState = new Map<string, { sessionId: string | null; turns: ChatTurn[] }>()
 
+// Post-execute records, in log order. The real backend parses them from
+// `### Agent`, `### Run`, `### Chat` and `### Job` blocks.
+const executionsState: ExecutionEntry[] = []
+
 function appendWorkbenchBlock(block: string): void {
   const key = 'chapter-01::decisions'
   const file = files.get(key)
@@ -164,17 +169,24 @@ function demoStamp(): string {
       case 'list_decisions':
         return decisionsState
 
+      case 'list_executions':
+        return structuredClone(executionsState)
+
       case 'decide': {
         const decision = decisionsState.find((entry) => entry.id === args.decisionId)
         if (!decision) fail('unknownDecision', `no decision with id ${String(args.decisionId)}`)
 
+        const stamp = demoStamp()
         decision.status = String(args.status)
         decision.verified = true
         decision.historyCount += 1
         decision.signature = `demo-${decision.historyCount}`
+        decision.signedBy = 'demo'
+        decision.signedAt = stamp
+        decision.timestamp = stamp
         const heading = decision.kind === 'surprise' ? 'Surprise' : 'Decision'
         appendWorkbenchBlock(
-          `## ${heading} ${demoStamp()} [${decision.status}]\n- kind: ${decision.kind}\n- id: ${decision.id}\n- action: ${decision.action ?? ''}\n- parameters: ${decision.parameters ?? '{}'}\n- signature: demo-${decision.historyCount}\n- signed-by: demo\n- signed-at: ${demoStamp()}`,
+          `## ${heading} ${stamp} [${decision.status}]\n- kind: ${decision.kind}\n- id: ${decision.id}\n- action: ${decision.action ?? ''}\n- parameters: ${decision.parameters ?? '{}'}\n- signature: demo-${decision.historyCount}\n- signed-by: demo\n- signed-at: ${stamp}`,
         )
         return { ...decision }
       }
@@ -186,9 +198,27 @@ function demoStamp(): string {
           fail('notSigned', 'only a verified SIGNED decision can run')
         }
 
+        const stamp = demoStamp()
         appendWorkbenchBlock(
-          `### Run ${demoStamp()} [ok]\n- decision: ${decision.id}\n- command: bash code/echo.sh\n- exit-code: 0\n- duration-ms: 12\n- sandbox: none\n\n~~~text\nNumTacStudio smoke test\nchapter: chapter-01\n~~~`,
+          `### Run ${stamp} [ok]\n- decision: ${decision.id}\n- command: bash code/echo.sh\n- exit-code: 0\n- duration-ms: 12\n- sandbox: none\n\n~~~text\nNumTacStudio smoke test\nchapter: chapter-01\n~~~`,
         )
+        executionsState.push({
+          kind: 'run',
+          timestamp: stamp,
+          status: 'ok',
+          decisionId: decision.id ?? '',
+          line: executionsState.length + 1,
+          agent: null,
+          model: null,
+          task: null,
+          command: 'bash code/echo.sh',
+          exitCode: 0,
+          durationMs: 12,
+          cost: null,
+          toolCalls: [],
+          output: 'NumTacStudio smoke test\nchapter: chapter-01',
+          stderr: '',
+        })
         return {
           decisionId: decision.id,
           command: 'bash code/echo.sh',
@@ -268,6 +298,24 @@ function demoStamp(): string {
         appendWorkbenchBlock(
           `### Agent ${stamp} [insert ok]\n- decision: ${id}\n- agent: ${agent}\n- model: ${model ?? 'default'}\n- stage: ${stage}.qmd\n- instruction: ${instruction}\n- exit-code: 0\n- duration-ms: 12400\n- chars: ${insertion.length}\n- cost: 0.0086\n\n#### Inserted at the cursor\n\n~~~markdown\n${insertion}\n~~~`,
         )
+
+        executionsState.push({
+          kind: 'agent',
+          timestamp: stamp,
+          status: 'insert ok',
+          decisionId: id,
+          line: executionsState.length + 1,
+          agent,
+          model,
+          task: instruction,
+          command: null,
+          exitCode: 0,
+          durationMs: 12400,
+          cost: 0.0086,
+          toolCalls: [],
+          output: insertion,
+          stderr: '',
+        })
 
         return { decision: { ...decision }, run, insertion }
       }
@@ -360,7 +408,94 @@ function demoStamp(): string {
             .join('\n')}\n\n#### Output\n\n~~~text\n${run.output}\n~~~`,
         )
 
+        executionsState.push({
+          kind: 'agent',
+          timestamp: stamp,
+          status: 'ok',
+          decisionId: id,
+          line: executionsState.length + 1,
+          agent,
+          model,
+          task: decision.action,
+          command: null,
+          exitCode: 0,
+          durationMs: 18400,
+          cost: 0.0412,
+          toolCalls,
+          output: run.output,
+          stderr: '',
+        })
+
         return { decision: { ...decision }, run }
+      }
+
+      case 'run_agent': {
+        await new Promise((resolve) => setTimeout(resolve, 1200))
+
+        const id = String(args.decisionId ?? '')
+        const decision = decisionsState.find((entry) => entry.id === id)
+        if (!decision) fail('unknownDecision', `no decision with id ${id}`)
+        if (decision.status !== 'SIGNED' || !decision.verified) {
+          fail('notSigned', 'only a verified SIGNED decision can run')
+        }
+
+        const stamp = demoStamp()
+        const task = decision.action ?? 'Run the decision'
+        const toolCalls = [
+          {
+            tool: 'read',
+            status: 'completed',
+            input: 'instruct.qmd',
+            output: 'chapter brief',
+          },
+          {
+            tool: 'edit',
+            status: 'completed',
+            input: 'code/run.py',
+            output: '1 hunk applied',
+          },
+        ]
+        const output =
+          `Updated the chapter for **${task}**.\n\n` +
+          'The build agent applied the decision and recorded this post-execute entry. ' +
+          'Review the diff under code/, data/ and plots/ before the next run.'
+
+        executionsState.push({
+          kind: 'agent',
+          timestamp: stamp,
+          status: 'ok',
+          decisionId: id,
+          line: executionsState.length + 1,
+          agent: 'opencode',
+          model: null,
+          task,
+          command: null,
+          exitCode: 0,
+          durationMs: 1200,
+          cost: 0.0009,
+          toolCalls,
+          output,
+          stderr: '',
+        })
+
+        appendWorkbenchBlock(
+          `### Agent ${stamp} [ok]\n- decision: ${id}\n- agent: opencode\n- model: default\n- task: ${task}\n- exit-code: 0\n- duration-ms: 1200\n- tool-calls: 2\n- cost: 0.0009\n\n#### Tool calls\n\n- \`read\` [completed] instruct.qmd → chapter brief\n- \`edit\` [completed] code/run.py → 1 hunk applied\n\n#### Output\n\n~~~text\n${output}\n~~~`,
+        )
+
+        return {
+          decisionId: id,
+          agent: 'opencode',
+          model: null,
+          task,
+          exitCode: 0,
+          timedOut: false,
+          durationMs: 1200,
+          toolCalls,
+          output,
+          stderr: '',
+          cost: 0.0009,
+          truncated: false,
+        }
       }
 
       case 'submit_job':
@@ -413,6 +548,39 @@ function demoStamp(): string {
         decisionsState.push(decision)
         appendWorkbenchBlock(
           `## ${kind === 'surprise' ? 'Surprise' : 'Decision'} ${stamp} [SIGNED]\n- kind: ${kind}\n- id: ${id}\n- action: ${text}\n- parameters: {}\n- signature: demo-${id}\n- signed-by: demo\n- signed-at: ${stamp}`,
+        )
+        return { ...decision }
+      }
+
+      case 'propose_entry': {
+        const kind = String(args.kind ?? 'surprise')
+        if (kind !== 'surprise' && kind !== 'decision') {
+          fail('unknownKind', `a block is a decision or a surprise, not ${kind}`)
+        }
+        const text = String(args.text ?? '').trim()
+        if (!text) fail('emptyAction', 'a decision needs an action')
+
+        const id = Math.random().toString(16).slice(2, 10)
+        const stamp = demoStamp()
+        const decision: Decision = {
+          kind: kind as 'surprise' | 'decision',
+          id,
+          heading: `## ${kind === 'surprise' ? 'Surprise' : 'Decision'} ${stamp} [PROPOSED]`,
+          timestamp: stamp,
+          status: 'PROPOSED',
+          action: text,
+          parameters: '{}',
+          signature: null,
+          signedBy: null,
+          signedAt: null,
+          line: 0,
+          raw: '',
+          verified: false,
+          historyCount: 1,
+        }
+        decisionsState.push(decision)
+        appendWorkbenchBlock(
+          `## ${kind === 'surprise' ? 'Surprise' : 'Decision'} ${stamp} [PROPOSED]\n- kind: ${kind}\n- id: ${id}\n- action: ${text}\n- parameters: {}`,
         )
         return { ...decision }
       }
@@ -554,6 +722,24 @@ function demoStamp(): string {
         appendWorkbenchBlock(
           `### Chat ${stamp} [ok]\n- decision: ${id}\n- session: ${sessionId}\n- agent: opencode\n- model: ${model ?? 'default'}\n- user: ${text.replace(/\s+/g, ' ').slice(0, 300)}\n- exit-code: 0\n- duration-ms: 1200\n- tool-calls: 1\n- cost: 0.0007\n\n#### Tool calls\n\n- \`read\` [completed] instruct.qmd → chapter brief\n\n#### Reply\n\n~~~text\n${reply}\n~~~`,
         )
+
+        executionsState.push({
+          kind: 'chat',
+          timestamp: stamp,
+          status: 'ok',
+          decisionId: id,
+          line: executionsState.length + 1,
+          agent: 'opencode',
+          model,
+          task: text,
+          command: null,
+          exitCode: 0,
+          durationMs: 1200,
+          cost: 0.0007,
+          toolCalls,
+          output: reply,
+          stderr: '',
+        })
 
         return {
           decision: { ...decision },

@@ -1,18 +1,22 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
   import {
-    addEntry,
     decide,
     draftEntry,
     listDecisions,
+    listExecutions,
+    proposeEntry,
+    runAgent,
     runDecision,
     submitJob,
     type ChapterEntry,
     type Decision,
+    type ExecutionEntry,
   } from '../api'
   import { docs } from '../docs.svelte'
   import { describeError } from '../errors'
   import AgentPanel from './AgentPanel.svelte'
+  import ExecutionList from './ExecutionList.svelte'
   import QmdPreview from './QmdPreview.svelte'
 
   let { chapter }: { chapter: ChapterEntry } = $props()
@@ -22,21 +26,26 @@
   const DECISION_ACTIONS = [
     { label: 'Sign', status: 'SIGNED' },
     { label: 'Reject', status: 'REJECTED' },
-    { label: 'Defer', status: 'DEFERRED' },
     { label: 'Postpone', status: 'POSTPONED' },
   ]
 
   const SURPRISE_ACTIONS = [{ label: 'Sign', status: 'SIGNED' }]
 
   let all = $state<Decision[]>([])
+  let executions = $state<ExecutionEntry[]>([])
   let decisionsError = $state<string | null>(null)
   let selectedId = $state<string | null>(null)
+  let expandedId = $state<string | null>(null)
   let busy = $state<string | null>(null)
+  let executing = $state(false)
+  let executionDone = $state(0)
+  let executionTotal = $state(0)
+  let executionCurrent = $state<string | null>(null)
   let actionError = $state<string | null>(null)
   let notice = $state<string | null>(null)
   let logBody = $state<HTMLDivElement>()
 
-  let composeKind = $state<Kind>('surprise')
+  let composeKind = $state<Kind>('decision')
   let entryText = $state('')
   let composing = $state(false)
   let drafting = $state(false)
@@ -63,12 +72,68 @@
     },
   ])
 
+  function parametersOf(item: Decision | null): Record<string, unknown> {
+    if (!item?.parameters) return {}
+    try {
+      const parsed = JSON.parse(item.parameters)
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {}
+    } catch {
+      return {}
+    }
+  }
+
+  // Only build decisions join the execute queue. Chat, insert and draft runs
+  // have their own signed records; shell and job decisions have their own path.
+  function isBuildDecision(item: Decision): boolean {
+    if (item.kind !== 'decision') return false
+    const params = parametersOf(item)
+    const mode = typeof params.mode === 'string' ? params.mode : ''
+    if (mode === 'chat' || mode === 'chat-readonly' || mode === 'insert' || mode === 'draft') {
+      return false
+    }
+    if ('command' in params || 'host' in params || 'script' in params) return false
+    return true
+  }
+
+  function executionsFor(id: string | null): ExecutionEntry[] {
+    if (!id) return []
+    return executions.filter((entry) => entry.decisionId === id)
+  }
+
+  function isExecuted(item: Decision): boolean {
+    return executionsFor(item.id).some(
+      (entry) => entry.kind === 'agent' && entry.status === 'ok',
+    )
+  }
+
+  function isQueued(item: Decision): boolean {
+    return (
+      item.kind === 'decision' &&
+      item.status === 'SIGNED' &&
+      item.verified &&
+      isBuildDecision(item) &&
+      !isExecuted(item)
+    )
+  }
+
+  let queue = $derived(all.filter((item) => isQueued(item)))
+
   let selected = $derived(all.find((item) => item.id === selectedId) ?? null)
   let canRun = $derived(
     selected !== null &&
       selected.kind === 'decision' &&
       selected.status === 'SIGNED' &&
-      selected.verified,
+      selected.verified &&
+      typeof parametersOf(selected).command === 'string',
+  )
+  let canSubmit = $derived(
+    selected !== null &&
+      selected.kind === 'decision' &&
+      selected.status === 'SIGNED' &&
+      selected.verified &&
+      typeof parametersOf(selected).host === 'string' &&
+      typeof parametersOf(selected).remote_dir === 'string' &&
+      typeof parametersOf(selected).script === 'string',
   )
 
   let runHint = $derived.by(() => {
@@ -76,18 +141,39 @@
     if (selected.kind !== 'decision') return 'Surprises cannot be run'
     if (selected.status !== 'SIGNED') return `Decision is ${selected.status}`
     if (!selected.verified) return 'The signature does not verify'
+    if (typeof parametersOf(selected).command !== 'string') {
+      return 'No command in this decision; use Execute for the build agent'
+    }
     return selected.action ?? selected.id
+  })
+
+  let queueHint = $derived.by(() => {
+    if (executing) {
+      const current = executionCurrent ? ` · ${short(executionCurrent)}` : ''
+      return `Executing ${Math.min(executionDone + 1, executionTotal)}/${executionTotal}${current}`
+    }
+    if (queue.length === 0) return 'No signed decision waiting'
+    return `${queue.length} signed decision${queue.length === 1 ? '' : 's'} queued`
   })
 
   async function refresh(): Promise<void> {
     try {
-      all = await listDecisions(chapter.path)
+      const [nextDecisions, nextExecutions] = await Promise.all([
+        listDecisions(chapter.path),
+        listExecutions(chapter.path),
+      ])
+      all = nextDecisions
+      executions = nextExecutions
       decisionsError = null
       if (selectedId && !all.some((item) => item.id === selectedId)) {
         selectedId = null
       }
+      if (expandedId && !all.some((item) => item.id === expandedId)) {
+        expandedId = null
+      }
     } catch (cause) {
       all = []
+      executions = []
       decisionsError = describeError(cause)
     }
   }
@@ -125,11 +211,13 @@
   }
 
   async function act(decision: Decision, status: string): Promise<void> {
-    if (!decision.id || busy) return
+    if (!decision.id || busy || executing) return
 
     busy = decision.id
     actionError = null
     notice = null
+    composeNotice = null
+    composeError = null
     try {
       await decide(chapter.path, decision.id, status)
       selectedId = decision.id
@@ -143,7 +231,7 @@
   }
 
   async function run(): Promise<void> {
-    if (!selected?.id || busy) return
+    if (!selected?.id || busy || executing) return
 
     busy = selected.id
     actionError = null
@@ -161,7 +249,7 @@
   }
 
   async function submit(): Promise<void> {
-    if (!selected?.id || busy) return
+    if (!selected?.id || busy || executing) return
 
     busy = selected.id
     actionError = null
@@ -177,18 +265,64 @@
     }
   }
 
+  async function executeQueue(): Promise<void> {
+    if (executing || busy) return
+
+    const ids = queue
+      .map((item) => item.id)
+      .filter((id): id is string => Boolean(id))
+    if (ids.length === 0) return
+
+    executing = true
+    executionDone = 0
+    executionTotal = ids.length
+    executionCurrent = null
+    actionError = null
+    notice = null
+    composeNotice = null
+    composeError = null
+
+    try {
+      for (const id of ids) {
+        executionCurrent = id
+        const record = await runAgent(chapter.path, id)
+        executionDone += 1
+        await reloadLog()
+
+        if (record.timedOut || record.exitCode !== 0) {
+          const outcome = record.timedOut ? 'timed out' : `exit ${record.exitCode ?? 'none'}`
+          actionError = `Execution of ${id} failed (${outcome}); the remaining signed decisions stay queued.`
+          return
+        }
+      }
+      notice = `Executed ${executionDone} decision${executionDone === 1 ? '' : 's'}; the updates are in the log.`
+    } catch (cause) {
+      actionError = describeError(cause)
+      await reloadLog()
+    } finally {
+      executing = false
+      executionCurrent = null
+    }
+  }
+
+  function toggleHistory(id: string | null): void {
+    if (!id) return
+    expandedId = expandedId === id ? null : id
+  }
+
   async function add(): Promise<void> {
     const text = entryText.trim()
-    if (!text || composing) return
+    if (!text || composing || executing) return
 
     composing = true
     composeError = null
     composeNotice = null
     try {
-      const decision = await addEntry(chapter.path, composeKind, text)
+      const decision = await proposeEntry(chapter.path, composeKind, text)
       entryText = ''
+      selectedId = decision.id
       await reloadLog()
-      composeNotice = `Signed ${decision.kind} ${decision.id}`
+      composeNotice = `Proposed ${decision.kind} ${decision.id} — sign it in the table`
     } catch (cause) {
       composeError = describeError(cause)
     } finally {
@@ -197,7 +331,7 @@
   }
 
   async function draft(): Promise<void> {
-    if (drafting || composing) return
+    if (drafting || composing || executing) return
 
     drafting = true
     composeError = null
@@ -210,7 +344,7 @@
       )
       entryText = result.text
       await reloadLog()
-      composeNotice = `Draft ready — review it and press Sign & add`
+      composeNotice = `Draft ready — review it and press Add proposal`
     } catch (cause) {
       composeError = describeError(cause)
     } finally {
@@ -225,33 +359,40 @@
 </script>
 
 <div class="decisions-stage">
-  <section class="entries">
+  <section class="entries" class:expanded={expandedId !== null}>
     <header class="panel-head">
       <h3>Decisions</h3>
       <span class="count">{all.length}</span>
       <span class="spacer"></span>
-      <span class="hint">{runHint}</span>
+      <span class="hint">{queueHint}</span>
       <button
         type="button"
-        class="run"
-        disabled={!canRun || busy !== null}
-        title={runHint}
-        onclick={run}
-      >RUN</button>
+        class="execute"
+        disabled={queue.length === 0 || busy !== null || executing}
+        title="Run every signed, unexecuted build decision with the LLM"
+        onclick={executeQueue}
+      >{executing ? 'EXECUTING' : `EXECUTE ${queue.length}`}</button>
       <button
         type="button"
         class="ghost"
-        disabled={!canRun || busy !== null}
+        disabled={!canRun || busy !== null || executing}
+        title={runHint}
+        onclick={run}
+      >Run cmd</button>
+      <button
+        type="button"
+        class="ghost"
+        disabled={!canSubmit || busy !== null || executing}
         title="Submit this decision's script over SSH"
         onclick={submit}
       >Submit</button>
       <button
         type="button"
         class="ghost build"
-        disabled={busy !== null}
+        disabled={busy !== null || executing}
         title="Run the build agent under a signed decision (writes code/, data/, plots/)"
         onclick={() => (agentOpen = true)}
-      ><span class="spark" aria-hidden="true">✦</span> Build agent…</button>
+      ><span class="spark" aria-hidden="true">✦</span> Build…</button>
     </header>
 
     {#if actionError}
@@ -264,7 +405,7 @@
       <p class="empty error">{decisionsError}</p>
     {:else if all.length === 0}
       <p class="empty">
-        Nothing signed yet. Write a surprise or a decision below and sign it.
+        Nothing proposed yet. Write a surprise or a decision below, add it, then sign it.
       </p>
     {:else}
       <div class="tables">
@@ -288,6 +429,7 @@
                       <th>Entry</th>
                       <th>Status</th>
                       <th>Signature</th>
+                      <th>Exec</th>
                       <th>Actions</th>
                     </tr>
                   </thead>
@@ -306,28 +448,62 @@
                         <td class="mono">{item.timestamp ?? '—'}</td>
                         <td class="entry">{item.action ?? item.heading}</td>
                         <td>
-                          <span class="status" class:signed={item.status === 'SIGNED'}>
+                          <span
+                            class="status"
+                            class:signed={item.status === 'SIGNED'}
+                            class:proposed={item.status === 'PROPOSED'}
+                            class:rejected={item.status === 'REJECTED'}
+                            class:postponed={item.status === 'POSTPONED'}
+                            class:deferred={item.status === 'DEFERRED'}
+                          >
                             {item.status}
                           </span>
                           {#if item.verified}
                             <span class="tick" title="signature verified">✓</span>
+                          {/if}
+                          {#if isExecuted(item)}
+                            <span class="executed" title="executed by the build agent">executed</span>
                           {/if}
                           {#if item.historyCount > 1}
                             <span class="history" title="append-only transitions">{item.historyCount}</span>
                           {/if}
                         </td>
                         <td class="mono">{short(item.signature)}</td>
+                        <td class="exec">
+                          <button
+                            type="button"
+                            class="history-btn"
+                            class:active={expandedId === item.id}
+                            title="Post-execute entries"
+                            onclick={() => toggleHistory(item.id)}
+                          >
+                            {#if executionsFor(item.id).length > 0}
+                              {executionsFor(item.id).length} update{executionsFor(item.id).length === 1 ? '' : 's'}
+                            {:else if isQueued(item)}
+                              queued
+                            {:else}
+                              —
+                            {/if}
+                          </button>
+                        </td>
                         <td class="actions">
                           {#each group.actions as action (action.status)}
                             <button
                               type="button"
-                              disabled={busy === item.id || item.status === action.status}
+                              disabled={busy === item.id || executing || item.status === action.status}
                               title="{action.label} {item.id ?? ''}"
                               onclick={() => act(item, action.status)}
                             >{action.label}</button>
                           {/each}
                         </td>
                       </tr>
+                      {#if expandedId === item.id}
+                        <tr class="exec-row">
+                          <td colspan="7">
+                            <ExecutionList entries={executionsFor(item.id)} chapterId={chapter.id} />
+                          </td>
+                        </tr>
+                      {/if}
                     {/each}
                   </tbody>
                 </table>
@@ -341,7 +517,7 @@
 
   <section class="composer">
     <header class="panel-head">
-      <h3>Add an entry</h3>
+      <h3>Propose an entry</h3>
       <div class="kind" role="group" aria-label="Entry kind">
         <button
           type="button"
@@ -355,7 +531,7 @@
         >Decision</button>
       </div>
       <span class="spacer"></span>
-      <span class="hint">signing appends to decisions.qmd</span>
+      <span class="hint">proposals stay unsigned until you sign them</span>
     </header>
 
     <div class="composer-body">
@@ -365,7 +541,7 @@
           ? 'An unexpected observation, e.g. the inlet profile was flipped in the first 395 attempt…'
           : 'A choice and its reason, e.g. rerun Re_tau = 395 on M2 before touching the domain length…'}
         spellcheck="false"
-        disabled={composing || drafting}
+        disabled={composing || drafting || executing}
       ></textarea>
 
       <div class="composer-actions">
@@ -378,16 +554,16 @@
         <button
           type="button"
           class="ghost"
-          disabled={composing || drafting}
-          title="Ask the agent for a one-line draft; nothing is signed until you add it"
+          disabled={composing || drafting || executing}
+          title="Ask the agent for a one-line draft; nothing is signed until you add and sign it"
           onclick={draft}
         >{drafting ? 'Drafting…' : '✦ Ask agent'}</button>
         <button
           type="button"
           class="primary"
-          disabled={!entryText.trim() || composing || drafting}
+          disabled={!entryText.trim() || composing || drafting || executing}
           onclick={add}
-        >{composing ? 'Signing…' : 'Sign & add'}</button>
+        >{composing ? 'Adding…' : 'Add proposal'}</button>
       </div>
     </div>
   </section>
@@ -432,6 +608,10 @@
     border-bottom: 1px solid var(--border);
   }
 
+  .entries.expanded {
+    flex: 1 1 70%;
+  }
+
   .tables {
     overflow: auto;
     min-height: 0;
@@ -473,6 +653,7 @@
   .panel-head {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 0.5rem;
     padding: 0.3rem 0.7rem;
     background: var(--panel-alt);
@@ -519,7 +700,7 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .run {
+  .execute {
     font: inherit;
     font-size: 0.72rem;
     font-weight: 700;
@@ -532,7 +713,7 @@
     cursor: pointer;
   }
 
-  .run:disabled {
+  .execute:disabled {
     background: var(--panel);
     border-color: var(--border-strong);
     color: var(--muted);
@@ -657,6 +838,35 @@
     background: color-mix(in srgb, var(--ok) 10%, transparent);
   }
 
+  .status.proposed {
+    color: var(--muted);
+    border-style: dashed;
+  }
+
+  .status.rejected {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+  }
+
+  .status.postponed,
+  .status.deferred {
+    color: var(--accent-2);
+    border-color: color-mix(in srgb, var(--accent-2) 45%, var(--border));
+    background: color-mix(in srgb, var(--accent-2) 10%, transparent);
+  }
+
+  .executed {
+    font-size: 0.6rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--accent);
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+    border-radius: 999px;
+    padding: 0 0.3rem;
+    margin-left: 0.25rem;
+  }
+
   .tick {
     color: var(--ok);
     font-size: 0.7rem;
@@ -695,6 +905,40 @@
   .actions button:disabled {
     opacity: 0.45;
     cursor: default;
+  }
+
+  .exec {
+    vertical-align: top;
+  }
+
+  .history-btn {
+    font: inherit;
+    font-family: var(--mono);
+    font-size: 0.66rem;
+    color: var(--muted);
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 0.08rem 0.35rem;
+    cursor: pointer;
+  }
+
+  .history-btn:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  .history-btn.active {
+    color: var(--text);
+    border-color: var(--border-strong);
+    background: var(--panel);
+  }
+
+  .exec-row td {
+    padding: 0;
+    background: var(--panel-alt);
+    border-bottom: 1px solid var(--border-strong);
+    white-space: normal;
   }
 
   .kind {
