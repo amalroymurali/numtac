@@ -49,7 +49,7 @@
   }
 
   .qmd-body {
-    max-width: 46rem;
+    max-width: var(--preview-width);
     margin: 0 auto;
     font-size: var(--doc-font);
     line-height: 1.65;

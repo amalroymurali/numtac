@@ -533,7 +533,7 @@ export const livePreviewTheme = EditorView.theme({
   },
   '.cm-content': {
     padding: '1.4rem 0 4rem',
-    maxWidth: '44rem',
+    maxWidth: 'var(--editor-width)',
     margin: '0 auto',
   },
   '.cm-gutters': {

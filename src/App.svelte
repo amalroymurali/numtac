@@ -4,11 +4,12 @@
   import AgentPanel from './lib/components/AgentPanel.svelte'
   import ChapterList from './lib/components/ChapterList.svelte'
   import StagePane from './lib/components/StagePane.svelte'
+  import SettingsDialog from './lib/components/SettingsDialog.svelte'
   import StageTabs from './lib/components/StageTabs.svelte'
   import { startColumnDrag } from './lib/drag'
   import { docs } from './lib/docs.svelte'
   import { study } from './lib/study.svelte'
-  import { FONT_MAX, FONT_MIN, ui } from './lib/ui.svelte'
+  import { FONT_DEFAULT, FONT_MAX, FONT_MIN, ui } from './lib/ui.svelte'
 
   async function onKeydown(event: KeyboardEvent) {
     if (!event.metaKey) return
@@ -40,6 +41,7 @@
 
   let studyName = $derived(study.index?.name ?? 'No study open')
   let agentOpen = $state(false)
+  let settingsOpen = $state(false)
 
   // `NumTacStudio.app --args <study-root>` opens a study without the picker.
   onMount(() => {
@@ -92,6 +94,13 @@
     </div>
 
     <div class="actions">
+      <button
+        type="button"
+        class="ghost settings"
+        title="Settings — text size, text width, layout"
+        aria-label="Settings"
+        onclick={() => (settingsOpen = true)}
+      >⚙</button>
       <div class="fontsize" role="group" aria-label="Document text size">
         <button
           type="button"
@@ -103,7 +112,7 @@
         <button
           type="button"
           class="value"
-          title="Reset document text to {FONT_MIN + 4} px"
+          title="Reset document text to {FONT_DEFAULT} px"
           onclick={() => ui.resetFont()}
         >{ui.fontSize}</button>
         <button
@@ -183,6 +192,7 @@
   </footer>
 
   <AgentPanel bind:open={agentOpen} />
+  <SettingsDialog bind:open={settingsOpen} />
 </div>
 
 <style>
@@ -280,6 +290,12 @@
 
   button.agent {
     border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong));
+  }
+
+  button.settings {
+    padding: 0.28rem 0.5rem;
+    font-size: 0.9rem;
+    line-height: 1;
   }
 
   .spark {

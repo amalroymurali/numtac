@@ -196,7 +196,12 @@
   })
 </script>
 
-<div class="editor-host" class:live={mode === 'live'} bind:this={host}></div>
+<div
+  class="editor-host"
+  class:live={mode === 'live'}
+  class:source={mode === 'source'}
+  bind:this={host}
+></div>
 
 <style>
   .editor-host {
@@ -211,5 +216,18 @@
 
   .editor-host.live {
     background: var(--bg);
+  }
+
+  /* The source editor's text column, gutters included, is centred at the
+     configured width. The live editor constrains `.cm-content` instead. */
+  .editor-host.source {
+    display: flex;
+    justify-content: center;
+  }
+
+  .editor-host.source :global(.cm-editor) {
+    width: var(--editor-width);
+    max-width: 100%;
+    height: 100%;
   }
 </style>

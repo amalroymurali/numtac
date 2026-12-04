@@ -19,8 +19,11 @@
   --warn: #b8791a;
   --danger: #cf3b3b;
   --code-bg: rgba(0, 0, 0, 0.055);
-  /* Document text size; the titlebar A− / A+ control changes this. */
+  /* Document text size; Settings → Text changes this. */
   --doc-font: 14px;
+  /* Text-column widths; Settings → Text changes these. */
+  --editor-width: 44rem;
+  --preview-width: 46rem;
 }
 
 @media (prefers-color-scheme: dark) {

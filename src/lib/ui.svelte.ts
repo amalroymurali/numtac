@@ -3,6 +3,10 @@
 const FONT_KEY = 'numtac.fontSize'
 const SPLIT_KEY = 'numtac.splitRatio'
 const SIDEBAR_KEY = 'numtac.sidebarWidth'
+const EDITOR_WIDTH_KEY = 'numtac.editorWidth'
+const EDITOR_FULL_KEY = 'numtac.editorFull'
+const PREVIEW_WIDTH_KEY = 'numtac.previewWidth'
+const PREVIEW_FULL_KEY = 'numtac.previewFull'
 
 export const FONT_MIN = 10
 export const FONT_MAX = 22
@@ -13,6 +17,10 @@ export const SIDEBAR_MAX = 420
 export const SPLIT_DEFAULT = 0.5
 export const SPLIT_MIN = 0.2
 export const SPLIT_MAX = 0.85
+export const EDITOR_WIDTH_DEFAULT = 44
+export const PREVIEW_WIDTH_DEFAULT = 46
+export const WIDTH_MIN = 30
+export const WIDTH_MAX = 80
 
 function read(key: string, fallback: number, min: number, max: number): number {
   try {
@@ -25,12 +33,25 @@ function read(key: string, fallback: number, min: number, max: number): number {
   }
 }
 
-function write(key: string, value: number): void {
+function write(key: string, value: number | boolean): void {
   try {
-    localStorage.setItem(key, String(value))
+    localStorage.setItem(key, typeof value === 'boolean' ? (value ? '1' : '0') : String(value))
   } catch {
     // A webview with storage disabled simply forgets the preference.
   }
+}
+
+function readFlag(key: string, fallback: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw === null ? fallback : raw === '1'
+  } catch {
+    return fallback
+  }
+}
+
+function clampWidth(value: number): number {
+  return Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, value)))
 }
 
 class UiStore {
@@ -40,12 +61,23 @@ class UiStore {
   splitRatio = $state(SPLIT_DEFAULT)
   /** Chapter list width in px. */
   sidebarWidth = $state(SIDEBAR_DEFAULT)
+  /** Editor text column in rem; ignored when `editorFull` is set. */
+  editorWidth = $state(EDITOR_WIDTH_DEFAULT)
+  editorFull = $state(false)
+  /** Preview text column in rem; ignored when `previewFull` is set. */
+  previewWidth = $state(PREVIEW_WIDTH_DEFAULT)
+  previewFull = $state(false)
 
   constructor() {
     this.fontSize = read(FONT_KEY, FONT_DEFAULT, FONT_MIN, FONT_MAX)
     this.splitRatio = read(SPLIT_KEY, SPLIT_DEFAULT, SPLIT_MIN, SPLIT_MAX)
     this.sidebarWidth = read(SIDEBAR_KEY, SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX)
+    this.editorWidth = read(EDITOR_WIDTH_KEY, EDITOR_WIDTH_DEFAULT, WIDTH_MIN, WIDTH_MAX)
+    this.editorFull = readFlag(EDITOR_FULL_KEY, false)
+    this.previewWidth = read(PREVIEW_WIDTH_KEY, PREVIEW_WIDTH_DEFAULT, WIDTH_MIN, WIDTH_MAX)
+    this.previewFull = readFlag(PREVIEW_FULL_KEY, false)
     this.applyFont()
+    this.applyWidths()
   }
 
   setFontSize(value: number): void {
@@ -71,6 +103,47 @@ class UiStore {
     this.setSplitRatio(SPLIT_DEFAULT)
   }
 
+  setEditorWidth(value: number): void {
+    this.editorWidth = clampWidth(value)
+    this.editorFull = false
+    write(EDITOR_WIDTH_KEY, this.editorWidth)
+    write(EDITOR_FULL_KEY, false)
+    this.applyWidths()
+  }
+
+  setEditorFull(value: boolean): void {
+    this.editorFull = value
+    write(EDITOR_FULL_KEY, value)
+    this.applyWidths()
+  }
+
+  setPreviewWidth(value: number): void {
+    this.previewWidth = clampWidth(value)
+    this.previewFull = false
+    write(PREVIEW_WIDTH_KEY, this.previewWidth)
+    write(PREVIEW_FULL_KEY, false)
+    this.applyWidths()
+  }
+
+  setPreviewFull(value: boolean): void {
+    this.previewFull = value
+    write(PREVIEW_FULL_KEY, value)
+    this.applyWidths()
+  }
+
+  resetText(): void {
+    this.setFontSize(FONT_DEFAULT)
+    this.setEditorWidth(EDITOR_WIDTH_DEFAULT)
+    this.setEditorFull(false)
+    this.setPreviewWidth(PREVIEW_WIDTH_DEFAULT)
+    this.setPreviewFull(false)
+  }
+
+  resetLayout(): void {
+    this.setSidebarWidth(SIDEBAR_DEFAULT)
+    this.resetSplit()
+  }
+
   setSidebarWidth(value: number): void {
     this.sidebarWidth = Math.round(
       Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, value)),
@@ -84,6 +157,18 @@ class UiStore {
 
   private applyFont(): void {
     document.documentElement.style.setProperty('--doc-font', `${this.fontSize}px`)
+  }
+
+  private applyWidths(): void {
+    const root = document.documentElement
+    root.style.setProperty(
+      '--editor-width',
+      this.editorFull ? '100%' : `${this.editorWidth}rem`,
+    )
+    root.style.setProperty(
+      '--preview-width',
+      this.previewFull ? '100%' : `${this.previewWidth}rem`,
+    )
   }
 }
 

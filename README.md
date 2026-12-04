@@ -107,16 +107,23 @@ numtacstudio/
 └── tools/make_icon.py         # regenerates assets/icon-source.png
 ```
 
-## Layout and text size
+## Settings, layout and text size
 
-- **A− / 14 / A+** in the titlebar changes the document text size (editors and
-  previews, 10–22 px). Click the number to reset to 14 px. The choice is
-  persisted in the webview's `localStorage`.
-- Drag the divider between the chapter list and the workspace to resize the
-  list; drag the divider between the editor and the preview to give either side
-  more room. Double-click a divider to reset it, or focus it and use ← / →.
-- Panel widths and the split ratio are persisted too, so the layout survives a
-  restart.
+The **⚙ Settings** button in the titlebar opens the preferences:
+
+- **Text → Size** — document text size for both editors and both previews
+  (10–22 px). The **A− / 14 / A+** stepper is a shortcut for the same value;
+  click the number to reset it.
+- **Text → Editor width** — the editor's text column, 30–80 rem or **Full
+  width**. The source editor centres the column with its line numbers; the live
+  editor centres the prose.
+- **Text → Preview width** — the same choice for the rendered preview.
+- **Layout → Chapter list / Editor-preview** — the two dividers can also be
+  dragged directly. Double-click a divider to reset it, or focus it and use
+  ← / →.
+
+Every preference is stored in the webview's `localStorage` and survives a
+restart; **Reset text** and **Reset layout** restore the defaults.
 
 ## Invariants already enforced
 

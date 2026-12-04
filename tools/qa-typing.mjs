@@ -57,6 +57,63 @@ await send('Page.enable')
 await send('Runtime.enable')
 await sleep(1500)
 
+if (process.env.QA_SETTINGS === '1') {
+  const state = {}
+
+  await evaluate("document.querySelector('.settings')?.click()")
+  await sleep(500)
+  state.opened = await evaluate(`JSON.stringify({
+    open: Boolean(document.querySelector('[role=dialog][aria-label=Settings]')),
+    values: [...document.querySelectorAll('.settings-value, .row .value')].map((el) => el.innerText),
+    ranges: document.querySelectorAll('.panel input[type=range]').length,
+    checks: document.querySelectorAll('.panel input[type=checkbox]').length,
+  })`)
+
+  const setRange = async (index, value) => {
+    await evaluate(`(() => {
+      const el = document.querySelectorAll('.panel input[type=range]')[${index}]
+      el.value = ${JSON.stringify(String(value))}
+      el.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    await sleep(250)
+  }
+
+  // 0 = size, 1 = editor width, 2 = preview width, 3 = sidebar, 4 = split
+  await setRange(1, 56)
+  await setRange(2, 34)
+  state.widths = await evaluate(`JSON.stringify({
+    editorVar: getComputedStyle(document.documentElement).getPropertyValue('--editor-width').trim(),
+    previewVar: getComputedStyle(document.documentElement).getPropertyValue('--preview-width').trim(),
+    editorMax: getComputedStyle(document.querySelector('.cm-scroller')).maxWidth,
+    previewMax: getComputedStyle(document.querySelector('.qmd-body')).maxWidth,
+    values: [...document.querySelectorAll('.row .value')].map((el) => el.innerText),
+  })`)
+
+  await evaluate("document.querySelectorAll('.panel input[type=checkbox]')[0].click()")
+  await sleep(250)
+  state.full = await evaluate(`JSON.stringify({
+    editorVar: getComputedStyle(document.documentElement).getPropertyValue('--editor-width').trim(),
+    disabled: document.querySelectorAll('.panel input[type=range]')[1].disabled,
+    stored: localStorage.getItem('numtac.editorFull'),
+  })`)
+
+  const shot = await send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(out, Buffer.from(shot.data, 'base64'))
+
+  await evaluate("[...document.querySelectorAll('.panel button')].find((b) => b.innerText === 'Reset text')?.click()")
+  await sleep(350)
+  state.reset = await evaluate(`JSON.stringify({
+    font: getComputedStyle(document.documentElement).getPropertyValue('--doc-font').trim(),
+    editorVar: getComputedStyle(document.documentElement).getPropertyValue('--editor-width').trim(),
+    previewVar: getComputedStyle(document.documentElement).getPropertyValue('--preview-width').trim(),
+    full: document.querySelectorAll('.panel input[type=checkbox]')[0].checked,
+  })`)
+
+  console.log(JSON.stringify(state, null, 1))
+  socket.close()
+  process.exit(0)
+}
+
 if (process.env.QA_LAYOUT === '1') {
   const state = {}
 
