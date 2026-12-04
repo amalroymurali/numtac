@@ -946,6 +946,36 @@ mod tests {
     }
 
     #[test]
+    fn builds_a_draft_prompt_with_the_kind_and_no_dashboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = tmp.path().join("chapter-01");
+        std::fs::create_dir_all(&chapter).unwrap();
+        for file in crate::fs_guard::CHAPTER_FILES {
+            std::fs::write(chapter.join(file), format!("content of {file}\n")).unwrap();
+        }
+
+        let prompt = build_draft_prompt(&chapter, "surprise", "the inlet flipped").unwrap();
+        assert!(prompt.contains("## Kind"));
+        assert!(prompt.contains("surprise"));
+        assert!(prompt.contains("the inlet flipped"));
+        assert!(prompt.contains("ONE line"));
+        assert!(!prompt.contains("content of dashboard.html"));
+    }
+
+    #[test]
+    fn cleans_a_draft_to_one_line() {
+        assert_eq!(
+            clean_entry("  \"The inlet\nflipped.\"  "),
+            "The inlet flipped."
+        );
+
+        let long = "x".repeat(MAX_ENTRY_CHARS + 50);
+        let cleaned = clean_entry(&long);
+        assert_eq!(cleaned.chars().count(), MAX_ENTRY_CHARS + 1);
+        assert!(cleaned.ends_with('…'));
+    }
+
+    #[test]
     fn builds_an_insert_prompt_with_the_marker_and_context() {
         let tmp = tempfile::tempdir().unwrap();
         let chapter = tmp.path().join("chapter-01");
