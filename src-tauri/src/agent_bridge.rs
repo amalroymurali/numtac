@@ -461,7 +461,10 @@ fn execute_chat(
         .arg("json")
         // The plan agent is read-only; never pass --auto here.
         .arg("--agent")
-        .arg("plan");
+        .arg("plan")
+        // The shared base command advertises writable roots for build runs;
+        // a read-only turn must not inherit that hint.
+        .env_remove("NUMTAC_WRITE_ROOTS");
 
     if let Some(session) = session_id {
         command.arg("--session").arg(session);
