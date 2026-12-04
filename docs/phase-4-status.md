@@ -103,14 +103,14 @@ limitations (no OS sandbox; the agent inherits the user's opencode config).
 ## Verification
 
 ```sh
-cd numtac-app/src-tauri && cargo test    # 73 tests
+cd numtac-app/src-tauri && cargo test    # 87 tests
 cd numtac-app && npm run check           # svelte-check: 0 errors, 0 warnings
 cd numtac-app && npm run tauri build     # release .app
 ```
 
 Observed on this machine (2026-12-04):
 
-- `cargo test` → 57 unit + 2 fixture + 3 payload-shape + 5 HTTP tests pass.
+- `cargo test` → 74 unit + 2 fixture + 4 payload-shape + 7 HTTP tests pass.
   New coverage: the RFC 4231 HMAC-SHA256 vector, canonical-payload separation,
   ISO-8601 conversion, UUID shape, 0600 key creation, signed transitions,
   latest-status summarisation, refusal of an unsigned decision, refusal of a

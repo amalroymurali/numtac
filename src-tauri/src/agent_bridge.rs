@@ -158,6 +158,17 @@ pub fn insert(
     stage: &str,
     document: &str,
 ) -> AppResult<(AgentRun, String)> {
+    // The ScratchPad is reserved for the read-only chat; never draft into it.
+    if stage == "scratchpad"
+        || stage == "decisions"
+        || crate::fs_guard::stage_file_name(stage).is_none()
+    {
+        return Err(AppError::new(
+            "badStage",
+            format!("cannot insert into {stage}; the ScratchPad is read-only"),
+        ));
+    }
+
     let (id, parameters) = authorise(decision)?;
     let agent = allowed_agent(&parameters)?;
 
@@ -1511,6 +1522,29 @@ mod tests {
         std::fs::remove_file(chapter.join("code/new.py")).unwrap();
         let change = tree_change(&before, &snapshot_tree(&chapter).unwrap()).unwrap();
         assert!(change.contains("removed code/new.py"), "{change}");
+    }
+
+    #[test]
+    fn refuses_to_draft_into_the_scratchpad() {
+        let decision = Decision {
+            kind: "decision".into(),
+            id: Some("abc123".into()),
+            heading: "## Decision 2026-12-04T12:00:00Z [SIGNED]".into(),
+            timestamp: Some("2026-12-04T12:00:00Z".into()),
+            status: "SIGNED".into(),
+            action: Some("Insert into scratchpad".into()),
+            parameters: Some("{}".into()),
+            signature: Some("sig".into()),
+            signed_by: Some("test".into()),
+            signed_at: Some("2026-12-04T12:00:00Z".into()),
+            line: 1,
+            raw: String::new(),
+            verified: true,
+            history_count: 1,
+        };
+
+        let error = insert(Path::new("/tmp"), &decision, "scratchpad", "notes").unwrap_err();
+        assert_eq!(error.code, "badStage");
     }
 
     #[test]

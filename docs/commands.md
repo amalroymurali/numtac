@@ -216,7 +216,8 @@ agentInsert(chapterPath, stage, instruction, document, agent?, model?): Promise<
 `AgentInsert`: `{ decision, run, insertion }`. `document` is the stage text with
 `<!-- NUMTAC_INSERT -->` at the insertion point; the other five documents are
 added as context by the backend. The stage must be one of `instruct`, `results`,
-`draft`, `publish`, `present` — never `decisions` or `dashboard`.
+`draft`, `publish`, `present` — never `scratchpad`, `decisions` or `dashboard`.
+The ScratchPad is reserved for the read-only chat.
 
 The decision is signed and appended first. The agent runs without `--auto`, so it
 can only answer with text. The reply is cleaned and returned; the caller inserts

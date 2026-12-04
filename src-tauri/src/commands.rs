@@ -271,10 +271,13 @@ pub fn agent_insert(
 ) -> AppResult<AgentInsert> {
     let chapter = Path::new(&chapter_path);
 
-    if stage == "decisions" || fs_guard::stage_file_name(&stage).is_none() {
+    if stage == "decisions"
+        || stage == "scratchpad"
+        || fs_guard::stage_file_name(&stage).is_none()
+    {
         return Err(AppError::new(
             "badStage",
-            format!("cannot insert into {stage}; pick one of the prose stages"),
+            format!("cannot insert into {stage}; the ScratchPad is read-only"),
         ));
     }
     if instruction.trim().is_empty() {
