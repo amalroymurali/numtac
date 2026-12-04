@@ -36,6 +36,7 @@ export interface MathTarget {
 
 let mathHandler: ((target: MathTarget) => void) | null = null
 let figureHandler: ((from: number) => void) | null = null
+let tableHandler: ((from: number) => void) | null = null
 let plotResolver: ((relative: string) => string | null) | null = null
 
 /** The editor registers one handler; every math widget calls it on click. */
@@ -46,6 +47,11 @@ export function setMathHandler(handler: ((target: MathTarget) => void) | null): 
 /** Clicking a figure asks the host to reveal its source at `from`. */
 export function setFigureHandler(handler: ((from: number) => void) | null): void {
   figureHandler = handler
+}
+
+/** Clicking a rendered table asks the host to reveal its source at `from`. */
+export function setTableHandler(handler: ((from: number) => void) | null): void {
+  tableHandler = handler
 }
 
 /** Maps a `plots/…` reference to a URL served by the preview server. */
@@ -69,6 +75,23 @@ class BulletWidget extends WidgetType {
 }
 
 const bullet = Decoration.replace({ widget: new BulletWidget() })
+
+class NumberWidget extends WidgetType {
+  constructor(readonly number: string) {
+    super()
+  }
+
+  eq(other: WidgetType): boolean {
+    return other instanceof NumberWidget && other.number === this.number
+  }
+
+  toDOM(): HTMLElement {
+    const node = document.createElement('span')
+    node.className = 'cm-lp-number'
+    node.textContent = `${this.number}.`
+    return node
+  }
+}
 
 class MathWidget extends WidgetType {
   constructor(
@@ -210,6 +233,89 @@ class FigureWidget extends WidgetType {
   }
 }
 
+class TableWidget extends WidgetType {
+  constructor(
+    readonly from: number,
+    readonly to: number,
+    readonly source: string,
+  ) {
+    super()
+  }
+
+  eq(other: WidgetType): boolean {
+    return (
+      other instanceof TableWidget &&
+      other.from === this.from &&
+      other.to === this.to &&
+      other.source === this.source
+    )
+  }
+
+  toDOM(): HTMLElement {
+    const root = document.createElement('div')
+    root.className = 'cm-lp-table'
+    root.title = 'Click to edit this table'
+
+    const lines = this.source
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+    const split = (line: string): string[] =>
+      line.replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim())
+
+    const header = split(lines[0] ?? '')
+    const alignLine = split(lines[1] ?? '')
+    const alignments = alignLine.map((cell) =>
+      cell.startsWith(':') && cell.endsWith(':')
+        ? 'center'
+        : cell.endsWith(':')
+          ? 'right'
+          : 'left',
+    )
+
+    const table = document.createElement('table')
+    table.className = 'cm-lp-table-grid'
+
+    const thead = document.createElement('thead')
+    const headRow = document.createElement('tr')
+    header.forEach((cell, index) => {
+      const th = document.createElement('th')
+      th.textContent = cell
+      th.style.textAlign = alignments[index] ?? 'left'
+      headRow.append(th)
+    })
+    thead.append(headRow)
+    table.append(thead)
+
+    const tbody = document.createElement('tbody')
+    for (const line of lines.slice(2)) {
+      const cells = split(line)
+      const row = document.createElement('tr')
+      for (let index = 0; index < Math.max(header.length, cells.length); index += 1) {
+        const td = document.createElement('td')
+        td.textContent = cells[index] ?? ''
+        td.style.textAlign = alignments[index] ?? 'left'
+        row.append(td)
+      }
+      tbody.append(row)
+    }
+    table.append(tbody)
+    root.append(table)
+
+    root.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      tableHandler?.(this.from)
+    })
+
+    return root
+  }
+
+  ignoreEvent(): boolean {
+    return true
+  }
+}
+
 interface Range {
   from: number
   to: number
@@ -242,6 +348,7 @@ const DISPLAY_MATH_LINE = /^\s*\$\$([^$\n]+)\$\$\s*$/g
 const FIGURE = /!\[([^\]]*)\]\(([^)\n]+)\)(?:\{[^}]*\})?/g
 const IMAGE_FILE = /\.(png|jpe?g|gif|svg|webp|avif)$/i
 const HTML_FILE = /\.html?$/i
+const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/
 
 function build(state: EditorState): Built {
   const doc = state.doc
@@ -249,6 +356,9 @@ function build(state: EditorState): Built {
   const mathRanges: Range[] = []
   let inFrontmatter = false
   let inFence = false
+  let orderedNext = 0
+  let orderedIndent = ''
+  let inOrdered = false
   let index = 1
 
   while (index <= doc.lines) {
@@ -318,6 +428,37 @@ function build(state: EditorState): Built {
       }
     }
 
+    // A pipe table is one block: render it as a table while the cursor is
+    // outside it, and show the source as soon as the cursor enters.
+    const separator = index < doc.lines ? doc.line(index + 1).text : ''
+    if (text.includes('|') && separator.includes('|') && TABLE_SEPARATOR.test(separator)) {
+      let end = index + 2
+      while (end <= doc.lines) {
+        const row = doc.line(end).text
+        if (row.trim() === '' || !row.includes('|')) break
+        end += 1
+      }
+
+      const from = line.from
+      const to = doc.line(end - 1).to
+      if (!isActive(state, from, to)) {
+        const source = doc.sliceString(from, to)
+        ranges.push({
+          from,
+          to,
+          value: Decoration.replace({
+            widget: new TableWidget(from, to, source),
+            block: true,
+          }),
+        })
+      }
+      inOrdered = false
+      orderedNext = 0
+      orderedIndent = ''
+      index = end
+      continue
+    }
+
     const active = isActive(state, line.from, line.to)
 
     const heading = /^(#{1,6})\s+/.exec(text)
@@ -338,6 +479,30 @@ function build(state: EditorState): Built {
       const from = line.from + bulletMatch[1].length
       const to = line.from + bulletMatch[0].length
       ranges.push(replace(from, to, bullet))
+    }
+
+    const numberedMatch = /^(\s*)(\d+)[.)]\s+/.exec(text)
+    if (numberedMatch) {
+      const indent = numberedMatch[1]
+      if (!inOrdered || indent.length !== orderedIndent.length) {
+        orderedNext = Number(numberedMatch[2])
+        orderedIndent = indent
+        inOrdered = true
+      }
+      if (!active) {
+        const from = line.from + indent.length
+        const to = line.from + numberedMatch[0].length
+        ranges.push({
+          from,
+          to,
+          value: Decoration.replace({ widget: new NumberWidget(String(orderedNext)) }),
+        })
+      }
+      orderedNext += 1
+    } else {
+      inOrdered = false
+      orderedNext = 0
+      orderedIndent = ''
     }
 
     const occupied: Array<[number, number]> = []
@@ -567,6 +732,11 @@ export const livePreviewTheme = EditorView.theme({
     color: 'var(--muted)',
     paddingRight: '0.35em',
   },
+  '.cm-lp-number': {
+    color: 'var(--muted)',
+    paddingRight: '0.35em',
+    fontVariantNumeric: 'tabular-nums',
+  },
   '.cm-lp-quote': {
     borderLeft: '3px solid var(--border-strong)',
     paddingLeft: '0.6em',
@@ -576,6 +746,29 @@ export const livePreviewTheme = EditorView.theme({
     fontFamily: 'var(--mono)',
     fontSize: '0.82em',
     color: 'var(--muted)',
+  },
+  '.cm-lp-table': {
+    padding: '0.35em 0.2em',
+    cursor: 'pointer',
+    borderRadius: '4px',
+  },
+  '.cm-lp-table:hover': {
+    outline: '1px solid var(--border-strong)',
+    outlineOffset: '2px',
+  },
+  '.cm-lp-table-grid': {
+    borderCollapse: 'collapse',
+    width: '100%',
+    fontSize: '0.86em',
+  },
+  '.cm-lp-table-grid th, .cm-lp-table-grid td': {
+    border: '1px solid var(--border-strong)',
+    padding: '0.28em 0.55em',
+    verticalAlign: 'top',
+  },
+  '.cm-lp-table-grid th': {
+    background: 'var(--panel-alt)',
+    fontWeight: '650',
   },
   '.cm-lp-math': {
     fontSize: '1.02em',

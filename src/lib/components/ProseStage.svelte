@@ -4,11 +4,23 @@
   import { docs } from '../docs.svelte'
   import { startColumnDrag } from '../drag'
   import { describeError } from '../errors'
+  import {
+    applyEdit,
+    insertCodeBlock,
+    insertLink,
+    insertRule,
+    insertTable as insertTableEdit,
+    setHeading,
+    toggleLinePrefix,
+    wrapSelection,
+    type LinePrefix,
+  } from '../editor/format'
   import type { EditorHandle } from '../editor/handle'
   import {
     setFigureHandler,
     setMathHandler,
     setPlotResolver,
+    setTableHandler,
     type MathTarget,
   } from '../editor/livePreview'
   import type { Stage } from '../stages'
@@ -30,6 +42,10 @@
   // report. It shares the editor/preview divider with Draft and Publish.
   let showProvenance = $derived(stage === 'results')
 
+  // The ScratchPad LLM is the read-only chat. The writing agent stays available
+  // on the other prose panels but never in the ScratchPad notes.
+  let agentAllowed = $derived(stage !== 'scratchpad')
+
   let open = $state(false)
   let instruction = $state('')
   let busy = $state(false)
@@ -44,10 +60,26 @@
   let mathAnchor = $state({ left: 16, top: 16 })
 
   let plotOpen = $state(false)
+  let plotMode = $state<'plot' | 'image'>('plot')
   let plots = $state<PlotEntry[] | null>(null)
   let plotError = $state<string | null>(null)
   let plotLoading = $state(false)
   let plotAnchor = $state({ left: 16, top: 16 })
+
+  let tableOpen = $state(false)
+  let tableRows = $state(3)
+  let tableCols = $state(3)
+  let tableAnchor = $state({ left: 16, top: 16 })
+
+  const IMAGE_FILE = /\.(png|jpe?g|gif|svg|webp|avif)$/i
+  const HTML_FILE = /\.html?$/i
+
+  let canFormat = $derived(Boolean(entry?.file) && !busy && !mathTarget && !open)
+  let visiblePlots = $derived(
+    (plots ?? []).filter((plot) =>
+      plotMode === 'image' ? IMAGE_FILE.test(plot.name) : HTML_FILE.test(plot.name),
+    ),
+  )
 
   $effect(() => {
     const target = chapter
@@ -63,9 +95,11 @@
   onMount(() => {
     setMathHandler(openMath)
     setFigureHandler((from) => handle?.select(from))
+    setTableHandler((from) => handle?.select(from))
     return () => {
       setMathHandler(null)
       setFigureHandler(null)
+      setTableHandler(null)
     }
   })
 
@@ -121,9 +155,10 @@
   }
 
   function openAgent(): void {
-    if (!handle || !entry?.file) return
+    if (!agentAllowed || !handle || !entry?.file) return
 
     plotOpen = false
+    if (tableOpen) tableOpen = false
     if (mathTarget) closeMath()
     offset = insertionPoint(entry.buffer, handle.cursorOffset())
     anchor = place(handle.coords(offset), 390, 210)
@@ -136,6 +171,7 @@
   function openMath(target: MathTarget): void {
     if (!handle) return
     plotOpen = false
+    if (tableOpen) tableOpen = false
     if (open) open = false
     mathAnchor = place(handle.coords(target.from), 432, 340)
     mathTarget = target
@@ -210,11 +246,13 @@
     }
   }
 
-  function openPlots(event: MouseEvent): void {
+  function openPlots(event: MouseEvent, mode: 'plot' | 'image' = 'plot'): void {
     if (!entry?.file || busy) return
     if (open) open = false
     if (mathTarget) closeMath()
+    if (tableOpen) tableOpen = false
 
+    plotMode = mode
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
     plotAnchor = {
       left: Math.min(Math.max(rect.left - 110, 12), window.innerWidth - 340),
@@ -222,6 +260,76 @@
     }
     plotOpen = true
     if (!plots) void loadPlots()
+  }
+
+  function openTable(event: MouseEvent): void {
+    if (!entry?.file || busy) return
+    if (open) open = false
+    if (mathTarget) closeMath()
+    if (plotOpen) plotOpen = false
+
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+    tableAnchor = {
+      left: Math.min(Math.max(rect.left - 90, 12), window.innerWidth - 280),
+      top: rect.bottom + 6,
+    }
+    tableOpen = true
+  }
+
+  /** Applies one of the toolbar's inline or block Markdown edits. */
+  function format(action: 'bold' | 'italic' | 'strike' | 'code' | LinePrefix | 'link' | 'rule' | 'codeblock'): void {
+    if (!handle) return
+
+    const doc = handle.text()
+    const { from, to } = handle.selection()
+    switch (action) {
+      case 'bold':
+        applyEdit(handle, wrapSelection(doc, from, to, '**', '**', 'bold text'))
+        break
+      case 'italic':
+        applyEdit(handle, wrapSelection(doc, from, to, '*', '*', 'italic text'))
+        break
+      case 'strike':
+        applyEdit(handle, wrapSelection(doc, from, to, '~~', '~~', 'struck text'))
+        break
+      case 'code':
+        applyEdit(handle, wrapSelection(doc, from, to, '`', '`', 'code'))
+        break
+      case 'bullet':
+      case 'numbered':
+      case 'task':
+      case 'quote':
+        applyEdit(handle, toggleLinePrefix(doc, from, to, action))
+        break
+      case 'link':
+        applyEdit(handle, insertLink(doc, from, to))
+        break
+      case 'rule':
+        applyEdit(handle, insertRule(doc, from, to))
+        break
+      case 'codeblock':
+        applyEdit(handle, insertCodeBlock(doc, from, to))
+        break
+    }
+  }
+
+  /** The style dropdown: paragraph or one of the six heading levels. */
+  function applyStyle(event: Event): void {
+    const select = event.currentTarget as HTMLSelectElement
+    const level = Number(select.value)
+    select.value = ''
+    if (!handle || !entry?.file) return
+
+    const { from, to } = handle.selection()
+    applyEdit(handle, setHeading(handle.text(), from, to, level))
+  }
+
+  function insertTableAtCursor(): void {
+    if (!handle || !entry?.file) return
+
+    const { from, to } = handle.selection()
+    applyEdit(handle, insertTableEdit(handle.text(), from, to, tableRows, tableCols))
+    tableOpen = false
   }
 
   /** Inserts `![caption](plots/<file>){#fig-…}` after the current block. */
@@ -333,11 +441,20 @@
   }
 
   function onKeydown(event: KeyboardEvent): void {
-    if (!open) return
-    if (event.key === 'Escape') {
+    if (event.key !== 'Escape') return
+    if (tableOpen) {
       event.preventDefault()
-      close()
+      tableOpen = false
+      return
     }
+    if (plotOpen) {
+      event.preventDefault()
+      plotOpen = false
+      return
+    }
+    if (!open) return
+    event.preventDefault()
+    close()
   }
 
   function startSplitDrag(event: PointerEvent): void {
@@ -367,6 +484,9 @@
         target.closest('.math-trigger') ||
         target.closest('.plot-pop') ||
         target.closest('.plot-trigger') ||
+        target.closest('.table-pop') ||
+        target.closest('.table-trigger') ||
+        target.closest('.cm-lp-table') ||
         target.closest('.cm-lp-math') ||
         target.closest('.cm-lp-math-block') ||
         target.closest('.cm-lp-figure')
@@ -375,6 +495,7 @@
       }
     }
     if (plotOpen) plotOpen = false
+    if (tableOpen) tableOpen = false
     if (mathTarget) {
       closeMath()
       return
@@ -404,33 +525,17 @@
     {#if entry?.status === 'ready'}
       <span class="meta">{formatBytes(byteLength(entry.buffer))}</span>
     {/if}
-    <button
-      type="button"
-      class="plot-trigger"
-      disabled={!entry?.file || busy}
-      title="Insert a plot from plots/"
-      onclick={openPlots}
-    >
-      <span class="plot-glyph" aria-hidden="true">▣</span> Plot…
-    </button>
-    <button
-      type="button"
-      class="math-trigger"
-      disabled={!entry?.file}
-      title="Insert an equation (⇧⌘M)"
-      onclick={insertMath}
-    >
-      <span class="sigma" aria-hidden="true">∑</span> Math <kbd>⇧⌘M</kbd>
-    </button>
-    <button
-      type="button"
-      class="agent-trigger"
-      disabled={!entry?.file}
-      title="Ask the agent to draft text at the cursor (⌘⏎)"
-      onclick={openAgent}
-    >
-      <span class="spark" aria-hidden="true">✦</span> Agent at cursor <kbd>⌘⏎</kbd>
-    </button>
+    {#if agentAllowed}
+      <button
+        type="button"
+        class="agent-trigger"
+        disabled={!entry?.file}
+        title="Ask the agent to draft text at the cursor (⌘⏎)"
+        onclick={openAgent}
+      >
+        <span class="spark" aria-hidden="true">✦</span> Agent at cursor <kbd>⌘⏎</kbd>
+      </button>
+    {/if}
     <button
       type="button"
       class="save"
@@ -439,6 +544,109 @@
     >
       Save <kbd>⌘S</kbd>
     </button>
+  </div>
+
+  <div class="formatbar" role="toolbar" aria-label="Markdown formatting">
+    <div class="format-group">
+      <button
+        type="button"
+        class="fmt"
+        title="Undo (⌘Z)"
+        aria-label="Undo"
+        disabled={!canFormat}
+        onclick={() => handle?.undo()}
+      >↶</button>
+      <button
+        type="button"
+        class="fmt"
+        title="Redo (⇧⌘Z)"
+        aria-label="Redo"
+        disabled={!canFormat}
+        onclick={() => handle?.redo()}
+      >↷</button>
+    </div>
+
+    <div class="format-group">
+      <select
+        class="style-select"
+        title="Paragraph style"
+        aria-label="Paragraph style"
+        disabled={!canFormat}
+        onchange={applyStyle}
+      >
+        <option value="">Style</option>
+        <option value="0">Paragraph</option>
+        <option value="1">Heading 1</option>
+        <option value="2">Heading 2</option>
+        <option value="3">Heading 3</option>
+        <option value="4">Heading 4</option>
+        <option value="5">Heading 5</option>
+        <option value="6">Heading 6</option>
+      </select>
+    </div>
+
+    <div class="format-group">
+      <button type="button" class="fmt" title="Bold (⌘B)" aria-label="Bold"
+        disabled={!canFormat} onclick={() => format('bold')}><b>B</b></button>
+      <button type="button" class="fmt" title="Italic (⌘I)" aria-label="Italic"
+        disabled={!canFormat} onclick={() => format('italic')}><i>I</i></button>
+      <button type="button" class="fmt" title="Strikethrough" aria-label="Strikethrough"
+        disabled={!canFormat} onclick={() => format('strike')}><s>S</s></button>
+      <button type="button" class="fmt" title="Inline code" aria-label="Inline code"
+        disabled={!canFormat} onclick={() => format('code')}><span class="fmt-mono">&lt;/&gt;</span></button>
+    </div>
+
+    <div class="format-group">
+      <button type="button" class="fmt" title="Bullet list" aria-label="Bullet list"
+        disabled={!canFormat} onclick={() => format('bullet')}><span class="fmt-bullet">•</span></button>
+      <button type="button" class="fmt" title="Numbered list" aria-label="Numbered list"
+        disabled={!canFormat} onclick={() => format('numbered')}>1.</button>
+      <button type="button" class="fmt" title="Task list" aria-label="Task list"
+        disabled={!canFormat} onclick={() => format('task')}>☐</button>
+      <button type="button" class="fmt" title="Blockquote" aria-label="Blockquote"
+        disabled={!canFormat} onclick={() => format('quote')}>❝</button>
+    </div>
+
+    <div class="format-group">
+      <button type="button" class="fmt" title="Link (⌘K)" aria-label="Link"
+        disabled={!canFormat} onclick={() => format('link')}>🔗</button>
+      <button type="button" class="fmt" title="Horizontal rule" aria-label="Horizontal rule"
+        disabled={!canFormat} onclick={() => format('rule')}>―</button>
+      <button type="button" class="fmt" title="Code block" aria-label="Code block"
+        disabled={!canFormat} onclick={() => format('codeblock')}><span class="fmt-mono">{'{ }'}</span></button>
+      <button type="button" class="fmt table-trigger" title="Insert a table" aria-label="Insert a table"
+        disabled={!canFormat} onclick={openTable}>▦</button>
+    </div>
+
+    <div class="format-group insert">
+      <button
+        type="button"
+        class="plot-trigger"
+        disabled={!entry?.file || busy}
+        title="Insert an image from plots/"
+        onclick={(event) => openPlots(event, 'image')}
+      >
+        <span class="plot-glyph" aria-hidden="true">▧</span> Image…
+      </button>
+      <button
+        type="button"
+        class="plot-trigger"
+        disabled={!entry?.file || busy}
+        title="Insert an HTML plot from plots/"
+        onclick={(event) => openPlots(event, 'plot')}
+      >
+        <span class="plot-glyph" aria-hidden="true">▣</span> Plot…
+      </button>
+      <button
+        type="button"
+        class="math-trigger"
+        disabled={!entry?.file || busy}
+        title="Insert an equation (⇧⌘M)"
+        onclick={insertMath}
+      >
+        <span class="sigma" aria-hidden="true">∑</span> Math <kbd>⇧⌘M</kbd>
+      </button>
+    </div>
   </div>
 
   {#if notice}
@@ -514,11 +722,11 @@
   <div
     class="plot-pop"
     role="dialog"
-    aria-label="Insert a plot"
+    aria-label={plotMode === 'image' ? 'Insert an image' : 'Insert a plot'}
     style="left: {plotAnchor.left}px; top: {plotAnchor.top}px"
   >
     <div class="plot-head">
-      <span class="plot-title">Insert a plot</span>
+      <span class="plot-title">{plotMode === 'image' ? 'Insert an image' : 'Insert a plot'}</span>
       <span class="plot-path">plots/</span>
     </div>
 
@@ -526,11 +734,13 @@
       <p class="plot-note">Scanning plots/…</p>
     {:else if plotError}
       <p class="plot-note error">{plotError}</p>
-    {:else if !plots || plots.length === 0}
-      <p class="plot-note">No files in <code>plots/</code> yet.</p>
+    {:else if visiblePlots.length === 0}
+      <p class="plot-note">
+        No {plotMode === 'image' ? 'image' : 'HTML plot'} files in <code>plots/</code> yet.
+      </p>
     {:else}
       <ul class="plot-list">
-        {#each plots as plot (plot.name)}
+        {#each visiblePlots as plot (plot.name)}
           <li>
             <button type="button" onclick={() => insertPlot(plot)}>
               <span class="plot-name">{plot.name}</span>
@@ -544,6 +754,31 @@
     <p class="plot-foot">
       Inserts <code>{'![caption](plots/…){#fig-…}'}</code> at the cursor.
     </p>
+  </div>
+{/if}
+
+{#if tableOpen}
+  <div
+    class="table-pop"
+    role="dialog"
+    aria-label="Insert a table"
+    style="left: {tableAnchor.left}px; top: {tableAnchor.top}px"
+  >
+    <div class="table-head">Insert a table</div>
+    <label class="table-row">
+      <span>Rows</span>
+      <input type="number" min="2" max="20" bind:value={tableRows} />
+    </label>
+    <label class="table-row">
+      <span>Columns</span>
+      <input type="number" min="1" max="12" bind:value={tableCols} />
+    </label>
+    <div class="table-actions">
+      <span class="table-hint">{tableRows} × {tableCols}</span>
+      <span class="spacer"></span>
+      <button type="button" class="ghost" onclick={() => (tableOpen = false)}>Cancel</button>
+      <button type="button" class="primary" onclick={insertTableAtCursor}>Insert</button>
+    </div>
   </div>
 {/if}
 
@@ -644,6 +879,108 @@
     flex: 1;
   }
 
+  .formatbar {
+    display: flex;
+    align-items: center;
+    gap: 0.15rem;
+    padding: 0.18rem 0.55rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel-alt);
+    overflow-x: auto;
+    flex: none;
+    scrollbar-width: thin;
+  }
+
+  .format-group {
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    padding-right: 0.35rem;
+    margin-right: 0.2rem;
+    border-right: 1px solid var(--border);
+    flex: none;
+  }
+
+  .format-group:last-child {
+    border-right: none;
+  }
+
+  .format-group.insert {
+    margin-left: auto;
+  }
+
+  .fmt {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.55rem;
+    height: 1.5rem;
+    padding: 0 0.28rem;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 0.78rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .fmt:hover:not(:disabled) {
+    background: var(--hover);
+    border-color: var(--border);
+  }
+
+  .fmt:active:not(:disabled) {
+    background: var(--selected);
+  }
+
+  .fmt:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  .fmt b,
+  .fmt i,
+  .fmt s {
+    font-size: 0.82rem;
+  }
+
+  .fmt-mono {
+    font-family: var(--mono);
+    font-size: 0.66rem;
+  }
+
+  .fmt-bullet {
+    font-size: 1rem;
+    line-height: 0.8;
+  }
+
+  .style-select {
+    font: inherit;
+    font-size: 0.7rem;
+    height: 1.5rem;
+    max-width: 7.2rem;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    padding: 0 0.2rem;
+    cursor: pointer;
+  }
+
+  .style-select:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .format-group .plot-trigger,
+  .format-group .math-trigger {
+    padding: 0.12rem 0.45rem;
+    font-size: 0.7rem;
+  }
+
   .dirty {
     color: var(--warn);
     font-weight: 600;
@@ -681,6 +1018,58 @@
     color: var(--accent-2);
     font-size: 0.85em;
     margin-right: 0.1rem;
+  }
+
+  .table-pop {
+    position: fixed;
+    z-index: 53;
+    width: 16rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding: 0.6rem;
+    background: var(--panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 9px;
+    box-shadow: 0 18px 50px rgb(0 0 0 / 32%);
+  }
+
+  .table-head {
+    font-size: 0.76rem;
+    font-weight: 600;
+  }
+
+  .table-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    font-size: 0.74rem;
+    color: var(--muted);
+  }
+
+  .table-row input {
+    width: 4.2rem;
+    font: inherit;
+    font-size: 0.76rem;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 0.18rem 0.4rem;
+  }
+
+  .table-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding-top: 0.1rem;
+  }
+
+  .table-hint {
+    font-size: 0.68rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
 
   .plot-pop {

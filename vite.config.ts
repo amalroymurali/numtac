@@ -100,10 +100,20 @@ function samplePlots(): Plugin {
             response.end('not found')
             return
           }
-          response.setHeader(
-            'Content-Type',
-            file.endsWith('.html') ? 'text/html; charset=utf-8' : 'application/octet-stream',
-          )
+          const type = file.endsWith('.html') || file.endsWith('.htm')
+            ? 'text/html; charset=utf-8'
+            : file.endsWith('.svg')
+              ? 'image/svg+xml'
+              : file.endsWith('.png')
+                ? 'image/png'
+                : file.endsWith('.jpg') || file.endsWith('.jpeg')
+                  ? 'image/jpeg'
+                  : file.endsWith('.webp')
+                    ? 'image/webp'
+                    : file.endsWith('.gif')
+                      ? 'image/gif'
+                      : 'application/octet-stream'
+          response.setHeader('Content-Type', type)
           response.end(data)
         })
       })

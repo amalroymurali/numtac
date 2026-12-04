@@ -70,6 +70,166 @@ if (process.env.QA_STAGE) {
   process.exit(0)
 }
 
+if (process.env.QA_TOOLBAR === '1') {
+  const state = {}
+
+  const clickAt = async (x, y) => {
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 })
+    await sleep(180)
+  }
+
+  const pointFor = async (needle) => evaluate(`(() => {
+    const line = [...document.querySelectorAll('.cm-line')]
+      .find((el) => el.innerText.includes(${JSON.stringify(needle)}))
+    if (!line) return null
+    const rect = line.getBoundingClientRect()
+    return { x: rect.left + 24, y: rect.top + rect.height / 2 }
+  })()`)
+
+  const clickLine = async (needle) => {
+    const point = await pointFor(needle)
+    if (!point) return false
+    await clickAt(point.x, point.y)
+    return true
+  }
+
+  const clickTop = async () => {
+    const point = await evaluate(`(() => {
+      const line = document.querySelector('.cm-line')
+      if (!line) return null
+      const rect = line.getBoundingClientRect()
+      return { x: rect.left + 24, y: rect.top + 8 }
+    })()`)
+    if (point) await clickAt(point.x, point.y)
+  }
+
+  const clickButton = async (title) => evaluate(`(() => {
+    const button = [...document.querySelectorAll('.formatbar button')]
+      .find((el) => el.getAttribute('title') === ${JSON.stringify(title)})
+    button?.click()
+    return Boolean(button)
+  })()`)
+
+  await sleep(1200)
+  state.toolbar = await evaluate(`JSON.stringify({
+    groups: document.querySelectorAll('.formatbar .format-group').length,
+    buttons: [...document.querySelectorAll('.formatbar button')].map((el) => el.getAttribute('title')),
+    styles: [...document.querySelectorAll('.style-select option')].map((el) => el.textContent),
+  })`)
+
+  // Heading: put the caret on a prose line and choose Heading 2.
+  await clickLine('Working notes')
+  await evaluate(`(() => {
+    const select = document.querySelector('.style-select')
+    select.value = '2'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })()`)
+  await sleep(350)
+  await clickTop()
+  state.heading = await evaluate(`JSON.stringify({
+    h2: Boolean([...document.querySelectorAll('.cm-line.cm-lp-h2')].find((el) => el.innerText.includes('Working notes'))),
+  })`)
+
+  // Bold: insert the placeholder, then move the caret away to render it.
+  await clickLine('Free-form notes')
+  await clickButton('Bold (⌘B)')
+  await sleep(350)
+  await clickTop()
+  state.bold = await evaluate(`JSON.stringify({
+    rendered: Boolean([...document.querySelectorAll('.cm-lp-strong')].find((el) => el.innerText.includes('bold text'))),
+  })`)
+
+  // Bullet list on a fresh line.
+  await clickLine('Run log')
+  await clickButton('Bullet list')
+  await sleep(350)
+  await clickTop()
+  state.bullet = await evaluate(`JSON.stringify({
+    rendered: Boolean(document.querySelector('.cm-lp-bullet')),
+  })`)
+
+  // Numbered list on a fresh line.
+  await clickLine('2026-12-04 — M2 baseline')
+  await clickButton('Numbered list')
+  await sleep(350)
+  await clickTop()
+  state.numbered = await evaluate(`JSON.stringify({
+    rendered: Boolean(document.querySelector('.cm-lp-number')),
+  })`)
+
+  // Table picker: choose 3 rows x 3 columns, insert, move the caret away.
+  await clickLine('Run log')
+  await clickButton('Insert a table')
+  await sleep(250)
+  state.tablePicker = await evaluate(`JSON.stringify({
+    open: Boolean(document.querySelector('.table-pop')),
+    inputs: [...document.querySelectorAll('.table-pop input')].map((el) => el.value),
+  })`)
+  await evaluate(`(() => {
+    const inputs = [...document.querySelectorAll('.table-pop input')]
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    setter.call(inputs[0], '3'); inputs[0].dispatchEvent(new Event('input', { bubbles: true }))
+    setter.call(inputs[1], '3'); inputs[1].dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await sleep(150)
+  await evaluate("document.querySelector('.table-pop .primary')?.click()")
+  await sleep(450)
+  await clickTop()
+  state.table = await evaluate(`JSON.stringify({
+    rendered: Boolean(document.querySelector('.cm-lp-table-grid')),
+    headers: document.querySelectorAll('.cm-lp-table-grid th').length,
+    cells: document.querySelectorAll('.cm-lp-table-grid td').length,
+  })`)
+
+  // Image picker: only image files, then insert and render the SVG.
+  await clickLine('Run log')
+  await clickButton('Insert an image from plots/')
+  await sleep(700)
+  state.imagePicker = await evaluate(`JSON.stringify({
+    names: [...document.querySelectorAll('.plot-pop .plot-name')].map((el) => el.innerText),
+    title: document.querySelector('.plot-pop .plot-title')?.innerText ?? null,
+  })`)
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.plot-pop .plot-list button')]
+      .find((el) => el.innerText.includes('mesh-schematic.svg'))
+    button?.click()
+  })()`)
+  await sleep(500)
+  await clickTop()
+  state.image = await evaluate(`JSON.stringify({
+    rendered: Boolean(document.querySelector('.cm-lp-image')),
+    src: document.querySelector('.cm-lp-image')?.getAttribute('src') ?? null,
+  })`)
+
+  // Plot picker: only HTML plots, then insert and render the iframe.
+  await clickLine('Run log')
+  await clickButton('Insert an HTML plot from plots/')
+  await sleep(700)
+  state.plotPicker = await evaluate(`JSON.stringify({
+    names: [...document.querySelectorAll('.plot-pop .plot-name')].map((el) => el.innerText),
+    title: document.querySelector('.plot-pop .plot-title')?.innerText ?? null,
+  })`)
+  await evaluate(`(() => {
+    const button = [...document.querySelectorAll('.plot-pop .plot-list button')]
+      .find((el) => el.innerText.includes('velocity-profile.html'))
+    button?.click()
+  })()`)
+  await sleep(600)
+  await clickTop()
+  state.plot = await evaluate(`JSON.stringify({
+    rendered: Boolean(document.querySelector('.cm-lp-plot')),
+    src: document.querySelector('.cm-lp-plot')?.getAttribute('src') ?? null,
+  })`)
+
+  console.log(JSON.stringify(state, null, 1))
+  const shot = await send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(out, Buffer.from(shot.data, 'base64'))
+  console.log(`screenshot: ${out}`)
+  socket.close()
+  process.exit(0)
+}
+
 if (process.env.QA_PANELS === '1') {
   const state = {}
 

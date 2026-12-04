@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" role="img" aria-labelledby="title desc">
+  <title id="title">Demo mesh schematic</title>
+  <desc id="desc">A small Cartesian grid with a refined block near the wall.</desc>
+  <rect width="640" height="360" fill="#fbfbfd"/>
+  <g stroke="#c9ccd3" stroke-width="1">
+    <path d="M60 40v260M140 40v260M220 40v260M300 40v260M380 40v260M460 40v260M540 40v260"/>
+    <path d="M60 60h480M60 100h480M60 140h480M60 180h480M60 220h480M60 260h480M60 300h480"/>
+  </g>
+  <g stroke="#0b5cad" stroke-width="2">
+    <rect x="300" y="220" width="160" height="80" fill="#e6f0fb"/>
+    <path d="M300 220h160M300 240h160M300 260h160M300 280h160M300 300h160"/>
+    <path d="M340 220v80M380 220v80M420 220v80M460 220v80"/>
+  </g>
+  <g fill="#1d1d1f" font-family="-apple-system, BlinkMacSystemFont, Helvetica Neue, sans-serif" font-size="13">
+    <text x="60" y="332">x / D_j</text>
+    <text x="20" y="60" transform="rotate(-90 20 60)">y / D_j</text>
+    <text x="310" y="214" fill="#0b5cad">refined wall block</text>
+  </g>
+</svg>

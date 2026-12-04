@@ -2,10 +2,16 @@
   import { onMount, untrack } from 'svelte'
   import { Compartment, EditorState } from '@codemirror/state'
   import { EditorView, keymap } from '@codemirror/view'
+  import { redo, undo } from '@codemirror/commands'
   import { basicSetup } from 'codemirror'
   import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
   import { editorBridge } from '../editor/bridge'
   import { editorCache } from '../editor/cache'
+  import {
+    applyEdit,
+    insertLink,
+    wrapSelection,
+  } from '../editor/format'
   import type { EditorHandle } from '../editor/handle'
   import {
     livePreview,
@@ -75,6 +81,33 @@
             return true
           },
         },
+        {
+          key: 'Mod-b',
+          run: () => {
+            if (!handle) return false
+            const { from, to } = handle.selection()
+            applyEdit(handle, wrapSelection(handle.text(), from, to, '**', '**', 'bold text'))
+            return true
+          },
+        },
+        {
+          key: 'Mod-i',
+          run: () => {
+            if (!handle) return false
+            const { from, to } = handle.selection()
+            applyEdit(handle, wrapSelection(handle.text(), from, to, '*', '*', 'italic text'))
+            return true
+          },
+        },
+        {
+          key: 'Mod-k',
+          run: () => {
+            if (!handle) return false
+            const { from, to } = handle.selection()
+            applyEdit(handle, insertLink(handle.text(), from, to))
+            return true
+          },
+        },
       ]),
       EditorView.lineWrapping,
       EditorView.updateListener.of((update) => {
@@ -130,9 +163,20 @@
           changes: { from, to, insert: text },
           selection: { anchor: from + text.length },
           scrollIntoView: true,
-          userEvent: 'input.math',
+          userEvent: 'input.format',
         })
         view.focus()
+      },
+      selectRange(from: number, to: number): void {
+        if (!view) return
+        view.dispatch({
+          selection: { anchor: from, head: to },
+          scrollIntoView: true,
+        })
+        view.focus()
+      },
+      text(): string {
+        return view?.state.doc.toString() ?? ''
       },
       select(offset: number): void {
         if (!view) return
@@ -156,6 +200,12 @@
             EditorView.editable.of(!value),
           ]),
         })
+      },
+      undo(): void {
+        if (view) undo(view)
+      },
+      redo(): void {
+        if (view) redo(view)
       },
     }
 
