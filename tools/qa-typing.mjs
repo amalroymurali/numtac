@@ -73,9 +73,30 @@ if (process.env.QA_STAGE) {
 if (process.env.QA_PANELS === '1') {
   const state = {}
 
+  const clickTab = async (label) => {
+    await evaluate(`[...document.querySelectorAll('.tabs button')].find((b) => b.innerText === ${JSON.stringify(label)})?.click()`)
+    await sleep(900)
+  }
+
   state.tabs = await evaluate(`JSON.stringify(
     [...document.querySelectorAll('.tabs button')].map((el) => el.innerText)
   )`)
+
+  // Direct switch between two live-editor panels reuses the component; the
+  // new stage must still load.
+  await clickTab('Instructions')
+  state.instruct = await evaluate(`JSON.stringify({
+    file: document.querySelector('.docbar .file')?.innerText,
+    editor: Boolean(document.querySelector('.cm-editor')),
+  })`)
+  await clickTab('ScratchPad')
+  state.directScratchpad = await evaluate(`JSON.stringify({
+    file: document.querySelector('.docbar .file')?.innerText,
+    editor: Boolean(document.querySelector('.cm-editor')),
+    loading: (document.querySelector('.state')?.innerText ?? '').includes('Loading'),
+  })`)
+  await clickTab('Decisions')
+
   state.initial = await evaluate(`JSON.stringify({
     groups: [...document.querySelectorAll('.group-head h4')].map((el) => el.innerText),
     surpriseRows: document.querySelectorAll('.group:nth-child(1) tbody tr').length,
@@ -113,11 +134,6 @@ if (process.env.QA_PANELS === '1') {
 
   const shot = await send('Page.captureScreenshot', { format: 'png' })
   writeFileSync(out, Buffer.from(shot.data, 'base64'))
-
-  const clickTab = async (label) => {
-    await evaluate(`[...document.querySelectorAll('.tabs button')].find((b) => b.innerText === ${JSON.stringify(label)})?.click()`)
-    await sleep(900)
-  }
 
   await clickTab('ScratchPad')
   state.scratchpad = await evaluate(`JSON.stringify({

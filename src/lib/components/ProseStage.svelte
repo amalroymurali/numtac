@@ -51,8 +51,11 @@
 
   $effect(() => {
     const target = chapter
+    const currentStage = stage
+    // Switching between two live-editor panels reuses this component, so the
+    // stage must be a tracked dependency; the load itself stays untracked.
     untrack(() => {
-      void docs.load(target, stage)
+      void docs.load(target, currentStage)
     })
   })
 
