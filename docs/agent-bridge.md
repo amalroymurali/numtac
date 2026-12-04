@@ -76,7 +76,8 @@ snippet instead of a chapter-wide task.
 - The caret snaps to the end of the current block, so a list item or a paragraph
   is never split.
 - The target document is sent with `<!-- NUMTAC_INSERT -->` at that position,
-  plus the other five documents as context.
+  plus the other five documents as context and an inventory of `plots/` files.
+  The agent is told to use `![caption](plots/<file>){#fig-<id>}` for a figure.
 - This run passes **no `--auto`**: the agent can only reply with text, so it
   cannot edit files or call tools. Its answer is cleaned (wrapping fence and
   echoed marker removed) and inserted into the buffer, selected for review.

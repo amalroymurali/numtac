@@ -134,6 +134,14 @@
         })
         view.focus()
       },
+      select(offset: number): void {
+        if (!view) return
+        view.dispatch({
+          selection: { anchor: offset },
+          scrollIntoView: true,
+        })
+        view.focus()
+      },
       coords(offset: number) {
         const rect = view?.coordsAtPos(offset)
         return rect ? { left: rect.left, top: rect.top, bottom: rect.bottom } : null

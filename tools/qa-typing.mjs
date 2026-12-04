@@ -57,6 +57,49 @@ await send('Page.enable')
 await send('Runtime.enable')
 await sleep(1500)
 
+if (process.env.QA_PLOT === '1') {
+  const state = {}
+
+  await evaluate("document.querySelector('.plot-trigger')?.click()")
+  await sleep(800)
+  state.picker = await evaluate(`JSON.stringify({
+    open: Boolean(document.querySelector('.plot-pop')),
+    entries: [...document.querySelectorAll('.plot-list .plot-name')].map((el) => el.innerText),
+    sizes: [...document.querySelectorAll('.plot-list .plot-size')].map((el) => el.innerText),
+    foot: document.querySelector('.plot-foot')?.innerText,
+  })`)
+
+  await evaluate("document.querySelector('.plot-list button')?.click()")
+  await sleep(2000)
+  state.inserted = await evaluate(`JSON.stringify({
+    closed: !document.querySelector('.plot-pop'),
+    figures: document.querySelectorAll('.cm-lp-figure').length,
+    iframe: document.querySelector('.cm-lp-figure iframe')?.getAttribute('src') ?? null,
+    caption: document.querySelector('.cm-lp-figure figcaption')?.innerText ?? null,
+    editButton: Boolean(document.querySelector('.cm-lp-figure-edit')),
+    dirty: Boolean(document.querySelector('.dirty')),
+    bytes: document.querySelector('.docbar .meta')?.innerText,
+  })`)
+  state.buffer = await evaluate(
+    "JSON.stringify((window.__NUMTAC_DEMO__?.buffer('chapter-01', 'instruct') ?? '').split('\\n').filter((line) => line.includes('velocity-profile')).join('\\n'))",
+  )
+
+  const shot = await send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(out, Buffer.from(shot.data, 'base64'))
+
+  // The edit affordance reveals the markdown source on that line.
+  await evaluate("document.querySelector('.cm-lp-figure-edit')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))")
+  await sleep(500)
+  state.editing = await evaluate(`JSON.stringify({
+    figures: document.querySelectorAll('.cm-lp-figure').length,
+    rawVisible: (document.querySelector('.cm-content')?.innerText ?? '').includes('plots/velocity-profile.html'),
+  })`)
+
+  console.log(JSON.stringify(state, null, 1))
+  socket.close()
+  process.exit(0)
+}
+
 if (process.env.QA_MATH === '1') {
   const state = {}
   const clickAt = async (expression) => {

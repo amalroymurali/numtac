@@ -416,9 +416,12 @@ fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
         prompt.push_str(&format!("### {file}\n\n~~~markdown\n{}\n~~~\n\n", text.trim_end()));
     }
 
+    append_plot_inventory(&mut prompt, chapter);
+
     prompt.push_str(
         "## Rules\n\n\
          - The working directory is this chapter. Work only inside `code/`, `data/` and `plots/`.\n\
+         - To insert a figure, use `![caption](plots/<file>){#fig-<id>}` with a file from the plot list.\n\
          - Never edit `workbench.qmd`: it is an append-only audit log and the application is its only writer.\n\
          - Do not modify anything outside the chapter directory.\n\
          - When you are finished, reply with a short summary of what you changed and why.\n",
@@ -455,9 +458,12 @@ fn build_insert_prompt(
         prompt.push_str(&format!("### {file}\n\n~~~markdown\n{}\n~~~\n\n", text.trim_end()));
     }
 
+    append_plot_inventory(&mut prompt, chapter);
+
     prompt.push_str(
         "## Rules\n\n\
          - Reply with ONLY the Markdown to insert at the marker.\n\
+         - To insert a plot, use `![caption](plots/<file>){#fig-<id>}` with a file from the plot list.\n\
          - Do not repeat the marker, do not wrap the answer in code fences, do not add commentary before or after.\n\
          - Match the heading levels, list style and voice of the target document.\n\
          - Never invent numerical results or citations; refer to the chapter's own data and plots.\n\
@@ -465,6 +471,30 @@ fn build_insert_prompt(
     );
 
     Ok(prompt)
+}
+
+/// Lists the chapter's plot files so the agent can reference real figures.
+fn append_plot_inventory(prompt: &mut String, chapter: &Path) {
+    prompt.push_str("## Available plots\n\n");
+
+    let mut names = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(chapter.join("plots")) {
+        for entry in entries.flatten() {
+            if entry.file_type().map(|kind| kind.is_file()).unwrap_or(false) {
+                names.push(entry.file_name().to_string_lossy().into_owned());
+            }
+        }
+    }
+    names.sort();
+
+    if names.is_empty() {
+        prompt.push_str("(no files in `plots/` yet)\n\n");
+        return;
+    }
+    for name in names {
+        prompt.push_str(&format!("- `plots/{name}`\n"));
+    }
+    prompt.push('\n');
 }
 
 /// Removes a fence that wraps the whole answer and any echoed marker.
@@ -767,15 +797,18 @@ mod tests {
     fn builds_an_insert_prompt_with_the_marker_and_context() {
         let tmp = tempfile::tempdir().unwrap();
         let chapter = tmp.path().join("chapter-01");
-        std::fs::create_dir_all(&chapter).unwrap();
+        std::fs::create_dir_all(chapter.join("plots")).unwrap();
         for file in crate::fs_guard::CHAPTER_FILES {
             std::fs::write(chapter.join(file), format!("content of {file}\n")).unwrap();
         }
 
         let document = "## Intro\n\nBefore.\n\n<!-- NUMTAC_INSERT -->\n\nAfter.\n";
+        std::fs::write(chapter.join("plots").join("velocity.html"), "<html></html>").unwrap();
         let prompt = build_insert_prompt(&chapter, "instruct", "Add a paragraph", document).unwrap();
 
         assert!(prompt.contains("Add a paragraph"));
+        assert!(prompt.contains("## Available plots"));
+        assert!(prompt.contains("plots/velocity.html"));
         assert!(prompt.contains("<!-- NUMTAC_INSERT -->"));
         assert!(prompt.contains("Before."));
         assert!(prompt.contains("### results.qmd"));

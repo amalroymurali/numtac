@@ -1,11 +1,16 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
-  import { agentInsert } from '../api'
-  import type { ChapterEntry } from '../api'
+  import { agentInsert, listPlots, type ChapterEntry, type PlotEntry } from '../api'
   import { docs } from '../docs.svelte'
   import { describeError } from '../errors'
   import type { EditorHandle } from '../editor/handle'
-  import { setMathHandler, type MathTarget } from '../editor/livePreview'
+  import {
+    setFigureHandler,
+    setMathHandler,
+    setPlotResolver,
+    type MathTarget,
+  } from '../editor/livePreview'
+  import { study } from '../study.svelte'
   import MathEditor from './MathEditor.svelte'
   import QmdEditor from './QmdEditor.svelte'
 
@@ -29,6 +34,12 @@
   let mathTarget = $state<MathTarget | null>(null)
   let mathAnchor = $state({ left: 16, top: 16 })
 
+  let plotOpen = $state(false)
+  let plots = $state<PlotEntry[] | null>(null)
+  let plotError = $state<string | null>(null)
+  let plotLoading = $state(false)
+  let plotAnchor = $state({ left: 16, top: 16 })
+
   $effect(() => {
     const target = chapter
     untrack(() => {
@@ -39,7 +50,25 @@
   // Every rendered equation calls this when clicked.
   onMount(() => {
     setMathHandler(openMath)
-    return () => setMathHandler(null)
+    setFigureHandler((from) => handle?.select(from))
+    return () => {
+      setMathHandler(null)
+      setFigureHandler(null)
+    }
+  })
+
+  // Figures are served by the loopback plot server, exactly like the preview.
+  $effect(() => {
+    const base = study.previewBaseUrl
+    const id = chapter.id
+    setPlotResolver((relative) => {
+      if (base === null) return null
+      // The markdown path is `plots/<file>`; the server route is `/plots/<chapter>/`.
+      const cleaned = relative.replace(/^\.?\/?plots\//, '')
+      const encoded = cleaned.split('/').map(encodeURIComponent).join('/')
+      return `${base}/plots/${encodeURIComponent(id)}/${encoded}`
+    })
+    return () => setPlotResolver(null)
   })
 
   function byteLength(text: string): number {
@@ -82,6 +111,7 @@
   function openAgent(): void {
     if (!handle || !entry?.file) return
 
+    plotOpen = false
     if (mathTarget) closeMath()
     offset = insertionPoint(entry.buffer, handle.cursorOffset())
     anchor = place(handle.coords(offset), 390, 210)
@@ -93,6 +123,7 @@
 
   function openMath(target: MathTarget): void {
     if (!handle) return
+    plotOpen = false
     if (open) open = false
     mathAnchor = place(handle.coords(target.from), 432, 340)
     mathTarget = target
@@ -139,6 +170,60 @@
     mathTarget = null
     handle.setReadOnly(false)
     handle.focus()
+  }
+
+  function humanize(name: string): string {
+    const base = name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ')
+    return base.charAt(0).toUpperCase() + base.slice(1)
+  }
+
+  function slug(name: string): string {
+    return name
+      .replace(/\.[^.]+$/, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+  }
+
+  async function loadPlots(): Promise<void> {
+    plotLoading = true
+    plotError = null
+    try {
+      plots = await listPlots(chapter.path)
+    } catch (cause) {
+      plots = []
+      plotError = describeError(cause)
+    } finally {
+      plotLoading = false
+    }
+  }
+
+  function openPlots(event: MouseEvent): void {
+    if (!entry?.file || busy) return
+    if (open) open = false
+    if (mathTarget) closeMath()
+
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+    plotAnchor = {
+      left: Math.min(Math.max(rect.left - 110, 12), window.innerWidth - 340),
+      top: rect.bottom + 6,
+    }
+    plotOpen = true
+    if (!plots) void loadPlots()
+  }
+
+  /** Inserts `![caption](plots/<file>){#fig-…}` after the current block. */
+  function insertPlot(plot: PlotEntry): void {
+    if (!handle || !entry?.file) return
+
+    const buffer = entry.buffer
+    const at = insertionPoint(buffer, handle.cursorOffset())
+    const snippet = `![${humanize(plot.name)}](plots/${plot.name}){#fig-${slug(plot.name)}}`
+    let text = pad(buffer, at, snippet)
+    if (!text.endsWith('\n')) text += '\n'
+
+    handle.replaceRange(at, at, text)
+    plotOpen = false
   }
 
   /** ∑ Math, or ⇧⌘M: wrap the selection (or start fresh) in inline maths. */
@@ -246,16 +331,20 @@
   function onWindowClick(event: MouseEvent): void {
     const target = event.target as Node
     if (target instanceof Element) {
-      // The click that opens the equation editor must not close it again.
+      // The click that opens a popover must not close it again.
       if (
         target.closest('.math-pop') ||
         target.closest('.math-trigger') ||
+        target.closest('.plot-pop') ||
+        target.closest('.plot-trigger') ||
         target.closest('.cm-lp-math') ||
-        target.closest('.cm-lp-math-block')
+        target.closest('.cm-lp-math-block') ||
+        target.closest('.cm-lp-figure')
       ) {
         return
       }
     }
+    if (plotOpen) plotOpen = false
     if (mathTarget) {
       closeMath()
       return
@@ -285,6 +374,15 @@
     {#if entry?.status === 'ready'}
       <span class="meta">{formatBytes(byteLength(entry.buffer))}</span>
     {/if}
+    <button
+      type="button"
+      class="plot-trigger"
+      disabled={!entry?.file || busy}
+      title="Insert a plot from plots/"
+      onclick={openPlots}
+    >
+      <span class="plot-glyph" aria-hidden="true">▣</span> Plot…
+    </button>
     <button
       type="button"
       class="math-trigger"
@@ -343,6 +441,43 @@
     </div>
   {/if}
 </div>
+
+{#if plotOpen}
+  <div
+    class="plot-pop"
+    role="dialog"
+    aria-label="Insert a plot"
+    style="left: {plotAnchor.left}px; top: {plotAnchor.top}px"
+  >
+    <div class="plot-head">
+      <span class="plot-title">Insert a plot</span>
+      <span class="plot-path">plots/</span>
+    </div>
+
+    {#if plotLoading}
+      <p class="plot-note">Scanning plots/…</p>
+    {:else if plotError}
+      <p class="plot-note error">{plotError}</p>
+    {:else if !plots || plots.length === 0}
+      <p class="plot-note">No files in <code>plots/</code> yet.</p>
+    {:else}
+      <ul class="plot-list">
+        {#each plots as plot (plot.name)}
+          <li>
+            <button type="button" onclick={() => insertPlot(plot)}>
+              <span class="plot-name">{plot.name}</span>
+              <span class="plot-size">{formatBytes(plot.bytes)}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+
+    <p class="plot-foot">
+      Inserts <code>{'![caption](plots/…){#fig-…}'}</code> at the cursor.
+    </p>
+  </div>
+{/if}
 
 {#if mathTarget}
   <MathEditor
@@ -452,6 +587,137 @@
 
   .muted {
     color: var(--muted);
+  }
+
+  .plot-trigger {
+    font: inherit;
+    font-size: 0.72rem;
+    color: var(--text);
+    background: none;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 0.14rem 0.55rem;
+    cursor: pointer;
+  }
+
+  .plot-trigger:hover:not(:disabled) {
+    background: var(--hover);
+  }
+
+  .plot-trigger:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .plot-glyph {
+    color: var(--accent-2);
+    font-size: 0.85em;
+    margin-right: 0.1rem;
+  }
+
+  .plot-pop {
+    position: fixed;
+    z-index: 52;
+    width: 21rem;
+    max-height: 24rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.55rem;
+    background: var(--panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 9px;
+    box-shadow: 0 18px 50px rgb(0 0 0 / 32%);
+  }
+
+  .plot-head {
+    display: flex;
+    align-items: baseline;
+    gap: 0.4rem;
+    font-size: 0.74rem;
+  }
+
+  .plot-title {
+    font-weight: 600;
+  }
+
+  .plot-path {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    color: var(--muted);
+  }
+
+  .plot-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+  }
+
+  .plot-list button {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    font: inherit;
+    font-size: 0.74rem;
+    color: var(--text);
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    padding: 0.22rem 0.4rem;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .plot-list button:hover {
+    background: var(--hover);
+    border-color: var(--border);
+  }
+
+  .plot-name {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .plot-size {
+    font-size: 0.66rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    flex: none;
+  }
+
+  .plot-note {
+    margin: 0;
+    padding: 0.35rem 0.4rem;
+    font-size: 0.74rem;
+    color: var(--muted);
+  }
+
+  .plot-note.error {
+    color: var(--danger);
+  }
+
+  .plot-foot {
+    margin: 0;
+    padding-top: 0.15rem;
+    border-top: 1px solid var(--border);
+    font-size: 0.66rem;
+    color: var(--muted);
+  }
+
+  .plot-foot code,
+  .plot-note code {
+    font-family: var(--mono);
+    font-size: 0.9em;
   }
 
   .math-trigger {

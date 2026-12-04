@@ -35,10 +35,24 @@ export interface MathTarget {
 }
 
 let mathHandler: ((target: MathTarget) => void) | null = null
+let figureHandler: ((from: number) => void) | null = null
+let plotResolver: ((relative: string) => string | null) | null = null
 
 /** The editor registers one handler; every math widget calls it on click. */
 export function setMathHandler(handler: ((target: MathTarget) => void) | null): void {
   mathHandler = handler
+}
+
+/** Clicking a figure asks the host to reveal its source at `from`. */
+export function setFigureHandler(handler: ((from: number) => void) | null): void {
+  figureHandler = handler
+}
+
+/** Maps a `plots/…` reference to a URL served by the preview server. */
+export function setPlotResolver(
+  resolver: ((relative: string) => string | null) | null,
+): void {
+  plotResolver = resolver
 }
 
 class BulletWidget extends WidgetType {
@@ -112,6 +126,90 @@ class MathWidget extends WidgetType {
   }
 }
 
+class FigureWidget extends WidgetType {
+  constructor(
+    readonly from: number,
+    readonly to: number,
+    readonly source: string,
+    readonly caption: string,
+    readonly block: boolean,
+  ) {
+    super()
+  }
+
+  eq(other: WidgetType): boolean {
+    return (
+      other instanceof FigureWidget &&
+      other.from === this.from &&
+      other.to === this.to &&
+      other.source === this.source &&
+      other.caption === this.caption &&
+      other.block === this.block
+    )
+  }
+
+  toDOM(): HTMLElement {
+    const root = document.createElement(this.block ? 'figure' : 'span')
+    root.className = this.block ? 'cm-lp-figure' : 'cm-lp-figure-inline'
+    root.title = 'Click to edit this figure'
+
+    const url = plotResolver?.(this.source) ?? null
+    if (!url) {
+      const missing = document.createElement('span')
+      missing.className = 'cm-lp-figure-missing'
+      missing.textContent = `plot unavailable — ${this.source}`
+      root.append(missing)
+    } else if (/\.html?$/i.test(this.source)) {
+      const frame = document.createElement('iframe')
+      frame.className = 'cm-lp-plot'
+      frame.src = url
+      frame.loading = 'lazy'
+      frame.setAttribute('sandbox', 'allow-scripts allow-same-origin')
+      frame.setAttribute('title', this.caption || this.source)
+      root.append(frame)
+    } else {
+      const image = document.createElement('img')
+      image.className = 'cm-lp-image'
+      image.src = url
+      image.alt = this.caption
+      image.loading = 'lazy'
+      root.append(image)
+    }
+
+    if (this.block && this.caption) {
+      const caption = document.createElement('figcaption')
+      caption.textContent = this.caption
+      root.append(caption)
+    }
+
+    if (this.block) {
+      const edit = document.createElement('button')
+      edit.type = 'button'
+      edit.className = 'cm-lp-figure-edit'
+      edit.title = 'Edit the figure markdown'
+      edit.textContent = '✎'
+      edit.addEventListener('mousedown', (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        figureHandler?.(this.from)
+      })
+      root.append(edit)
+    }
+
+    root.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      figureHandler?.(this.from)
+    })
+
+    return root
+  }
+
+  ignoreEvent(): boolean {
+    return true
+  }
+}
+
 interface Range {
   from: number
   to: number
@@ -141,6 +239,9 @@ interface Built {
 
 const INLINE_MATH = /(?<!\\)\$(?!\$)([^\s$][^$\n]*?[^\s$]|[^\s$])\$(?!\$)/g
 const DISPLAY_MATH_LINE = /^\s*\$\$([^$\n]+)\$\$\s*$/g
+const FIGURE = /!\[([^\]]*)\]\(([^)\n]+)\)(?:\{[^}]*\})?/g
+const IMAGE_FILE = /\.(png|jpe?g|gif|svg|webp|avif)$/i
+const HTML_FILE = /\.html?$/i
 
 function build(state: EditorState): Built {
   const doc = state.doc
@@ -289,6 +390,23 @@ function build(state: EditorState): Built {
       index += 1
       continue
     }
+
+    // Figures before links: the link rule would otherwise eat `[caption](src)`.
+    scan(FIGURE, (start, match) => {
+      const target = match[2]
+      const isHtml = HTML_FILE.test(target)
+      const isImage = IMAGE_FILE.test(target)
+      if (!isHtml && !isImage) return
+
+      const alone = text.trim() === match[0].trim()
+      // A full HTML document only makes sense as its own block.
+      if (isHtml && !alone) return
+
+      const from = alone ? line.from : start
+      const to = alone ? line.to : start + match[0].length
+      const figure = new FigureWidget(from, to, target, match[1], alone)
+      ranges.push({ from, to, value: Decoration.replace({ widget: figure, block: alone }) })
+    })
 
     for (const pattern of [/\*\*([^*\n]+)\*\*/g, /__([^_\n]+)__/g]) {
       scan(pattern, (start, match) => {
@@ -485,5 +603,68 @@ export const livePreviewTheme = EditorView.theme({
   },
   '.cm-lp-math-block .katex-display': {
     margin: '0',
+  },
+  '.cm-lp-figure': {
+    display: 'block',
+    position: 'relative',
+    margin: '0.5em 0 1em',
+    cursor: 'pointer',
+    borderRadius: '6px',
+  },
+  '.cm-lp-figure:hover': {
+    outline: '1px solid var(--border-strong)',
+    outlineOffset: '2px',
+  },
+  '.cm-lp-figure-inline': {
+    display: 'inline-block',
+    verticalAlign: 'middle',
+    cursor: 'pointer',
+  },
+  '.cm-lp-plot': {
+    display: 'block',
+    width: '100%',
+    height: '340px',
+    border: '1px solid var(--border)',
+    borderRadius: '6px',
+    background: 'var(--panel)',
+  },
+  '.cm-lp-image': {
+    maxWidth: '100%',
+    borderRadius: '6px',
+    border: '1px solid var(--border)',
+  },
+  '.cm-lp-figure-edit': {
+    position: 'absolute',
+    top: '6px',
+    right: '6px',
+    width: '1.6rem',
+    height: '1.6rem',
+    padding: '0',
+    font: 'inherit',
+    fontSize: '0.8rem',
+    color: 'var(--text)',
+    background: 'var(--panel)',
+    border: '1px solid var(--border-strong)',
+    borderRadius: '5px',
+    cursor: 'pointer',
+    opacity: '0',
+    transition: 'opacity 120ms ease',
+  },
+  '.cm-lp-figure:hover .cm-lp-figure-edit': {
+    opacity: '1',
+  },
+  '.cm-lp-figure figcaption': {
+    fontSize: '0.78em',
+    color: 'var(--muted)',
+    textAlign: 'center',
+    paddingTop: '0.35em',
+  },
+  '.cm-lp-figure-missing': {
+    display: 'block',
+    padding: '0.6em 0.8em',
+    border: '1px dashed var(--border-strong)',
+    borderRadius: '6px',
+    color: 'var(--muted)',
+    fontSize: '0.78em',
   },
 })

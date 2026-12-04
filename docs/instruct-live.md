@@ -41,6 +41,25 @@ The equation is atomic in the editor: arrow keys step over it and
 Backspace/Delete next to it removes the whole node, never a stray `$`. Adjacent
 equations are kept apart so `$x$$y$` cannot be mistaken for a display delimiter.
 
+## Figures and plots
+
+**Plot…** in the docbar lists the files in the chapter's `plots/` folder and
+inserts the chapter's figure syntax at the cursor:
+
+```markdown
+![Velocity profile](plots/velocity-profile.html){#fig-velocity-profile}
+```
+
+In the live editor that renders as an embedded plot (an `<iframe>` for an
+`.html` plot, an `<img>` for PNG/SVG/WebP), with the caption underneath. The
+plot is served by the same loopback server as the Results preview, so nothing is
+copied or inlined. Hover a figure and press **✎** (or click the caption) to
+reveal the markdown and edit the path or caption.
+
+The agent's insertion brief also lists `plots/` and is told the figure syntax,
+so *"insert the velocity profile plot"* at the cursor resolves to a real file
+rather than an invented one.
+
 ## Agent at the cursor
 
 The docbar button **✦ Agent at cursor** (or **⌘⏎** inside the editor) opens a

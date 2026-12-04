@@ -7,6 +7,8 @@ export interface EditorHandle {
   selection(): { from: number; to: number }
   /** Replaces a range and puts the caret after the replacement. */
   replaceRange(from: number, to: number, text: string): void
+  /** Moves the caret to a position (used to reveal a figure's source). */
+  select(offset: number): void
   /** Viewport coordinates of a position, for anchoring a popover. */
   coords(offset: number): { left: number; top: number; bottom: number } | null
   focus(): void
