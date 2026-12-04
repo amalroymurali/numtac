@@ -23,7 +23,7 @@ class StudyStore {
   selectedId = $state<string | null>(null)
   stage = $state<Stage>('instruct')
   /** Which view the right pane shows; kept across chapter/stage switches. */
-  rightPane = $state<'preview' | 'plots'>('preview')
+  rightPane = $state<'preview' | 'plots' | 'provenance'>('preview')
   busy = $state(false)
   error = $state<string | null>(null)
   /** Loopback base URL of the plot server, once started. */
@@ -91,7 +91,7 @@ class StudyStore {
     this.stage = stage
   }
 
-  setRightPane(pane: 'preview' | 'plots'): void {
+  setRightPane(pane: 'preview' | 'plots' | 'provenance'): void {
     this.rightPane = pane
   }
 

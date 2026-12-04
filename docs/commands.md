@@ -48,8 +48,12 @@ Writes one stage file byte for byte. This is the **only** way a `.qmd` file is
 modified.
 
 ```ts
-saveStageFile(chapterPath, stage, text, expectedFingerprint): Promise<StageFile>
+saveStageFile(chapterPath, stage, text, expectedFingerprint): Promise<SaveOutcome>
 ```
+
+`SaveOutcome`: `{ file: StageFile, provenance: ProvenanceReport | null }`. The
+report is present when the saved stage is `results`: the backend re-validates
+figure provenance on the bytes it just wrote (Instruction Set §1.3).
 
 Enforced in the backend:
 
@@ -64,6 +68,26 @@ Enforced in the backend:
 The write goes to a scratch file inside `code/` and is renamed over the target,
 so the chapter root never holds an entry outside the schema and a partial write
 is never observable.
+
+## `check_provenance`
+
+Re-validates every figure in a chapter's `results.qmd`.
+
+```ts
+checkProvenance(chapterPath): Promise<ProvenanceReport>
+```
+
+`ProvenanceReport`: `{ figures, unreferencedPlots, dataFiles, okCount,
+problemCount, checkedAtMs }`.
+
+`FigureCheck`: `{ id, caption, captionSpan, line, plotRaw, plotFile, dataRaw,
+dataFile, ok, problems }`. `captionSpan` is a UTF-16 range, so the UI can splice
+a fix into the buffer with plain string slicing.
+
+A figure is ok only when the plot resolves to a regular file inside
+`<chapter>/plots` **and** the caption names an existing file in
+`<chapter>/data`. Absolute paths, `..` escapes and symlinks leaving those
+folders are refused.
 
 ## `list_decisions`
 

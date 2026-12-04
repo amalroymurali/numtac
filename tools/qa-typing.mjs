@@ -57,6 +57,33 @@ await send('Page.enable')
 await send('Runtime.enable')
 await sleep(1500)
 
+if (process.env.QA_FIX === '1') {
+  const picked = await evaluate(`(() => {
+    const select = document.querySelector('.fix select')
+    if (!select) return 'no select'
+    select.value = 'data/re180-profile.csv'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    return 'selected'
+  })()`)
+  await sleep(300)
+  await evaluate("document.querySelector('.fix button')?.click()")
+  await sleep(600)
+
+  const state = await evaluate(`JSON.stringify({
+    picked: ${JSON.stringify(picked)},
+    dirty: Boolean(document.querySelector('.dirty')),
+    docbar: document.querySelector('.docbar')?.innerText.replace(/\\s+/g, ' ').trim(),
+    bufferHasFix: (document.querySelector('.cm-content')?.innerText ?? '').includes('data: \\\`data/re180-profile.csv\\\`'),
+  })`)
+  console.log(state)
+
+  const shot = await send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(out, Buffer.from(shot.data, 'base64'))
+  console.log(`screenshot: ${out}`)
+  socket.close()
+  process.exit(0)
+}
+
 if (process.env.QA_APPEND === '1') {
   const note = process.argv[3] ?? 'QA appended note'
   const filled = await evaluate(`(() => {

@@ -145,6 +145,42 @@ export interface Decision {
   raw: string
 }
 
+/** UTF-16 offsets of a caption inside `results.qmd` (JavaScript string indices). */
+export interface Span {
+  start: number
+  end: number
+}
+
+export interface FigureCheck {
+  id: string | null
+  caption: string
+  captionSpan: Span
+  line: number
+  plotRaw: string
+  plotFile: string | null
+  dataRaw: string | null
+  dataFile: string | null
+  ok: boolean
+  problems: string[]
+}
+
+export interface ProvenanceReport {
+  figures: FigureCheck[]
+  /** Plot files that no figure references. */
+  unreferencedPlots: string[]
+  /** Every file under `data/`, for the "name this dump" helper. */
+  dataFiles: string[]
+  okCount: number
+  problemCount: number
+  checkedAtMs: number
+}
+
+export interface SaveOutcome {
+  file: StageFile
+  /** Present when the saved stage is `results`: validated as part of the save. */
+  provenance: ProvenanceReport | null
+}
+
 export interface AppendResult {
   bytesAppended: number
   totalBytes: number
@@ -163,13 +199,18 @@ export async function saveStageFile(
   stage: string,
   text: string,
   expectedFingerprint: string,
-): Promise<StageFile> {
-  return invoke<StageFile>('save_stage_file', {
+): Promise<SaveOutcome> {
+  return invoke<SaveOutcome>('save_stage_file', {
     chapterPath,
     stage,
     text,
     expectedFingerprint,
   })
+}
+
+/** Re-validates every figure in a chapter's `results.qmd`. */
+export async function checkProvenance(chapterPath: string): Promise<ProvenanceReport> {
+  return invoke<ProvenanceReport>('check_provenance', { chapterPath })
 }
 
 export async function listDecisions(chapterPath: string): Promise<Decision[]> {

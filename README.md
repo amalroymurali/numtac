@@ -18,7 +18,7 @@ That document is authoritative; this README only records the state of the build.
 | 0 | Tauri v2 + Svelte 5 skeleton, three-pane shell, study root picker, strict chapter discovery | **complete** |
 | 1 | Read-only studio: CodeMirror 6, live preview, preview server | **complete** |
 | 2 | Lossless editing, `fs_guard` writes, append-only workbench | **complete** |
-| 3 | Figure provenance validation | not started |
+| 3 | Figure provenance validation | **complete** |
 | 4 | Decisions table, signing, agent gate | not started |
 | 5 | Draft / publish / present stages | not started |
 | 6 | Hardening and packaging | not started |
@@ -96,6 +96,7 @@ numtacstudio/
 │       ├── fs_guard.rs        # closed chapter schema + stage-file reads
 │       ├── chapter_index.rs   # study discovery + validation
 │       ├── preview_server.rs  # loopback axum server for plots/
+│       ├── provenance.rs      # figure → plot → data validation
 │       └── commands.rs        # Tauri command surface
 ├── samples/demo-study/        # fixture study (2 valid chapters + 1 invalid)
 ├── docs/
@@ -118,6 +119,9 @@ numtacstudio/
 5. **Plot server confinement** — the loopback server only serves files that
    canonicalise inside `<chapter>/plots`; traversal, absolute paths and escaping
    symlinks are refused.
+6. **Figure provenance** — every figure in `results.qmd` is validated on save and
+   on demand: the plot must resolve inside `plots/` and the caption must name an
+   existing dump in `data/`.
 
-Invariant 3 of the instruction set (figure provenance) is scheduled for phase 3
-and is not yet implemented; nothing in the current build may claim otherwise.
+Invariants 1–5 of the instruction set are now implemented except decision
+signing (phase 4) and the `draft`/`publish`/`present` surfaces (phase 5).

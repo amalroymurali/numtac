@@ -12,6 +12,7 @@ use crate::chapter_index::{self, StudyIndex};
 use crate::error::AppResult;
 use crate::fs_guard::{self, StageFile};
 use crate::preview_server::{self, PlotEntry, PreviewInfo, PreviewServer};
+use crate::provenance::{self, ProvenanceReport};
 use crate::workbench_log::{self, AppendResult, Decision};
 
 /// Validates a study root and returns its chapter index.
@@ -28,6 +29,15 @@ pub fn read_stage_file(chapter_path: String, stage: String) -> AppResult<StageFi
     fs_guard::read_stage_file(Path::new(&chapter_path), &stage)
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveOutcome {
+    pub file: StageFile,
+    /// Present when the saved stage is `results`: provenance was re-validated
+    /// as part of the save (Instruction Set §1.3).
+    pub provenance: Option<ProvenanceReport>,
+}
+
 /// Writes one of the six stage files byte for byte.
 ///
 /// Refuses `workbench.qmd` (append-only), a chapter that violates the closed
@@ -38,13 +48,27 @@ pub fn save_stage_file(
     stage: String,
     text: String,
     expected_fingerprint: String,
-) -> AppResult<StageFile> {
-    fs_guard::save_stage_file(
+) -> AppResult<SaveOutcome> {
+    let file = fs_guard::save_stage_file(
         Path::new(&chapter_path),
         &stage,
         &text,
         &expected_fingerprint,
-    )
+    )?;
+
+    let provenance = if stage == "results" {
+        Some(provenance::check_text(Path::new(&chapter_path), &text))
+    } else {
+        None
+    };
+
+    Ok(SaveOutcome { file, provenance })
+}
+
+/// Re-validates figure provenance in a chapter's `results.qmd`.
+#[tauri::command]
+pub fn check_provenance(chapter_path: String) -> AppResult<ProvenanceReport> {
+    provenance::check(Path::new(&chapter_path))
 }
 
 /// Parses the decision blocks of a chapter's workbench log.

@@ -3,13 +3,17 @@
   import type { Stage } from '../stages'
   import { study } from '../study.svelte'
   import PlotsPanel from './PlotsPanel.svelte'
+  import ProvenancePanel from './ProvenancePanel.svelte'
   import QmdPreview from './QmdPreview.svelte'
 
   let { chapter, stage, text }: { chapter: ChapterEntry; stage: Stage; text: string } =
     $props()
 
   let hasPlots = $derived(stage === 'results' || stage === 'present')
-  let activeTab = $derived(hasPlots ? study.rightPane : 'preview')
+  let hasProvenance = $derived(stage === 'results')
+  let activeTab = $derived(
+    hasPlots || hasProvenance ? study.rightPane : 'preview',
+  )
 </script>
 
 <div class="pane">
@@ -31,6 +35,15 @@
           onclick={() => study.setRightPane('plots')}>Plots</button
         >
       {/if}
+      {#if hasProvenance}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'provenance'}
+          class:active={activeTab === 'provenance'}
+          onclick={() => study.setRightPane('provenance')}>Provenance</button
+        >
+      {/if}
     </div>
     <span class="badge">read-only</span>
   </header>
@@ -38,6 +51,8 @@
   <div class="body">
     {#if activeTab === 'plots'}
       <PlotsPanel chapterId={chapter.id} chapterPath={chapter.path} />
+    {:else if activeTab === 'provenance'}
+      <ProvenancePanel {chapter} />
     {:else}
       <QmdPreview {text} chapterId={chapter.id} />
     {/if}

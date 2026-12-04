@@ -5,7 +5,13 @@
 // the Rust backend. `file` always mirrors what is on disk, so `dirty` is simply
 // "the buffer differs from the file".
 
-import { readStageFile, saveStageFile, type StageFile } from './api'
+import {
+  checkProvenance,
+  readStageFile,
+  saveStageFile,
+  type ProvenanceReport,
+  type StageFile,
+} from './api'
 import { describeError } from './errors'
 import type { Stage } from './stages'
 
@@ -33,6 +39,8 @@ export interface DocEntry {
   revision: number
   error: string | null
   notice: string | null
+  /** Last provenance report, when the stage is `results`. */
+  provenance: ProvenanceReport | null
 }
 
 class DocsStore {
@@ -76,6 +84,7 @@ class DocsStore {
       revision: (existing?.revision ?? 0) + (options.force ? 1 : 0),
       error: null,
       notice: null,
+      provenance: existing?.provenance ?? null,
     }
 
     try {
@@ -115,6 +124,24 @@ class DocsStore {
     }
   }
 
+  /**
+   * Applies a programmatic edit (a helper action, not typing) to the buffer.
+   * Bumping `revision` is what makes the editor adopt the new text.
+   */
+  applyEdit(chapterId: string, stage: Stage, text: string): void {
+    const key = DocsStore.key(chapterId, stage)
+    const entry = this.entries[key]
+    if (!entry) return
+
+    this.entries[key] = {
+      ...entry,
+      buffer: text,
+      dirty: text !== (entry.file?.text ?? ''),
+      revision: entry.revision + 1,
+      notice: null,
+    }
+  }
+
   /** Sends the buffer to the backend; the backend verifies it byte for byte. */
   async save(chapterId: string, stage: Stage): Promise<void> {
     const key = DocsStore.key(chapterId, stage)
@@ -124,7 +151,7 @@ class DocsStore {
     this.entries[key] = { ...entry, saving: true, error: null, notice: null }
 
     try {
-      const saved = await saveStageFile(
+      const outcome = await saveStageFile(
         entry.chapterPath,
         entry.stage,
         entry.buffer,
@@ -132,11 +159,12 @@ class DocsStore {
       )
       this.entries[key] = {
         ...this.entries[key],
-        file: saved,
-        buffer: saved.text,
+        file: outcome.file,
+        buffer: outcome.file.text,
         dirty: false,
         saving: false,
         notice: 'Saved',
+        provenance: outcome.provenance ?? this.entries[key].provenance,
       }
     } catch (cause) {
       this.entries[key] = {
@@ -156,6 +184,20 @@ class DocsStore {
       stage,
       { force: true },
     )
+  }
+
+  /** Re-runs provenance validation for `results` and stores the report. */
+  async refreshProvenance(chapterId: string, stage: Stage): Promise<void> {
+    const key = DocsStore.key(chapterId, stage)
+    const entry = this.entries[key]
+    if (!entry || entry.stage !== 'results') return
+
+    try {
+      const report = await checkProvenance(entry.chapterPath)
+      this.entries[key] = { ...this.entries[key], provenance: report }
+    } catch (cause) {
+      this.entries[key] = { ...this.entries[key], error: describeError(cause) }
+    }
   }
 
   hasDirty(): boolean {

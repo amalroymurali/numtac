@@ -1,0 +1,26 @@
+{
+  "figures": [
+    {
+      "id": "fig-profile",
+      "caption": "Mean velocity profile at $Re_\\tau = 180$, computed from `data/re180-profile.csv`.",
+      "captionSpan": {
+        "start": 75,
+        "end": 156
+      },
+      "line": 7,
+      "plotRaw": "plots/velocity-profile.html",
+      "plotFile": "plots/velocity-profile.html",
+      "dataRaw": "data/re180-profile.csv",
+      "dataFile": "data/re180-profile.csv",
+      "ok": true,
+      "problems": []
+    }
+  ],
+  "unreferencedPlots": [],
+  "dataFiles": [
+    "data/re180-profile.csv"
+  ],
+  "okCount": 1,
+  "problemCount": 0,
+  "checkedAtMs": 1796373275755
+}

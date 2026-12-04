@@ -16,11 +16,17 @@ import { mount } from 'svelte'
 import 'katex/dist/katex.min.css'
 import './app.css'
 import App from './App.svelte'
-import type { PlotEntry, StageFile, StudyIndex } from './lib/api'
+import type {
+  PlotEntry,
+  ProvenanceReport,
+  StageFile,
+  StudyIndex,
+} from './lib/api'
 import { docs } from './lib/docs.svelte'
 import type { Stage } from './lib/stages'
 import { study } from './lib/study.svelte'
 import decisionsFixture from '../samples/demo-decisions.json'
+import provenanceFixture from '../samples/demo-provenance.json'
 import fixture from '../samples/demo-index.json'
 
 import draft01 from '../samples/demo-study/chapter-01/draft.qmd?raw'
@@ -108,11 +114,29 @@ function nextFingerprint(): string {
           fingerprint: nextFingerprint(),
         }
         files.set(key, saved)
-        return { ...saved }
+        return { file: { ...saved }, provenance: null }
       }
 
       case 'list_decisions':
         return decisionsFixture
+
+      case 'check_provenance': {
+        // `?broken=1` shows the failure state of the provenance panel.
+        if (new URLSearchParams(location.search).get('broken') === '1') {
+          const report = structuredClone(provenanceFixture) as ProvenanceReport
+          const figure = report.figures[0]
+          if (figure) {
+            figure.ok = false
+            figure.dataRaw = null
+            figure.dataFile = null
+            figure.problems = ['caption does not name a data dump in data/ (write `data/<file>`)']
+          }
+          report.okCount = 0
+          report.problemCount = report.figures.length
+          return report
+        }
+        return provenanceFixture
+      }
 
       case 'append_workbench_entry': {
         const key = 'chapter-01::workbench'
@@ -162,6 +186,8 @@ function nextFingerprint(): string {
 }
 
 study.index = index
+// The Vite dev server mirrors the Rust plot routes (see vite.config.ts).
+study.previewBaseUrl = ''
 
 const params = new URLSearchParams(location.search)
 const requestedChapter = params.get('chapter')
@@ -173,7 +199,8 @@ study.selectedId =
   null
 
 if (requestedStage) study.setStage(requestedStage as Stage)
-if (params.get('pane') === 'plots') study.setRightPane('plots')
+const pane = params.get('pane')
+if (pane === 'plots' || pane === 'provenance') study.setRightPane(pane)
 
 // `?edit=1` simulates a keystroke so the dirty/save state can be inspected.
 if (params.get('edit') === '1') {
@@ -182,7 +209,7 @@ if (params.get('edit') === '1') {
     if (!chapter) return
     const entry = docs.peek(chapter.id, study.stage)
     if (!entry) return
-    docs.setText(
+    docs.applyEdit(
       chapter.id,
       study.stage,
       entry.buffer.replace('Mean velocity profile', 'Edited velocity profile'),
