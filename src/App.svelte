@@ -24,7 +24,7 @@
 
     if (key === 's') {
       const chapter = study.selected
-      if (!chapter || !isTextStage(study.stage)) return
+      if (!chapter || !isTextStage(study.stage) || study.stage === 'decisions') return
       event.preventDefault()
       await docs.save(chapter.id, study.stage)
       return
