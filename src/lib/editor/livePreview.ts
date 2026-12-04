@@ -525,7 +525,7 @@ export const livePreviewKeymap = Prec.highest(
 /** A writing surface: no gutters, sans prose, centred column. */
 export const livePreviewTheme = EditorView.theme({
   '&': {
-    fontSize: '13.5px',
+    fontSize: 'var(--doc-font)',
   },
   '.cm-scroller': {
     fontFamily: 'var(--sans)',

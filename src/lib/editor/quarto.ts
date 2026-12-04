@@ -107,7 +107,7 @@ export const studioTheme = EditorView.theme({
     height: '100%',
     backgroundColor: 'transparent',
     color: 'var(--text)',
-    fontSize: '12.5px',
+    fontSize: 'var(--doc-font)',
   },
   '.cm-scroller': {
     fontFamily: 'var(--mono)',

@@ -51,7 +51,7 @@
   .qmd-body {
     max-width: 46rem;
     margin: 0 auto;
-    font-size: 0.9rem;
+    font-size: var(--doc-font);
     line-height: 1.65;
   }
 
@@ -65,22 +65,22 @@
   }
 
   .qmd-body :global(h1) {
-    font-size: 1.55rem;
+    font-size: 1.7em;
     margin-top: 0.2em;
   }
 
   .qmd-body :global(h2) {
-    font-size: 1.22rem;
+    font-size: 1.35em;
     padding-bottom: 0.25em;
     border-bottom: 1px solid var(--border);
   }
 
   .qmd-body :global(h3) {
-    font-size: 1.02rem;
+    font-size: 1.12em;
   }
 
   .qmd-body :global(h4) {
-    font-size: 0.94rem;
+    font-size: 1.04em;
     color: var(--muted);
   }
 
@@ -233,7 +233,7 @@
     align-items: center;
     gap: 0.45rem;
     padding: 0.5rem 0.85rem 0.15rem;
-    font-size: 0.82rem;
+    font-size: 0.92em;
     font-weight: 600;
     color: var(--callout);
   }

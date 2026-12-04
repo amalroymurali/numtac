@@ -57,6 +57,65 @@ await send('Page.enable')
 await send('Runtime.enable')
 await sleep(1500)
 
+if (process.env.QA_LAYOUT === '1') {
+  const state = {}
+
+  const readLayout = () => evaluate(`JSON.stringify({
+    docFont: getComputedStyle(document.documentElement).getPropertyValue('--doc-font').trim(),
+    editorFont: getComputedStyle(document.querySelector('.cm-editor')).fontSize,
+    previewFont: getComputedStyle(document.querySelector('.qmd-body')).fontSize,
+    split: getComputedStyle(document.querySelector('.split')).gridTemplateColumns,
+    body: getComputedStyle(document.querySelector('.body')).gridTemplateColumns,
+    stored: localStorage.getItem('numtac.fontSize'),
+  })`)
+
+  state.initial = await readLayout()
+
+  await evaluate("[...document.querySelectorAll('.fontsize .step')].find((b) => b.innerText === 'A+')?.click()")
+  await sleep(200)
+  await evaluate("[...document.querySelectorAll('.fontsize .step')].find((b) => b.innerText === 'A+')?.click()")
+  await sleep(300)
+  state.bigger = await readLayout()
+
+  await evaluate("document.querySelector('.fontsize .value')?.click()")
+  await sleep(300)
+  state.reset = await readLayout()
+
+  const drag = async (selector, fraction) => {
+    const geometry = await evaluate(`(() => {
+      const gutter = document.querySelector(${JSON.stringify(selector)})
+      const container = gutter?.parentElement
+      if (!gutter || !container) return null
+      const g = gutter.getBoundingClientRect()
+      const c = container.getBoundingClientRect()
+      return { x: Math.round(g.left + g.width / 2), y: Math.round(g.top + g.height / 2), left: c.left, width: c.width }
+    })()`)
+    if (!geometry) throw new Error('no gutter for ' + selector)
+    const target = Math.round(geometry.left + geometry.width * fraction)
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: geometry.x, y: geometry.y, button: 'left', clickCount: 1 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: target, y: geometry.y, button: 'left', buttons: 1 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: target + 1, y: geometry.y, button: 'left', buttons: 1 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: target + 1, y: geometry.y, button: 'left', clickCount: 1 })
+    await sleep(350)
+  }
+
+  await drag('.split > .gutter', 0.72)
+  state.splitDragged = await readLayout()
+
+  await drag('.body > .gutter', 0.25)
+  state.sidebarDragged = await evaluate(`JSON.stringify({
+    body: getComputedStyle(document.querySelector('.body')).gridTemplateColumns,
+    stored: localStorage.getItem('numtac.sidebarWidth'),
+  })`)
+
+  const shot = await send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(out, Buffer.from(shot.data, 'base64'))
+
+  console.log(JSON.stringify(state, null, 1))
+  socket.close()
+  process.exit(0)
+}
+
 if (process.env.QA_PLOT === '1') {
   const state = {}
 

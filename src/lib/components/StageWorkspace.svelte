@@ -1,14 +1,17 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import type { ChapterEntry } from '../api'
+  import { startColumnDrag } from '../drag'
   import { docs } from '../docs.svelte'
   import type { Stage } from '../stages'
+  import { ui } from '../ui.svelte'
   import PreviewPane from './PreviewPane.svelte'
   import QmdEditor from './QmdEditor.svelte'
 
   let { chapter, stage }: { chapter: ChapterEntry; stage: Stage } = $props()
 
   let entry = $derived(docs.peek(chapter.id, stage))
+  let splitEl = $state<HTMLDivElement>()
 
   $effect(() => {
     const target = chapter
@@ -41,6 +44,24 @@
 
   function onEdit(text: string) {
     docs.setText(chapter.id, stage, text)
+  }
+
+  function startSplitDrag(event: PointerEvent): void {
+    const rect = splitEl?.getBoundingClientRect()
+    if (!rect) return
+    startColumnDrag(event, (clientX) => {
+      ui.setSplitRatio((clientX - rect.left) / rect.width)
+    })
+  }
+
+  function onSplitKey(event: KeyboardEvent): void {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      ui.setSplitRatio(ui.splitRatio - 0.02)
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      ui.setSplitRatio(ui.splitRatio + 0.02)
+    }
   }
 </script>
 
@@ -81,7 +102,11 @@
   {:else if entry.status === 'error'}
     <div class="state error">{entry.error}</div>
   {:else if entry.file}
-    <div class="split">
+    <div
+      class="split"
+      bind:this={splitEl}
+      style="grid-template-columns: {ui.splitRatio * 100}% 6px minmax(0, 1fr)"
+    >
       <div class="pane editor">
         <QmdEditor
           text={entry.buffer}
@@ -90,6 +115,20 @@
           onChange={onEdit}
         />
       </div>
+      <!-- A splitter is an interactive separator; the ARIA pattern needs both. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div
+        class="gutter"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the editor and preview"
+        tabindex="0"
+        title="Drag to resize · double-click to reset"
+        onpointerdown={startSplitDrag}
+        ondblclick={() => ui.resetSplit()}
+        onkeydown={onSplitKey}
+      ></div>
       <div class="pane preview">
         <PreviewPane {chapter} {stage} text={entry.buffer} />
       </div>
@@ -197,7 +236,6 @@
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 1fr 1fr;
   }
 
   .pane {
@@ -206,9 +244,37 @@
   }
 
   .pane.editor {
-    border-right: 1px solid var(--border);
     background: var(--panel-alt);
     overflow: hidden;
+  }
+
+  .gutter {
+    position: relative;
+    min-height: 0;
+    background: var(--panel);
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .gutter::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 1px;
+    transform: translateX(-50%);
+    background: var(--border);
+  }
+
+  .gutter:hover::before,
+  .gutter:focus-visible::before {
+    width: 2px;
+    background: var(--accent);
+  }
+
+  .gutter:focus-visible {
+    outline: none;
   }
 
   .pane.preview {

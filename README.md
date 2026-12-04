@@ -107,6 +107,17 @@ numtacstudio/
 └── tools/make_icon.py         # regenerates assets/icon-source.png
 ```
 
+## Layout and text size
+
+- **A− / 14 / A+** in the titlebar changes the document text size (editors and
+  previews, 10–22 px). Click the number to reset to 14 px. The choice is
+  persisted in the webview's `localStorage`.
+- Drag the divider between the chapter list and the workspace to resize the
+  list; drag the divider between the editor and the preview to give either side
+  more room. Double-click a divider to reset it, or focus it and use ← / →.
+- Panel widths and the split ratio are persisted too, so the layout survives a
+  restart.
+
 ## Invariants already enforced
 
 1. **Closed chapter schema** — `fs_guard::validate_chapter_schema` accepts

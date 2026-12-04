@@ -5,8 +5,10 @@
   import ChapterList from './lib/components/ChapterList.svelte'
   import StagePane from './lib/components/StagePane.svelte'
   import StageTabs from './lib/components/StageTabs.svelte'
+  import { startColumnDrag } from './lib/drag'
   import { docs } from './lib/docs.svelte'
   import { study } from './lib/study.svelte'
+  import { FONT_MAX, FONT_MIN, ui } from './lib/ui.svelte'
 
   async function onKeydown(event: KeyboardEvent) {
     if (!event.metaKey) return
@@ -51,6 +53,24 @@
     })()
   })
 
+  function startSidebarDrag(event: PointerEvent): void {
+    const startX = event.clientX
+    const startWidth = ui.sidebarWidth
+    startColumnDrag(event, (clientX) => {
+      ui.setSidebarWidth(startWidth + clientX - startX)
+    })
+  }
+
+  function onSidebarKey(event: KeyboardEvent): void {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      ui.setSidebarWidth(ui.sidebarWidth - 10)
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      ui.setSidebarWidth(ui.sidebarWidth + 10)
+    }
+  }
+
   /** Middle-truncates long paths so both the root and the leaf stay visible. */
   function shortPath(path: string, max = 72): string {
     if (path.length <= max) return path
@@ -72,6 +92,28 @@
     </div>
 
     <div class="actions">
+      <div class="fontsize" role="group" aria-label="Document text size">
+        <button
+          type="button"
+          class="step"
+          title="Smaller document text"
+          disabled={ui.fontSize <= FONT_MIN}
+          onclick={() => ui.stepFont(-1)}
+        >A−</button>
+        <button
+          type="button"
+          class="value"
+          title="Reset document text to {FONT_MIN + 4} px"
+          onclick={() => ui.resetFont()}
+        >{ui.fontSize}</button>
+        <button
+          type="button"
+          class="step"
+          title="Larger document text"
+          disabled={ui.fontSize >= FONT_MAX}
+          onclick={() => ui.stepFont(1)}
+        >A+</button>
+      </div>
       <button
         type="button"
         class="ghost agent"
@@ -103,10 +145,24 @@
     </div>
   {/if}
 
-  <div class="body">
+  <div class="body" style="grid-template-columns: {ui.sidebarWidth}px 6px minmax(0, 1fr)">
     <aside class="left">
       <ChapterList />
     </aside>
+    <!-- A splitter is an interactive separator; the ARIA pattern needs both. -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      class="gutter"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize the chapter list"
+      tabindex="0"
+      title="Drag to resize · double-click to reset"
+      onpointerdown={startSidebarDrag}
+      ondblclick={() => ui.resetSidebar()}
+      onkeydown={onSidebarKey}
+    ></div>
     <main class="center">
       <StageTabs />
       <StagePane />
@@ -237,6 +293,41 @@
     font-size: 0.75rem;
   }
 
+  .fontsize {
+    display: flex;
+    align-items: center;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+
+  .fontsize button {
+    border: none;
+    border-radius: 0;
+    background: none;
+    padding: 0.28rem 0.42rem;
+    font-size: 0.72rem;
+    color: var(--muted);
+    line-height: 1;
+  }
+
+  .fontsize button:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  .fontsize .value {
+    min-width: 1.9rem;
+    border-left: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+  }
+
+  .fontsize .step {
+    font-weight: 600;
+  }
+
   .banner {
     display: flex;
     align-items: center;
@@ -258,14 +349,41 @@
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 15rem 1fr;
   }
 
   .left {
     min-height: 0;
-    border-right: 1px solid var(--border);
     background: var(--panel-alt);
     overflow: hidden;
+  }
+
+  .gutter {
+    position: relative;
+    min-height: 0;
+    background: var(--panel);
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .gutter::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 1px;
+    transform: translateX(-50%);
+    background: var(--border);
+  }
+
+  .gutter:hover::before,
+  .gutter:focus-visible::before {
+    width: 2px;
+    background: var(--accent);
+  }
+
+  .gutter:focus-visible {
+    outline: none;
   }
 
   .center {
