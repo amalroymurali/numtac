@@ -106,6 +106,44 @@ null stdin, 64 KiB output caps and a kill on timeout.
 Errors: `notSigned`, `badSignature`, `badParameters`, `commandNotAllowed`,
 `unknownDecision`, `spawn`, `io`.
 
+## `run_agent`
+
+Hands an already-signed decision to the local coding agent.
+
+```ts
+runAgent(chapterPath, decisionId, task?): Promise<AgentRun>
+```
+
+`AgentRun`: `{ decisionId, agent, model, task, exitCode, timedOut, durationMs,
+toolCalls, output, stderr, cost, truncated }`, where each tool call is
+`{ tool, status, input, output }`.
+
+The decision must be `SIGNED` and its signature must verify. The agent is
+`opencode` or `claude`, taken from `parameters.agent` (default `opencode`); an
+optional `parameters.model` is passed as `--model`. `task` overrides
+`parameters.task`, which overrides the decision's `action`.
+
+The six chapter documents are attached as one brief, the child runs with the
+chapter as cwd, and the run is appended to `workbench.qmd`.
+
+Errors: `notSigned`, `badSignature`, `agentNotAllowed`, `emptyTask`, `spawn`,
+`logTampered`, `io`.
+
+## `dispatch_agent`
+
+One click from the agent dialog: sign a decision for the task, then run the
+agent on it.
+
+```ts
+dispatchAgent(chapterPath, task, agent?, model?): Promise<AgentDispatch>
+```
+
+`AgentDispatch`: `{ decision, run }`. The signed block is appended before the
+agent starts, so it exists even when the run fails.
+
+Errors: `emptyTask`, plus every `run_agent` error (prefixed with the decision
+id).
+
 ## `submit_job`
 
 Submits a signed decision's script over SSH and logs the Slurm job id.

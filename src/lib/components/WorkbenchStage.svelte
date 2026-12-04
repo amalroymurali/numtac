@@ -59,22 +59,37 @@
     }
   }
 
+  let logFingerprint = $derived(entry?.file?.fingerprint ?? '')
+
   $effect(() => {
     const target = chapter
     untrack(() => {
       void docs.load(target, 'workbench')
-      void refresh()
     })
   })
+
+  // The backend is the only writer of workbench.qmd (decisions, runs, agent
+  // blocks), so a new fingerprint means the decisions table may be stale.
+  $effect(() => {
+    logFingerprint
+    untrack(() => {
+      void refresh()
+      void tick().then(scrollToEnd)
+    })
+  })
+
+  function scrollToEnd(): void {
+    // The preview re-renders on a debounce; scroll once the content has grown.
+    setTimeout(() => {
+      logBody?.querySelector('.preview-scroll')?.scrollTo({ top: 1e9 })
+    }, 300)
+  }
 
   async function reloadLog(): Promise<void> {
     await docs.load(chapter, 'workbench', { force: true })
     await refresh()
     await tick()
-    // The preview re-renders on a debounce; scroll once the content has grown.
-    setTimeout(() => {
-      logBody?.querySelector('.preview-scroll')?.scrollTo({ top: 1e9 })
-    }, 300)
+    scrollToEnd()
   }
 
   async function act(decision: Decision, status: string): Promise<void> {

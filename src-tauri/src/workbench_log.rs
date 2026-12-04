@@ -215,6 +215,57 @@ fn verify_with_key(key: &[u8], decision: &Decision) -> bool {
     signing::verify_with(key, &payload, signature)
 }
 
+/// Records a brand-new decision and signs it in one step.
+///
+/// This is what the agent composer uses: the scientist writes a task, presses
+/// one button, and the block that authorises the run is signed and appended
+/// before anything is spawned. The block is the approval.
+pub fn sign_new(chapter: &Path, action: &str, parameters: &str) -> AppResult<Decision> {
+    let action = one_line(action);
+    let parameters = one_line(parameters);
+    if action.is_empty() {
+        return Err(AppError::new("emptyAction", "a decision needs an action"));
+    }
+
+    let id = signing::new_id();
+    let status = "SIGNED".to_string();
+    let signed_by = signing::current_user();
+    let signed_at = signing::now_iso8601();
+
+    let payload = signing::canonical(
+        &id,
+        &action,
+        &parameters,
+        &status,
+        &signed_by,
+        &signed_at,
+    );
+    let signature = signing::sign(&payload)?;
+
+    let heading = format!("## Decision {signed_at} [{status}]");
+    let block = format!(
+        "{heading}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}"
+    );
+
+    append(chapter, &block)?;
+
+    Ok(Decision {
+        id: Some(id),
+        heading,
+        timestamp: Some(signed_at.clone()),
+        status,
+        action: Some(action),
+        parameters: Some(parameters),
+        signature: Some(signature),
+        signed_by: Some(signed_by),
+        signed_at: Some(signed_at),
+        line: 0,
+        raw: block,
+        verified: true,
+        history_count: 1,
+    })
+}
+
 /// Appends a status transition for an existing decision.
 ///
 /// The block is signed with HMAC-SHA256 over its own fields, and the previous
@@ -388,6 +439,52 @@ mod tests {
             fs::write(chapter.join(file), "# placeholder\n").unwrap();
         }
         chapter
+    }
+
+    fn with_test_key() {
+        use std::sync::Once;
+        static INIT: Once = Once::new();
+        INIT.call_once(|| {
+            let dir = std::env::temp_dir().join("numtac-test-signing");
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("key");
+            if !path.exists() {
+                std::fs::write(&path, b"numtac-test-key-0123456789abcdef").unwrap();
+            }
+            std::env::set_var("NUMTAC_SIGNING_KEY", &path);
+        });
+    }
+
+    #[test]
+    fn signs_a_new_decision_that_verifies() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        fs::write(chapter.join(WORKBENCH_FILE), "# Workbench\n").unwrap();
+
+        let decision = sign_new(
+            &chapter,
+            "Read results.qmd and summarise it",
+            "{\"agent\":\"opencode\",\"task\":\"Read results.qmd\"}",
+        )
+        .unwrap();
+
+        assert_eq!(decision.status, "SIGNED");
+        assert!(decision.verified);
+        assert!(decision.id.as_deref().unwrap().len() >= 8);
+
+        let listed = list_decisions(&chapter).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, decision.id);
+        assert!(listed[0].verified);
+        assert_eq!(listed[0].status, "SIGNED");
+    }
+
+    #[test]
+    fn refuses_a_new_decision_without_an_action() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        assert_eq!(sign_new(&chapter, "  ", "{}").unwrap_err().code, "emptyAction");
     }
 
     #[test]

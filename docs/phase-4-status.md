@@ -83,6 +83,16 @@ Host, paths, partition and time limit are validated against a conservative
 character set before they reach the shell string. Credentials are the user's
 existing SSH agent/keys; the app stores none.
 
+## Agent bridge (added after the phase-4 review)
+
+The titlebar **Agent…** button hands the chapter to a local coding agent. It
+builds one brief containing all six documents, signs a decision for the task,
+then runs `opencode`/`claude` in the chapter and logs every tool call and the
+final answer. The gate is the same one: the signature is re-verified before the
+subprocess starts, and the log is snapshotted so an agent rewrite is detected.
+See `docs/agent-bridge.md` for the brief, the `--auto` finding and the honest
+limitations (no OS sandbox; the agent inherits the user's opencode config).
+
 ## Verification
 
 ```sh

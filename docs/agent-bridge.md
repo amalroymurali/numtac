@@ -1,0 +1,101 @@
+# Agent bridge
+
+Date: 2026-12-04
+
+The **Agent…** button in the titlebar hands the chapter to a local coding agent
+(`opencode` by default, `claude` optional) and brings the result back into the
+workbench log.
+
+## What the agent receives
+
+One brief, built by `agent_bridge::build_prompt`, containing:
+
+1. the task, exactly as typed in the dialog;
+2. the full text of all six chapter documents — `instruct.qmd`, `workbench.qmd`,
+   `results.qmd`, `draft.qmd`, `publish.qmd`, `present.qmd`;
+3. the rules: the working directory is the chapter, work only inside `code/`,
+   `data/` and `plots/`, never edit `workbench.qmd`, do not touch anything
+   outside the chapter, and finish with a short summary.
+
+The brief is written to a temporary file and attached with `opencode run --file`.
+The subprocess runs with the chapter as its working directory.
+
+## The gate
+
+Pressing **Sign & send** does two things in order:
+
+1. `workbench_log::sign_new` writes a new `## Decision … [SIGNED]` block whose
+   `parameters` carry `{agent, model, task, timeout_seconds}` and signs it with
+   the machine key;
+2. `agent_bridge::run` re-verifies that signature before spawning the agent.
+
+The block is written first, so the log always contains the authorisation — even
+if the agent then fails to start. The error message names the decision id.
+
+## What comes back
+
+`agent_bridge` parses the `--format json` event stream (one JSON object per
+line) into:
+
+- `toolCalls`: `{tool, status, input, output}` for every tool event;
+- `output`: the final assistant text;
+- `cost`: the summed `step_finish` cost when the provider reports one;
+- `exitCode`, `timedOut`, `durationMs`, `truncated`.
+
+The dialog shows all of it. The same data is appended to `workbench.qmd` as:
+
+```markdown
+### Agent <iso8601> [ok|exit N|timeout|killed]
+- decision: <id>
+- agent: opencode
+- model: default
+- task: <one line>
+- exit-code: 0
+- duration-ms: 4134
+- tool-calls: 2
+- cost: 0.0000
+
+#### Tool calls
+
+- `read` [completed] /…/results.qmd → Read file …, lines 1-11 …
+- `glob` [completed] /…/chapter-01 → /…/plots/velocity-profile.html …
+
+#### Output
+
+~~~text
+…the agent's final answer…
+~~~
+```
+
+## Non-interactive tool use needs `--auto`
+
+A plain `opencode run` **rejects every tool call** in a non-interactive session
+("cannot ask the user for permission"). Without `--auto` the agent can only
+talk. The bridge therefore always passes `--auto`, which is why the decision
+gate and the audit log matter: the agent acts without a per-call prompt.
+
+## Guard rails
+
+- Only `opencode` and `claude` may be started (`ALLOWED_AGENTS`).
+- The child runs with a cleared environment, null stdin, a 15-minute default
+  timeout and 64 KiB caps per stream.
+- The agent is told never to touch `workbench.qmd`, and the bridge enforces it
+  differently: it snapshots the log before the run and refuses to append if a
+  single byte changed. A rewrite cannot hide behind the app's own append.
+- Each run is recorded with its decision id, so a log block can always be traced
+  back to the signed block that authorised it.
+
+## Honest limitations
+
+- **No OS sandbox.** `--auto` plus an ordinary subprocess means the agent has
+  the user's full privileges. The working directory and the prompt are
+  instructions, not confinement. A `sandbox-exec` profile or a container is the
+  phase 6 answer; nothing here should be described as a sandbox.
+- **The agent inherits the user's opencode configuration** — providers, models,
+  global `AGENTS.md` and skills. That is what makes it useful, but it also means
+  a skill that talks to a cluster is available to it. The chapter brief is the
+  task; the decision block is the authorisation.
+- **Tool output is summarised** to one line (200 characters) in the log. Inputs
+  are summarised to 160 characters. The agent's final answer is stored in full.
+  The full event stream is not persisted.
+- `NUMTAC_WRITE_ROOTS` is exported for future confinement; today it is advisory.

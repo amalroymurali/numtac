@@ -161,6 +161,36 @@ export interface RunRecord {
   sandbox: string
 }
 
+export interface AgentToolCall {
+  tool: string
+  status: string
+  /** One-line summary of the tool input (the shell command, the path…). */
+  input: string
+  /** One-line summary of the output or the error. */
+  output: string
+}
+
+export interface AgentRun {
+  decisionId: string
+  agent: string
+  model: string | null
+  task: string
+  exitCode: number | null
+  timedOut: boolean
+  durationMs: number
+  toolCalls: AgentToolCall[]
+  output: string
+  stderr: string
+  cost: number | null
+  truncated: boolean
+}
+
+export interface AgentDispatch {
+  /** The signed block that authorised the run (already appended). */
+  decision: Decision
+  run: AgentRun
+}
+
 export interface JobSubmission {
   host: string
   remoteDir: string
@@ -257,6 +287,16 @@ export async function runDecision(
   decisionId: string,
 ): Promise<RunRecord> {
   return invoke<RunRecord>('run_decision', { chapterPath, decisionId })
+}
+
+/** Signs a decision for this task, then hands it to the local coding agent. */
+export async function dispatchAgent(
+  chapterPath: string,
+  task: string,
+  agent?: string,
+  model?: string,
+): Promise<AgentDispatch> {
+  return invoke<AgentDispatch>('dispatch_agent', { chapterPath, task, agent, model })
 }
 
 /** Submits a signed decision's script over SSH and logs the job id. */

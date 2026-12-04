@@ -214,13 +214,13 @@ pub fn run(chapter: &Path, decision: &Decision) -> AppResult<RunRecord> {
 
 /// A Finder-launched app inherits a minimal PATH; add the usual toolchain
 /// prefixes so `quarto`, `python3` and `Rscript` resolve.
-fn tool_path() -> String {
+pub(crate) fn tool_path() -> String {
     let inherited =
         std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".to_string());
     format!("/Applications/quarto/bin:/opt/homebrew/bin:/usr/local/bin:{inherited}")
 }
 
-fn read_capped<R: Read>(source: Option<R>) -> (String, bool) {
+pub(crate) fn read_capped<R: Read>(source: Option<R>) -> (String, bool) {
     let Some(mut source) = source else {
         return (String::new(), false);
     };

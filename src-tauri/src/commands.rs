@@ -8,6 +8,7 @@ use std::path::Path;
 use serde::Serialize;
 use tauri::State;
 
+use crate::agent_bridge::{self, AgentRun};
 use crate::agent_runner::{self, RunRecord};
 use crate::chapter_index::{self, StudyIndex};
 use crate::error::{AppError, AppResult};
@@ -90,11 +91,79 @@ pub fn decide(
 }
 
 /// Runs a signed decision's command inside the chapter and logs the result.
-#[tauri::command]
+///
+/// `async` so a long-running child never blocks the UI event loop.
+#[tauri::command(async)]
 pub fn run_decision(chapter_path: String, decision_id: String) -> AppResult<RunRecord> {
     let chapter = Path::new(&chapter_path);
     let decision = find_decision(chapter, &decision_id)?;
     agent_runner::run(chapter, &decision)
+}
+
+/// Hands a signed decision to the local coding agent and logs every tool call.
+///
+/// The agent receives the six chapter documents and works inside the chapter.
+#[tauri::command(async)]
+pub fn run_agent(
+    chapter_path: String,
+    decision_id: String,
+    task: Option<String>,
+) -> AppResult<AgentRun> {
+    let chapter = Path::new(&chapter_path);
+    let decision = find_decision(chapter, &decision_id)?;
+    agent_bridge::run(chapter, &decision, task)
+}
+
+/// One click from the agent composer: sign a decision, then run the agent.
+///
+/// The signed block is written first, so the audit log always contains the
+/// authorisation even when the agent then fails to start.
+#[tauri::command(async)]
+pub fn dispatch_agent(
+    chapter_path: String,
+    task: String,
+    agent: Option<String>,
+    model: Option<String>,
+) -> AppResult<AgentDispatch> {
+    let chapter = Path::new(&chapter_path);
+    let task = task.trim();
+    if task.is_empty() {
+        return Err(AppError::new("emptyTask", "write a task for the agent first"));
+    }
+
+    let agent = agent
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "opencode".to_string());
+    let model = model
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+
+    let parameters = serde_json::json!({
+        "agent": agent,
+        "model": model,
+        "task": task,
+        "timeout_seconds": 900,
+    })
+    .to_string();
+
+    let decision = workbench_log::sign_new(chapter, task, &parameters)?;
+    let id = decision.id.clone().unwrap_or_default();
+
+    match agent_bridge::run(chapter, &decision, None) {
+        Ok(run) => Ok(AgentDispatch { decision, run }),
+        Err(err) => Err(AppError::new(
+            err.code,
+            format!("decision {id} was signed, but the agent failed: {}", err.message),
+        )),
+    }
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDispatch {
+    pub decision: Decision,
+    pub run: AgentRun,
 }
 
 /// Submits a signed decision's script over SSH and logs the job id.

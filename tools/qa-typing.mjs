@@ -57,6 +57,70 @@ await send('Page.enable')
 await send('Runtime.enable')
 await sleep(1500)
 
+if (process.env.QA_AGENT === '1') {
+  const state = {}
+
+  await evaluate("document.querySelector('.agent')?.click()")
+  await sleep(900)
+  state.opened = await evaluate(`JSON.stringify({
+    dialog: Boolean(document.querySelector('[role=dialog]')),
+    files: [...document.querySelectorAll('.files code')].map((el) => el.innerText),
+    sizes: [...document.querySelectorAll('.files .bytes')].map((el) => el.innerText),
+    total: document.querySelector('.brief .meta')?.innerText,
+    buttonDisabled: document.querySelector('.send-row .primary')?.disabled,
+  })`)
+
+  await evaluate(`(() => {
+    const el = document.querySelector('#agent-task')
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    setter.call(el, 'Read results.qmd and tell me which dump files it cites. Do not modify anything.')
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await sleep(250)
+  state.ready = await evaluate(`JSON.stringify({
+    buttonDisabled: document.querySelector('.send-row .primary')?.disabled,
+    button: document.querySelector('.send-row .primary')?.innerText,
+  })`)
+
+  await evaluate("document.querySelector('.send-row .primary')?.click()")
+  await sleep(400)
+  state.running = await evaluate(`JSON.stringify({
+    spinner: Boolean(document.querySelector('.spinner')),
+    button: document.querySelector('.send-row .primary')?.innerText,
+    meta: document.querySelector('.send-row .meta')?.innerText,
+  })`)
+
+  await sleep(2600)
+  state.done = await evaluate(`JSON.stringify({
+    outcome: document.querySelector('.outcome')?.innerText,
+    tools: [...document.querySelectorAll('.result tbody tr td:first-child')].map((el) => el.innerText),
+    calls: document.querySelectorAll('.result tbody tr').length,
+    output: (document.querySelector('.output')?.innerText ?? '').slice(0, 120),
+    stillRunning: Boolean(document.querySelector('.spinner')),
+  })`)
+
+  const shot = await send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(out, Buffer.from(shot.data, 'base64'))
+  console.log(JSON.stringify(state, null, 1))
+
+  await evaluate("[...document.querySelectorAll('button')].find((b) => b.innerText === 'Open workbench log')?.click()")
+  await sleep(900)
+  state.log = await evaluate(`JSON.stringify({
+    stage: document.querySelector('.file')?.innerText,
+    bytes: document.querySelector('.log .meta')?.innerText,
+    hasAgent: (document.querySelector('.log-body')?.innerText ?? '').includes('Agent'),
+    hasCalls: (document.querySelector('.log-body')?.innerText ?? '').includes('tool-calls'),
+    decisions: document.querySelector('.decisions .count')?.innerText,
+  })`)
+  console.log(JSON.stringify(state.log, null, 1))
+
+  const logShot = await send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(out.replace(/\.png$/, '-log.png'), Buffer.from(logShot.data, 'base64'))
+
+  socket.close()
+  process.exit(0)
+}
+
 if (process.env.QA_WORKBENCH === '1') {
   const state = {}
 

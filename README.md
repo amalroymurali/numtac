@@ -100,6 +100,7 @@ numtacstudio/
 │       ├── signing.rs         # HMAC-SHA256 decisions + machine-local key
 │       ├── agent_runner.rs    # gated, allow-listed subprocess runs
 │       ├── ssh_bridge.rs      # sbatch submission stub
+│       ├── agent_bridge.rs    # opencode/claude runs with tool-call logging
 │       └── commands.rs        # Tauri command surface
 ├── samples/demo-study/        # fixture study (2 valid chapters + 1 invalid)
 ├── docs/
@@ -129,6 +130,11 @@ numtacstudio/
    block (never a rewrite), and RUN re-verifies the HMAC before spawning
    anything. Only allow-listed executables run, in the chapter directory, with
    the result appended to the log.
+8. **The agent is a subprocess behind the same gate** — **Agent…** builds one
+   brief from all six chapter documents, signs a decision for the task, runs
+   `opencode`/`claude` with the chapter as cwd, and appends every tool call and
+   the final answer to the log. The log is snapshotted before the run; a rewrite
+   by the agent is detected and refused.
 
 Every invariant of the instruction set is now implemented except OS-level write
 confinement for the runner (`sandbox: none` is recorded in each run block) and

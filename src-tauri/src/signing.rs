@@ -127,10 +127,9 @@ pub fn sign(payload: &str) -> AppResult<String> {
 }
 
 pub fn verify(payload: &str, signature: &str) -> bool {
-    match load_or_create_key() {
-        Ok(key) => verify_with(&key, payload, signature),
-        Err(_) => false,
-    }
+    load_key()
+        .map(|key| verify_with(&key, payload, signature))
+        .unwrap_or(false)
 }
 
 /// `USER` (or `LOGNAME`) of the scientist signing.

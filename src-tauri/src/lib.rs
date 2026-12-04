@@ -7,9 +7,11 @@
 //!   workbench_log  — append-only decision log (implemented)
 //!   provenance     — figure → plot → data validation (implemented)
 //!   ssh_bridge     — job submission stub (implemented)
-//!   agent_runner   — gated agent subprocesses (implemented)
+//!   agent_runner   — gated command subprocesses (implemented)
+//!   agent_bridge   — gated LLM agent runs with tool-call logging (implemented)
 //!   watcher        — debounced filesystem events (phase 1, pending)
 
+pub mod agent_bridge;
 pub mod agent_runner;
 pub mod chapter_index;
 pub mod error;
@@ -41,6 +43,8 @@ pub fn run() {
             commands::append_workbench_entry,
             commands::decide,
             commands::run_decision,
+            commands::run_agent,
+            commands::dispatch_agent,
             commands::submit_job,
             commands::initial_study,
             commands::app_info

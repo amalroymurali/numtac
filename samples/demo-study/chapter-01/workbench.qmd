@@ -36,3 +36,105 @@ Helllo
 - signature: d8a8c48eb1e8d0700f7e910321a0db5ae86c9bc66082be1604e3150787980b7f
 - signed-by: roymurali
 - signed-at: 2026-12-04T09:54:21Z
+
+## Decision 2026-12-04T10:16:24Z [SIGNED]
+- id: e5c82b5e-43fc-463e-9e48-882cf8a6f69f
+- action: test
+- parameters: {"agent":"opencode","model":null,"task":"test","timeout_seconds":900}
+- signature: fe2ab42b542f67757d0ff974a073fbcc542ac3e267b11b3a5d2b0e4ed5794ed5
+- signed-by: roymurali
+- signed-at: 2026-12-04T10:16:24Z
+
+### Agent 2026-12-04T10:16:40Z [ok]
+- decision: e5c82b5e-43fc-463e-9e48-882cf8a6f69f
+- agent: opencode
+- model: default
+- task: test
+- exit-code: 0
+- duration-ms: 16249
+- tool-calls: 3
+- cost: 0.0000
+
+#### Tool calls
+
+- `shell` [completed] ls -la; find . -type f | head -50 → total 48 drwxr-xr-x@ 11 roymurali  staff   352 Dec  4 10:18 . drwxr-xr-x@  5 roymurali  staff   160 Dec  3 16:25 .. drwxr-xr-x@  4 roymurali  staff   128 Dec  4 10:18 code drwxr-xr-x@  4 roymurali  st…
+- `shell` [completed] cat code/echo.sh; echo "---"; head -5 data/re180-profile.csv; echo "---"; wc -l data/re180-profile.csv; echo "---"; head -20 plots/velocity-profile.html → #!/bin/bash # NumTacStudio smoke test: runs inside the chapter with a minimal environment. set -euo pipefail  echo "NumTacStudio smoke test" echo "chapter: ${NUMTAC_CHAPTER:-unknown}" echo "write root…
+- `shell` [completed] NUMTAC_CHAPTER=chapter-01 bash code/echo.sh → NumTacStudio smoke test chapter: chapter-01 write roots: code:data:plots files: data: re180-profile.csv  plots: velocity-profile.html
+
+#### Output
+
+~~~text
+Task was `test`, so I ran the chapter's smoke test rather than touching any content.
+
+**What I ran**
+
+```sh
+NUMTAC_CHAPTER=chapter-01 bash code/echo.sh
+```
+
+**Result — passes**
+
+```
+NumTacStudio smoke test
+chapter: chapter-01
+write roots: code:data:plots
+files:
+data:
+re180-profile.csv
+plots:
+velocity-profile.html
+```
+
+The script executed cleanly inside the chapter, the write roots resolved to `code:data:plots`, and both expected artifacts (`data/re180-profile.csv`, `plots/velocity-profile.html`) are present.
+
+**What I changed**
+
+Nothing. A `test` task doesn't call for content edits, and the brief restricts writes to `code/`, `data/` and `plots/`. I did not touch `workbench.qmd` (append-only) or any file outside the chapter.
+
+Two things I noticed but deliberately left alone, since they fall outside this task and the allowed write roots:
+
+- `instruct.qmd` contains stray text `ghfghfg` under "Deliverables", and `workbench.qmd` has stray `Hello` / `Helllo` lines in its note section.
+- `results.qmd` references only `Re_tau = 180`, while the spec asks for figures at 180, 395, 590 and 1000.
+
+Say the word if you want a follow-up brief to address either.
+~~~
+
+## Decision 2026-12-04T10:17:21Z [REJECTED]
+- id: e5c82b5e-43fc-463e-9e48-882cf8a6f69f
+- action: test
+- parameters: {"agent":"opencode","model":null,"task":"test","timeout_seconds":900}
+- signature: 47935047b90e2c3c062b614a5f0fce78da36a383a6c23643cba6ebdd817eee60
+- signed-by: roymurali
+- signed-at: 2026-12-04T10:17:21Z
+
+## Decision 2026-12-04T10:17:22Z [SIGNED]
+- id: e5c82b5e-43fc-463e-9e48-882cf8a6f69f
+- action: test
+- parameters: {"agent":"opencode","model":null,"task":"test","timeout_seconds":900}
+- signature: af9a113302ecad9c6f8289413a7ee77e98a2af25b1b4d7b1154f143105ef37eb
+- signed-by: roymurali
+- signed-at: 2026-12-04T10:17:22Z
+
+## Decision 2026-12-04T10:17:24Z [DEFERRED]
+- id: e5c82b5e-43fc-463e-9e48-882cf8a6f69f
+- action: test
+- parameters: {"agent":"opencode","model":null,"task":"test","timeout_seconds":900}
+- signature: 2c833a2f9d9007348ae2c9852cd685b1f15f00fb6d0a45275f5b97cdf3b56ed1
+- signed-by: roymurali
+- signed-at: 2026-12-04T10:17:24Z
+
+## Decision 2026-12-04T10:17:25Z [POSTPONED]
+- id: e5c82b5e-43fc-463e-9e48-882cf8a6f69f
+- action: test
+- parameters: {"agent":"opencode","model":null,"task":"test","timeout_seconds":900}
+- signature: 64fcf52e9c61e1dc8380bb36c83ccc8fd672b7512d476710a3f8c5a455c064aa
+- signed-by: roymurali
+- signed-at: 2026-12-04T10:17:25Z
+
+## Decision 2026-12-04T10:17:26Z [SIGNED]
+- id: e5c82b5e-43fc-463e-9e48-882cf8a6f69f
+- action: test
+- parameters: {"agent":"opencode","model":null,"task":"test","timeout_seconds":900}
+- signature: 8b1ba0871a2a39186c1706bdcfe25eb8b22fb0b6a249abdc6c358b5b4ad6c0ee
+- signed-by: roymurali
+- signed-at: 2026-12-04T10:17:26Z

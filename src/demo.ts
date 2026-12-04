@@ -32,6 +32,8 @@ import fixture from '../samples/demo-index.json'
 
 import draft01 from '../samples/demo-study/chapter-01/draft.qmd?raw'
 import instruct01 from '../samples/demo-study/chapter-01/instruct.qmd?raw'
+import present01 from '../samples/demo-study/chapter-01/present.qmd?raw'
+import publish01 from '../samples/demo-study/chapter-01/publish.qmd?raw'
 import results01 from '../samples/demo-study/chapter-01/results.qmd?raw'
 import workbench01 from '../samples/demo-study/chapter-01/workbench.qmd?raw'
 import instruct02 from '../samples/demo-study/chapter-02/instruct.qmd?raw'
@@ -54,6 +56,8 @@ const sources: Record<string, string> = {
   'chapter-01::workbench': workbench01,
   'chapter-01::results': results01,
   'chapter-01::draft': draft01,
+  'chapter-01::publish': publish01,
+  'chapter-01::present': present01,
   'chapter-02::instruct': instruct02,
 }
 
@@ -184,6 +188,96 @@ function demoStamp(): string {
           truncated: false,
           sandbox: 'none',
         }
+      }
+
+      case 'dispatch_agent': {
+        // Keep the spinner visible long enough to inspect it in the harness.
+        await new Promise((resolve) => setTimeout(resolve, 1400))
+
+        const text = String(args.task ?? '').trim()
+        if (!text) fail('emptyTask', 'write a task for the agent first')
+
+        const agent = String(args.agent ?? 'opencode')
+        const model = args.model ? String(args.model) : null
+        const id = Math.random().toString(16).slice(2, 10)
+        const stamp = demoStamp()
+        const parameters = JSON.stringify({
+          agent,
+          model,
+          task: text,
+          timeout_seconds: 900,
+        })
+
+        const decision: Decision = {
+          id,
+          heading: `## Decision ${stamp} [SIGNED]`,
+          timestamp: stamp,
+          status: 'SIGNED',
+          action: text.replace(/\s+/g, ' ').slice(0, 120),
+          parameters,
+          signature: `demo-${id}`,
+          signedBy: 'demo',
+          signedAt: stamp,
+          line: 0,
+          raw: '',
+          verified: true,
+          historyCount: 1,
+        }
+        decisionsState.push(decision)
+        appendWorkbenchBlock(
+          `## Decision ${stamp} [SIGNED]\n- id: ${id}\n- action: ${decision.action}\n- parameters: ${parameters}\n- signature: demo-${id}\n- signed-by: demo\n- signed-at: ${stamp}`,
+        )
+
+        const toolCalls = [
+          {
+            tool: 'read',
+            status: 'completed',
+            input: 'results.qmd',
+            output: '1.2 kB read',
+          },
+          {
+            tool: 'read',
+            status: 'completed',
+            input: 'data/Re180.prof',
+            output: '48 rows × 4 columns',
+          },
+          {
+            tool: 'edit',
+            status: 'completed',
+            input: 'draft.qmd',
+            output: '1 hunk applied',
+          },
+          {
+            tool: 'shell',
+            status: 'completed',
+            input: 'ls -1 plots',
+            output: 'velocity-profile.html',
+          },
+        ]
+
+        const run = {
+          decisionId: id,
+          agent,
+          model,
+          task: text,
+          exitCode: 0,
+          timedOut: false,
+          durationMs: 18400,
+          toolCalls,
+          output:
+            'I read the brief and the six documents. results.qmd already cites data/Re180.prof and plots/velocity-profile.html. I added a draft paragraph to draft.qmd that compares the computed profile with Moser et al. (1999) and kept the existing captions intact. Nothing outside the chapter was touched.',
+          stderr: '',
+          cost: 0.0412,
+          truncated: false,
+        }
+
+        appendWorkbenchBlock(
+          `### Agent ${stamp} [ok]\n- decision: ${id}\n- agent: ${agent}\n- model: ${model ?? 'default'}\n- task: ${decision.action}\n- exit-code: 0\n- duration-ms: 18400\n- tool-calls: ${toolCalls.length}\n- cost: 0.0412\n\n#### Tool calls\n\n${toolCalls
+            .map((call) => `- \`${call.tool}\` [${call.status}] ${call.input} → ${call.output}`)
+            .join('\n')}\n\n#### Output\n\n~~~text\n${run.output}\n~~~`,
+        )
+
+        return { decision: { ...decision }, run }
       }
 
       case 'submit_job':
