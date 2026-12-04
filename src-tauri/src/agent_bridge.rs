@@ -496,9 +496,9 @@ fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
 
     prompt.push_str(
         "## Rules\n\n\
-         - The working directory is this chapter. Work only inside `code/`, `data/` and `plots/`.\n\
+         - The working directory is this chapter. You may write inside `code/`, `data/`, `plots/` and to the chapter's `dashboard.html`.\n\
          - To insert a figure, use `![caption](plots/<file>){#fig-<id>}` with a file from the plot list.\n\
-         - Never edit `decisions.qmd`: it is an append-only audit log and the application is its only writer.\n\
+         - Never edit `decisions.qmd` or the other stage `.qmd` files: the scientist owns them and `decisions.qmd` is append-only.\n\
          - Do not modify anything outside the chapter directory.\n\
          - When you are finished, reply with a short summary of what you changed and why.\n",
     );
@@ -989,5 +989,6 @@ mod tests {
             assert!(prompt.contains(&format!("content of {file}")));
         }
         assert!(prompt.contains("Never edit `decisions.qmd`"));
+        assert!(prompt.contains("`dashboard.html`"));
     }
 }

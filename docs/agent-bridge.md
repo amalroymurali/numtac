@@ -14,9 +14,10 @@ One brief, built by `agent_bridge::build_prompt`, containing:
 2. the full text of the seven prose documents — `instruct.qmd`, `decisions.qmd`,
    `scratchpad.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd`, `present.qmd`;
    `dashboard.html` is HTML and is left out of the prose brief;
-3. the rules: the working directory is the chapter, work only inside `code/`,
-   `data/`, `plots/` and `dashboard.html`, never edit `decisions.qmd`, do not
-   touch anything outside the chapter, and finish with a short summary.
+3. the rules: the working directory is the chapter, write only inside
+   `code/`, `data/`, `plots/` or to `dashboard.html`, never edit
+   `decisions.qmd` or the other stage files, do not touch anything outside the
+   chapter, and finish with a short summary.
 
 The brief is written to a temporary file and attached with `opencode run --file`.
 The subprocess runs with the chapter as its working directory.

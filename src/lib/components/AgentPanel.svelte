@@ -302,8 +302,9 @@
                 <p>Nothing sent yet.</p>
                 <p class="hint">
                   The agent receives the chapter documents as a single brief and the chapter as its
-                  working directory. It can read and write <code>code/</code>, <code>data/</code>
-                  and <code>plots/</code>; it is told never to touch <code>decisions.qmd</code>.
+                  working directory. It can read and write <code>code/</code>, <code>data/</code>,
+                  <code>plots/</code> and <code>dashboard.html</code>; it is told never to touch
+                  <code>decisions.qmd</code> or the other stage files.
                 </p>
               </div>
             {/if}
