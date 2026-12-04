@@ -820,6 +820,19 @@ if (process.env.QA_QUEUE === '1') {
   await clickTab('Decisions')
   await sleep(700)
 
+  state.unverified = await evaluate(`(() => {
+    const row = [...document.querySelectorAll('tbody tr')]
+      .find((tr) => tr.innerText.includes('Increase the domain length'))
+    if (!row) return null
+    const sign = [...row.querySelectorAll('.actions button')]
+      .find((b) => b.innerText.trim() === 'Sign')
+    return {
+      status: row.querySelector('.status')?.innerText ?? null,
+      verified: row.querySelector('.tick') !== null,
+      signDisabled: sign?.disabled ?? null,
+    }
+  })()`)
+
   await evaluate(`(() => {
     const textarea = document.querySelector('.composer textarea')
     if (!textarea) return false
