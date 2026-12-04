@@ -355,6 +355,14 @@
     }
   }
 
+  function actionDisabled(item: Decision, status: string): boolean {
+    if (locked) return true
+    // A SIGNED block whose signature does not verify still needs the scientist's
+    // signature (imported logs, another machine); let Sign repair it.
+    if (status === 'SIGNED') return item.status === 'SIGNED' && item.verified
+    return item.status === status
+  }
+
   function short(value: string | null, length = 10): string {
     if (!value) return '—'
     return value.length > length ? `${value.slice(0, length)}…` : value
@@ -493,7 +501,7 @@
                           {#each group.actions as action (action.status)}
                             <button
                               type="button"
-                              disabled={locked || item.status === action.status}
+                              disabled={actionDisabled(item, action.status)}
                               title="{action.label} {item.id ?? ''}"
                               onclick={() => act(item, action.status)}
                             >{action.label}</button>
