@@ -1,11 +1,18 @@
-//! `workbench_log` — the append-only audit log.
+//! `decision_log` — the append-only decisions and surprises log.
 //!
-//! Instruction Set §1.2: `workbench.qmd` is an immutable audit log. Past entries
-//! may never be deleted, rewritten or reordered; the only legal write is an
-//! atomic append at the end of the file, and this module is the only writer.
+//! `decisions.qmd` is an immutable audit log. Past entries may never be
+//! deleted, rewritten or reordered; the only legal write is an atomic append at
+//! the end of the file, and this module is the only writer.
 //!
-//! §6 defines the decision block format. Phase 2 parses and displays those
-//! blocks; signing arrives in phase 4.
+//! Two block kinds share the file:
+//!
+//! ```markdown
+//! ## Decision 2026-12-04T10:00:00Z [SIGNED]
+//! ## Surprise 2026-12-04T10:00:00Z [SIGNED]
+//! ```
+//!
+//! Surprises are observations worth remembering; decisions are choices. Both
+//! carry an HMAC signature and are signed by the scientist.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -15,7 +22,7 @@ use std::time::UNIX_EPOCH;
 use serde::Serialize;
 
 use crate::error::{AppError, AppResult};
-use crate::fs_guard::{self, WORKBENCH_FILE};
+use crate::fs_guard::{self, DECISIONS_FILE};
 use crate::signing;
 
 /// The statuses a decision transition may carry.
@@ -24,6 +31,8 @@ pub const STATUSES: [&str; 4] = ["SIGNED", "REJECTED", "DEFERRED", "POSTPONED"];
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Decision {
+    /// `decision` or `surprise`.
+    pub kind: String,
     pub id: Option<String>,
     /// The full heading line, e.g. `## Decision 2026-12-03T10:15:00Z [SIGNED]`.
     pub heading: String,
@@ -53,7 +62,7 @@ pub struct AppendResult {
     pub modified_at_ms: u64,
 }
 
-/// Parses every `## Decision …` block in a workbench log.
+/// Parses every `## Decision …` and `## Surprise …` block in the log.
 ///
 /// Tolerant by design: unknown keys are ignored, missing keys stay `None`, and a
 /// malformed block never hides the blocks around it.
@@ -63,13 +72,18 @@ pub fn parse_decisions(text: &str) -> Vec<Decision> {
     let mut index = 0;
 
     while index < lines.len() {
-        let Some(rest) = lines[index].strip_prefix("## Decision ") else {
+        let (heading_kind, rest) = if let Some(rest) = lines[index].strip_prefix("## Decision ") {
+            ("decision", rest)
+        } else if let Some(rest) = lines[index].strip_prefix("## Surprise ") {
+            ("surprise", rest)
+        } else {
             index += 1;
             continue;
         };
 
         let (timestamp, status) = split_status(rest);
         let mut decision = Decision {
+            kind: heading_kind.to_string(),
             id: None,
             heading: lines[index].trim().to_string(),
             timestamp,
@@ -93,6 +107,12 @@ pub fn parse_decisions(text: &str) -> Vec<Decision> {
             if let Some((key, value)) = body.split_once(':') {
                 let value = value.trim().to_string();
                 match key.trim() {
+                    "kind" => {
+                        let kind = value.to_ascii_lowercase();
+                        if kind == "decision" || kind == "surprise" {
+                            decision.kind = kind;
+                        }
+                    }
                     "id" => decision.id = Some(value),
                     "action" => decision.action = Some(value),
                     "parameters" => decision.parameters = Some(value),
@@ -143,12 +163,12 @@ fn split_status(rest: &str) -> (Option<String>, String) {
     )
 }
 
-/// Reads the decisions of a chapter's workbench log, one row per decision id.
+/// Reads the decisions and surprises of a chapter, one row per id.
 ///
 /// Transitions are appended, never rewritten, so a decision can have several
 /// blocks; the last one wins and `history_count` records how many exist.
 pub fn list_decisions(chapter: &Path) -> AppResult<Vec<Decision>> {
-    let file = fs_guard::read_stage_file(chapter, "workbench")?;
+    let file = fs_guard::read_stage_file(chapter, "decisions")?;
     Ok(summarise(parse_decisions(&file.text)))
 }
 
@@ -204,15 +224,25 @@ fn verify_with_key(key: &[u8], decision: &Decision) -> bool {
         return false;
     };
 
-    let payload = signing::canonical(
+    let action = decision.action.as_deref().unwrap_or("");
+    let parameters = decision.parameters.as_deref().unwrap_or("");
+
+    let payload = signing::canonical_with_kind(
+        &decision.kind,
         id,
-        decision.action.as_deref().unwrap_or(""),
-        decision.parameters.as_deref().unwrap_or(""),
+        action,
+        parameters,
         &decision.status,
         signed_by,
         signed_at,
     );
-    signing::verify_with(key, &payload, signature)
+    if signing::verify_with(key, &payload, signature) {
+        return true;
+    }
+
+    // Blocks written before `decisions.qmd` did not sign the kind.
+    let legacy = signing::canonical(id, action, parameters, &decision.status, signed_by, signed_at);
+    signing::verify_with(key, &legacy, signature)
 }
 
 /// Records a brand-new decision and signs it in one step.
@@ -220,7 +250,13 @@ fn verify_with_key(key: &[u8], decision: &Decision) -> bool {
 /// This is what the agent composer uses: the scientist writes a task, presses
 /// one button, and the block that authorises the run is signed and appended
 /// before anything is spawned. The block is the approval.
-pub fn sign_new(chapter: &Path, action: &str, parameters: &str) -> AppResult<Decision> {
+pub fn sign_new(
+    chapter: &Path,
+    kind: &str,
+    action: &str,
+    parameters: &str,
+) -> AppResult<Decision> {
+    let kind = normalize_kind(kind)?;
     let action = one_line(action);
     let parameters = one_line(parameters);
     if action.is_empty() {
@@ -232,7 +268,8 @@ pub fn sign_new(chapter: &Path, action: &str, parameters: &str) -> AppResult<Dec
     let signed_by = signing::current_user();
     let signed_at = signing::now_iso8601();
 
-    let payload = signing::canonical(
+    let payload = signing::canonical_with_kind(
+        &kind,
         &id,
         &action,
         &parameters,
@@ -242,14 +279,15 @@ pub fn sign_new(chapter: &Path, action: &str, parameters: &str) -> AppResult<Dec
     );
     let signature = signing::sign(&payload)?;
 
-    let heading = format!("## Decision {signed_at} [{status}]");
+    let heading = format!("## {} {signed_at} [{status}]", kind_heading(&kind));
     let block = format!(
-        "{heading}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}"
+        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}"
     );
 
     append(chapter, &block)?;
 
     Ok(Decision {
+        kind,
         id: Some(id),
         heading,
         timestamp: Some(signed_at.clone()),
@@ -279,7 +317,7 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
         ));
     }
 
-    let file = fs_guard::read_stage_file(chapter, "workbench")?;
+    let file = fs_guard::read_stage_file(chapter, "decisions")?;
     let blocks = parse_decisions(&file.text);
     let current = blocks
         .iter()
@@ -291,10 +329,12 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
 
     let action = one_line(current.action.as_deref().unwrap_or(""));
     let parameters = one_line(current.parameters.as_deref().unwrap_or("{}"));
+    let kind = current.kind.clone();
     let signed_by = signing::current_user();
     let signed_at = signing::now_iso8601();
 
-    let payload = signing::canonical(
+    let payload = signing::canonical_with_kind(
+        &kind,
         id,
         &action,
         &parameters,
@@ -304,14 +344,15 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
     );
     let signature = signing::sign(&payload)?;
 
-    let heading = format!("## Decision {signed_at} [{status}]");
+    let heading = format!("## {} {signed_at} [{status}]", kind_heading(&kind));
     let block = format!(
-        "{heading}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}"
+        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}"
     );
 
     append(chapter, &block)?;
 
     Ok(Decision {
+        kind,
         id: Some(id.to_string()),
         heading,
         timestamp: Some(signed_at.clone()),
@@ -328,12 +369,32 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
     })
 }
 
+fn normalize_kind(kind: &str) -> AppResult<String> {
+    let kind = kind.trim().to_ascii_lowercase();
+    if kind == "decision" || kind == "surprise" {
+        Ok(kind)
+    } else {
+        Err(AppError::new(
+            "unknownKind",
+            format!("a block is a decision or a surprise, not {kind:?}"),
+        ))
+    }
+}
+
+fn kind_heading(kind: &str) -> &'static str {
+    if kind == "surprise" {
+        "Surprise"
+    } else {
+        "Decision"
+    }
+}
+
 /// Decision fields live on a single `- key: value` line.
 fn one_line(value: &str) -> String {
     value.replace(['\n', '\r'], " ").trim().to_string()
 }
 
-/// Appends one entry at the very end of `workbench.qmd`.
+/// Appends one entry at the very end of `decisions.qmd`.
 ///
 /// The file is opened in append mode, so the kernel cannot place the write
 /// anywhere but the end. After the write, the whole file is read back and the
@@ -366,7 +427,7 @@ pub fn append(chapter: &Path, markdown: &str) -> AppResult<AppendResult> {
         ));
     }
 
-    let path = chapter.join(WORKBENCH_FILE);
+    let path = chapter.join(DECISIONS_FILE);
     let before = fs::read(&path)
         .map_err(|err| AppError::new("notFound", format!("cannot read {}: {err}", path.display())))?;
     let before_text = std::str::from_utf8(&before).map_err(|_| {
@@ -460,15 +521,17 @@ mod tests {
         with_test_key();
         let tmp = tempfile::tempdir().unwrap();
         let chapter = chapter(tmp.path());
-        fs::write(chapter.join(WORKBENCH_FILE), "# Workbench\n").unwrap();
+        fs::write(chapter.join(DECISIONS_FILE), "# Workbench\n").unwrap();
 
         let decision = sign_new(
             &chapter,
+            "decision",
             "Read results.qmd and summarise it",
             "{\"agent\":\"opencode\",\"task\":\"Read results.qmd\"}",
         )
         .unwrap();
 
+        assert_eq!(decision.kind, "decision");
         assert_eq!(decision.status, "SIGNED");
         assert!(decision.verified);
         assert!(decision.id.as_deref().unwrap().len() >= 8);
@@ -484,7 +547,14 @@ mod tests {
     fn refuses_a_new_decision_without_an_action() {
         let tmp = tempfile::tempdir().unwrap();
         let chapter = chapter(tmp.path());
-        assert_eq!(sign_new(&chapter, "  ", "{}").unwrap_err().code, "emptyAction");
+        assert_eq!(
+            sign_new(&chapter, "decision", "  ", "{}").unwrap_err().code,
+            "emptyAction"
+        );
+        assert_eq!(
+            sign_new(&chapter, "rumour", "x", "{}").unwrap_err().code,
+            "unknownKind"
+        );
     }
 
     #[test]
@@ -492,6 +562,7 @@ mod tests {
         let decisions = parse_decisions(BLOCK);
         assert_eq!(decisions.len(), 1);
         let decision = &decisions[0];
+        assert_eq!(decision.kind, "decision");
         assert_eq!(decision.status, "SIGNED");
         assert_eq!(decision.timestamp.as_deref(), Some("2026-12-03T10:15:00Z"));
         assert_eq!(decision.id.as_deref(), Some("4f6c1a2b"));
@@ -515,6 +586,16 @@ mod tests {
     }
 
     #[test]
+    fn parses_a_surprise_block() {
+        let text = "## Surprise 2026-12-04T10:00:00Z [SIGNED]\n- kind: surprise\n- id: s1\n- action: The inlet profile was flipped\n";
+        let decisions = parse_decisions(text);
+        assert_eq!(decisions.len(), 1);
+        assert_eq!(decisions[0].kind, "surprise");
+        assert_eq!(decisions[0].status, "SIGNED");
+        assert_eq!(decisions[0].id.as_deref(), Some("s1"));
+    }
+
+    #[test]
     fn unmarked_heading_gets_a_default_status() {
         let decisions = parse_decisions("## Decision 2026-12-05T00:00:00Z\n- id: x\n");
         assert_eq!(decisions[0].status, "UNMARKED");
@@ -525,12 +606,12 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let chapter = chapter(tmp.path());
         let original = "# Workbench\n\nfirst entry\n";
-        fs::write(chapter.join(WORKBENCH_FILE), original).unwrap();
+        fs::write(chapter.join(DECISIONS_FILE), original).unwrap();
 
         let result = append(&chapter, "## Note\nsecond entry").unwrap();
         assert!(result.bytes_appended > 0);
 
-        let after = fs::read_to_string(chapter.join(WORKBENCH_FILE)).unwrap();
+        let after = fs::read_to_string(chapter.join(DECISIONS_FILE)).unwrap();
         assert!(after.starts_with(original), "prefix changed: {after:?}");
         assert_eq!(after, format!("{original}\n## Note\nsecond entry\n"));
     }
@@ -540,21 +621,21 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let chapter = chapter(tmp.path());
 
-        fs::write(chapter.join(WORKBENCH_FILE), "").unwrap();
+        fs::write(chapter.join(DECISIONS_FILE), "").unwrap();
         append(&chapter, "a").unwrap();
-        assert_eq!(fs::read_to_string(chapter.join(WORKBENCH_FILE)).unwrap(), "a\n");
+        assert_eq!(fs::read_to_string(chapter.join(DECISIONS_FILE)).unwrap(), "a\n");
 
-        fs::write(chapter.join(WORKBENCH_FILE), "x").unwrap();
+        fs::write(chapter.join(DECISIONS_FILE), "x").unwrap();
         append(&chapter, "b").unwrap();
-        assert_eq!(fs::read_to_string(chapter.join(WORKBENCH_FILE)).unwrap(), "x\n\nb\n");
+        assert_eq!(fs::read_to_string(chapter.join(DECISIONS_FILE)).unwrap(), "x\n\nb\n");
 
-        fs::write(chapter.join(WORKBENCH_FILE), "x\n").unwrap();
+        fs::write(chapter.join(DECISIONS_FILE), "x\n").unwrap();
         append(&chapter, "c").unwrap();
-        assert_eq!(fs::read_to_string(chapter.join(WORKBENCH_FILE)).unwrap(), "x\n\nc\n");
+        assert_eq!(fs::read_to_string(chapter.join(DECISIONS_FILE)).unwrap(), "x\n\nc\n");
 
-        fs::write(chapter.join(WORKBENCH_FILE), "x\n\n").unwrap();
+        fs::write(chapter.join(DECISIONS_FILE), "x\n\n").unwrap();
         append(&chapter, "d").unwrap();
-        assert_eq!(fs::read_to_string(chapter.join(WORKBENCH_FILE)).unwrap(), "x\n\nd\n");
+        assert_eq!(fs::read_to_string(chapter.join(DECISIONS_FILE)).unwrap(), "x\n\nd\n");
     }
 
     #[test]
@@ -565,7 +646,7 @@ mod tests {
 
         // A chapter without its log is invalid, so the write is refused before
         // the file is even opened.
-        fs::remove_file(chapter.join(WORKBENCH_FILE)).unwrap();
+        fs::remove_file(chapter.join(DECISIONS_FILE)).unwrap();
         assert_eq!(append(&chapter, "note").unwrap_err().code, "invalidChapter");
     }
 
@@ -573,7 +654,7 @@ mod tests {
     fn appends_are_visible_to_the_parser() {
         let tmp = tempfile::tempdir().unwrap();
         let chapter = chapter(tmp.path());
-        fs::write(chapter.join(WORKBENCH_FILE), "# Workbench\n").unwrap();
+        fs::write(chapter.join(DECISIONS_FILE), "# Workbench\n").unwrap();
 
         append(&chapter, BLOCK).unwrap();
         let decisions = list_decisions(&chapter).unwrap();

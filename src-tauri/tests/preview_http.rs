@@ -19,6 +19,11 @@ fn study() -> tempfile::TempDir {
     )
     .unwrap();
     std::fs::write(chapter.join("data").join("secret.csv"), "secret").unwrap();
+    std::fs::write(
+        chapter.join("dashboard.html"),
+        "<html><title>dashboard</title></html>",
+    )
+    .unwrap();
     tmp
 }
 
@@ -47,6 +52,32 @@ async fn get(address: SocketAddr, path: &str) -> String {
     let mut buffer = Vec::new();
     stream.read_to_end(&mut buffer).await.unwrap();
     String::from_utf8_lossy(&buffer).into_owned()
+}
+
+#[tokio::test]
+async fn serves_the_chapter_dashboard() {
+    let tmp = study();
+    let (address, _shutdown) = spawn_server(tmp.path().to_path_buf()).await;
+
+    let response = get(address, "/dashboard/chapter-01").await;
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(
+        response.to_ascii_lowercase().contains("content-type: text/html"),
+        "{response}"
+    );
+    assert!(response.contains("<title>dashboard</title>"), "{response}");
+}
+
+#[tokio::test]
+async fn refuses_a_traversing_dashboard_chapter() {
+    let tmp = study();
+    let (address, _shutdown) = spawn_server(tmp.path().to_path_buf()).await;
+
+    let response = get(address, "/dashboard/..").await;
+    assert!(
+        response.starts_with("HTTP/1.1 400") || response.starts_with("HTTP/1.1 404"),
+        "{response}"
+    );
 }
 
 #[tokio::test]

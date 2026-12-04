@@ -17,10 +17,11 @@ That document is authoritative; this README only records the state of the build.
 | ----- | ----- | ----- |
 | 0 | Tauri v2 + Svelte 5 skeleton, three-pane shell, study root picker, strict chapter discovery | **complete** |
 | 1 | Read-only studio: CodeMirror 6, live preview, preview server | **complete** |
-| 2 | Lossless editing, `fs_guard` writes, append-only workbench | **complete** |
+| 2 | Lossless editing, `fs_guard` writes, append-only decisions log | **complete** |
 | 3 | Figure provenance validation | **complete** |
 | 4 | Decisions table, HMAC signing, RUN gate, restricted runner, SSH stub | **complete** |
 | 5 | Draft / publish / present stages | not started |
+| 5a | Eight-panel studio: Instructions, Decisions, ScratchPad, Dashboard, Results, Draft, Publish, Present | **complete** |
 | 6 | Hardening and packaging | not started |
 
 ## Stack (locked)
@@ -30,7 +31,7 @@ That document is authoritative; this README only records the state of the build.
 - CodeMirror 6 + KaTeX (in use)
 - axum preview server inside the Tauri backend (in use)
 - `notify` filesystem watching (phase 2)
-- HMAC-SHA256 decision signatures inside `workbench.qmd` (phase 4)
+- HMAC-SHA256 surprise/decision signatures inside `decisions.qmd` (phase 4)
 
 ## Requirements
 
@@ -95,9 +96,10 @@ numtacstudio/
 │   └── src/
 │       ├── fs_guard.rs        # closed chapter schema + stage-file reads
 │       ├── chapter_index.rs   # study discovery + validation
-│       ├── preview_server.rs  # loopback axum server for plots/
+│       ├── preview_server.rs  # loopback axum server for plots/ and dashboard.html
 │       ├── provenance.rs      # figure → plot → data validation
-│       ├── signing.rs         # HMAC-SHA256 decisions + machine-local key
+│       ├── decision_log.rs    # surprise/decision parser, signing, append-only writer
+│       ├── signing.rs         # HMAC-SHA256 entries + machine-local key
 │       ├── agent_runner.rs    # gated, allow-listed subprocess runs
 │       ├── ssh_bridge.rs      # sbatch submission stub
 │       ├── agent_bridge.rs    # opencode/claude runs with tool-call logging
@@ -128,38 +130,48 @@ restart; **Reset text** and **Reset layout** restore the defaults.
 ## Invariants already enforced
 
 1. **Closed chapter schema** — `fs_guard::validate_chapter_schema` accepts
-   exactly six `.qmd` files and exactly three folders; every deviation is
-   reported, and the chapter is marked invalid instead of being opened.
+   exactly eight files (`instruct.qmd`, `decisions.qmd`, `scratchpad.qmd`,
+   `results.qmd`, `draft.qmd`, `publish.qmd`, `present.qmd`, `dashboard.html`)
+   and exactly three folders; every deviation is reported, and the chapter is
+   marked invalid instead of being opened.
 2. **Byte-identical save** — the editor buffer is the file content; the backend
    writes those exact bytes, reads the file back and compares, and refuses a
    save whose fingerprint no longer matches the file on disk.
-3. **Append-only workbench** — `workbench.qmd` cannot be saved through the
+3. **Append-only decisions log** — `decisions.qmd` cannot be saved through the
    normal path; the only writer opens it in append mode and proves the previous
-   bytes are still a prefix.
+   bytes are still a prefix. Surprises and decisions are both signed, and the
+   signature covers the block kind.
 4. **No hidden state** — all state is in the `.qmd` files; the preview is a pure
    function of the buffer.
-5. **Plot server confinement** — the loopback server only serves files that
-   canonicalise inside `<chapter>/plots`; traversal, absolute paths and escaping
+5. **Preview-server confinement** — `/plots/<chapter>/<file>` only serves files
+   that canonicalise inside `<chapter>/plots`, and `/dashboard/<chapter>` only
+   serves `<chapter>/dashboard.html`; traversal, absolute paths and escaping
    symlinks are refused.
 6. **Figure provenance** — every figure in `results.qmd` is validated on save and
    on demand: the plot must resolve inside `plots/` and the caption must name an
    existing dump in `data/`.
-7. **Signed decisions gate execution** — a status transition is a new signed
+7. **Signed entries gate execution** — a status transition is a new signed
    block (never a rewrite), and RUN re-verifies the HMAC before spawning
-   anything. Only allow-listed executables run, in the chapter directory, with
-   the result appended to the log.
-8. **Instruct is edited in place** — the live Markdown view styles headings,
-   emphasis and lists where they are written, and reveals the raw syntax on the
-   caret's line. Maths is always rendered; clicking an equation opens a live
-   KaTeX editor with an inline/display toggle. **Plot…** inserts a `plots/`
-   figure, rendered as an iframe in place. The buffer is still the file;
-   **✦ Agent at cursor** drafts a snippet into the buffer without touching disk
-   until ⌘S.
+   anything. Only a signed, verified *decision* can run; surprises cannot. Only
+   allow-listed executables run, in the chapter directory, with the result
+   appended to the log.
+8. **Prose is edited in place** — Instructions, ScratchPad and Results share
+   one live Markdown editor: headings, emphasis and lists are styled where they
+   are written, and the raw syntax appears on the caret's line. Maths is always
+   rendered; clicking an equation opens a live KaTeX editor with an
+   inline/display toggle. **Plot…** inserts a `plots/` figure, rendered as an
+   iframe in place. The buffer is still the file; **✦ Agent at cursor** drafts a
+   snippet into the buffer without touching disk until ⌘S.
 9. **The agent is a subprocess behind the same gate** — **Agent…** builds one
-   brief from all six chapter documents, signs a decision for the task, runs
+   brief from the chapter's prose documents, signs a decision for the task, runs
    `opencode`/`claude` with the chapter as cwd, and appends every tool call and
    the final answer to the log. The log is snapshotted before the run; a rewrite
-   by the agent is detected and refused.
+   by the agent is detected and refused. **✦ Ask agent** in the Decisions
+   composer can draft a one-line surprise or decision, but only the scientist's
+   **Sign & add** appends it.
+10. **Dashboard is a chapter page** — the Dashboard panel renders
+   `<chapter>/dashboard.html` through `/dashboard/<chapter>`; the agent can
+   build it from ScratchPad. It is a page, not a second editor.
 
 Every invariant of the instruction set is now implemented except OS-level write
 confinement for the runner (`sandbox: none` is recorded in each run block) and

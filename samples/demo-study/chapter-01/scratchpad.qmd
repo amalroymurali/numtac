@@ -1,0 +1,12 @@
+---
+title: "ScratchPad — turbulent channel flow"
+---
+
+## Working notes
+
+Free-form notes, test logs and interim plots for this chapter. The agent can
+write here; nothing in this file is signed.
+
+## Run log
+
+- 2026-12-04 — M2 baseline submitted; waiting on the queue.

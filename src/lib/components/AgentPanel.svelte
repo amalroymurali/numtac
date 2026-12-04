@@ -45,7 +45,7 @@
     const target = chapter
     untrack(() => {
       if (!target) return
-      // The brief embeds all six documents, so make sure every one is loaded
+      // The brief embeds every prose document, so make sure each one is loaded
       // before the user presses the button (the sizes shown come from here).
       for (const stage of STAGES) void docs.load(target, stage)
       void tick().then(() => textarea?.focus())
@@ -91,18 +91,18 @@
       )
       result = dispatch.run
       task = ''
-      // The signed decision and the run block both landed in workbench.qmd.
-      await docs.load(chapter, 'workbench', { force: true })
+      // The signed decision and the run block both landed in decisions.qmd.
+      await docs.load(chapter, 'decisions', { force: true })
     } catch (cause) {
       error = describeError(cause)
-      await docs.load(chapter, 'workbench', { force: true })
+      await docs.load(chapter, 'decisions', { force: true })
     } finally {
       running = false
     }
   }
 
-  function showWorkbench(): void {
-    study.setStage('workbench')
+  function showDecisions(): void {
+    study.setStage('decisions')
     close()
   }
 
@@ -134,7 +134,7 @@
         <div class="title">
           <h2>Agent</h2>
           <span class="sub">
-            reads the six chapter documents · works inside the chapter · every tool call is logged
+            reads the chapter documents · works inside the chapter · every tool call is logged
           </span>
         </div>
         <button type="button" class="icon" title="Close (Esc)" onclick={close}>✕</button>
@@ -195,7 +195,7 @@
             </div>
 
             <p class="foot">
-              Sending signs a decision and appends it to <code>workbench.qmd</code> first, so the
+              Sending signs a decision and appends it to <code>decisions.qmd</code> first, so the
               run is always authorised by a block you can audit.
             </p>
 
@@ -292,8 +292,8 @@
                 {/if}
 
                 <div class="result-actions">
-                  <button type="button" class="ghost" onclick={showWorkbench}>
-                    Open workbench log
+                  <button type="button" class="ghost" onclick={showDecisions}>
+                    Open decisions log
                   </button>
                 </div>
               </div>
@@ -301,9 +301,9 @@
               <div class="waiting idle">
                 <p>Nothing sent yet.</p>
                 <p class="hint">
-                  The agent receives the six documents as a single brief and the chapter as its
+                  The agent receives the chapter documents as a single brief and the chapter as its
                   working directory. It can read and write <code>code/</code>, <code>data/</code>
-                  and <code>plots/</code>; it is told never to touch <code>workbench.qmd</code>.
+                  and <code>plots/</code>; it is told never to touch <code>decisions.qmd</code>.
                 </p>
               </div>
             {/if}

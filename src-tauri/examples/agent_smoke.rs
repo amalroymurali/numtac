@@ -10,7 +10,7 @@
 use std::path::PathBuf;
 
 use numtacstudio_lib::agent_bridge;
-use numtacstudio_lib::workbench_log;
+use numtacstudio_lib::decision_log;
 
 fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -36,7 +36,7 @@ fn main() {
     })
     .to_string();
 
-    let decision = workbench_log::sign_new(&chapter, task, &parameters).expect("sign");
+    let decision = decision_log::sign_new(&chapter, "decision", task, &parameters).expect("sign");
     println!(
         "decision {} signed, verified={}",
         decision.id.as_deref().unwrap_or("?"),
@@ -74,7 +74,7 @@ fn main() {
     .to_string();
 
     let insert_decision =
-        workbench_log::sign_new(&chapter, instruction, &insert_parameters).expect("sign insert");
+        decision_log::sign_new(&chapter, "decision", instruction, &insert_parameters).expect("sign insert");
     println!(
         "insert decision {} signed, verified={}",
         insert_decision.id.as_deref().unwrap_or("?"),

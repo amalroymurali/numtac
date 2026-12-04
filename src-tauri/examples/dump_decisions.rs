@@ -10,7 +10,7 @@ fn main() {
         .nth(1)
         .expect("usage: cargo run --example dump_decisions -- <chapter-dir>");
 
-    match numtacstudio_lib::workbench_log::list_decisions(std::path::Path::new(&path)) {
+    match numtacstudio_lib::decision_log::list_decisions(std::path::Path::new(&path)) {
         Ok(decisions) => println!(
             "{}",
             serde_json::to_string_pretty(&decisions).expect("decisions serialise")

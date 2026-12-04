@@ -1,8 +1,9 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
   import {
-    appendWorkbenchEntry,
+    addEntry,
     decide,
+    draftEntry,
     listDecisions,
     runDecision,
     submitJob,
@@ -15,32 +16,62 @@
 
   let { chapter }: { chapter: ChapterEntry } = $props()
 
-  const ACTIONS: Array<{ label: string; status: string }> = [
+  type Kind = 'surprise' | 'decision'
+
+  const DECISION_ACTIONS = [
     { label: 'Sign', status: 'SIGNED' },
     { label: 'Reject', status: 'REJECTED' },
     { label: 'Defer', status: 'DEFERRED' },
     { label: 'Postpone', status: 'POSTPONED' },
   ]
 
-  let decisions = $state<Decision[]>([])
+  const SURPRISE_ACTIONS = [{ label: 'Sign', status: 'SIGNED' }]
+
+  let all = $state<Decision[]>([])
   let decisionsError = $state<string | null>(null)
-  let note = $state('')
-  let appending = $state(false)
-  let appendError = $state<string | null>(null)
   let selectedId = $state<string | null>(null)
   let busy = $state<string | null>(null)
   let actionError = $state<string | null>(null)
   let notice = $state<string | null>(null)
   let logBody = $state<HTMLDivElement>()
 
-  let entry = $derived(docs.peek(chapter.id, 'workbench'))
-  let selected = $derived(decisions.find((decision) => decision.id === selectedId) ?? null)
+  let composeKind = $state<Kind>('surprise')
+  let entryText = $state('')
+  let composing = $state(false)
+  let drafting = $state(false)
+  let composeError = $state<string | null>(null)
+  let composeNotice = $state<string | null>(null)
+
+  let entry = $derived(docs.peek(chapter.id, 'decisions'))
+
+  let groups = $derived([
+    {
+      key: 'surprise' as const,
+      title: 'Surprises',
+      hint: 'unexpected observations',
+      rows: all.filter((item) => item.kind === 'surprise'),
+      actions: SURPRISE_ACTIONS,
+    },
+    {
+      key: 'decision' as const,
+      title: 'Decisions',
+      hint: 'choices and their authorisation',
+      rows: all.filter((item) => item.kind === 'decision'),
+      actions: DECISION_ACTIONS,
+    },
+  ])
+
+  let selected = $derived(all.find((item) => item.id === selectedId) ?? null)
   let canRun = $derived(
-    selected !== null && selected.status === 'SIGNED' && selected.verified,
+    selected !== null &&
+      selected.kind === 'decision' &&
+      selected.status === 'SIGNED' &&
+      selected.verified,
   )
 
   let runHint = $derived.by(() => {
     if (!selected) return 'Select a decision first'
+    if (selected.kind !== 'decision') return 'Surprises cannot be run'
     if (selected.status !== 'SIGNED') return `Decision is ${selected.status}`
     if (!selected.verified) return 'The signature does not verify'
     return selected.action ?? selected.id
@@ -48,28 +79,28 @@
 
   async function refresh(): Promise<void> {
     try {
-      decisions = await listDecisions(chapter.path)
+      all = await listDecisions(chapter.path)
       decisionsError = null
-      if (selectedId && !decisions.some((decision) => decision.id === selectedId)) {
+      if (selectedId && !all.some((item) => item.id === selectedId)) {
         selectedId = null
       }
     } catch (cause) {
-      decisions = []
+      all = []
       decisionsError = describeError(cause)
     }
   }
 
-  let logFingerprint = $derived(entry?.file?.fingerprint ?? '')
-
   $effect(() => {
     const target = chapter
     untrack(() => {
-      void docs.load(target, 'workbench')
+      void docs.load(target, 'decisions')
     })
   })
 
-  // The backend is the only writer of workbench.qmd (decisions, runs, agent
-  // blocks), so a new fingerprint means the decisions table may be stale.
+  let logFingerprint = $derived(entry?.file?.fingerprint ?? '')
+
+  // The backend is the only writer of decisions.qmd (entries, runs, drafts),
+  // so a new fingerprint means the tables may be stale.
   $effect(() => {
     logFingerprint
     untrack(() => {
@@ -79,14 +110,13 @@
   })
 
   function scrollToEnd(): void {
-    // The preview re-renders on a debounce; scroll once the content has grown.
     setTimeout(() => {
       logBody?.querySelector('.preview-scroll')?.scrollTo({ top: 1e9 })
     }, 300)
   }
 
   async function reloadLog(): Promise<void> {
-    await docs.load(chapter, 'workbench', { force: true })
+    await docs.load(chapter, 'decisions', { force: true })
     await refresh()
     await tick()
     scrollToEnd()
@@ -145,20 +175,44 @@
     }
   }
 
-  async function append(): Promise<void> {
-    const body = note.trim()
-    if (!body || appending) return
+  async function add(): Promise<void> {
+    const text = entryText.trim()
+    if (!text || composing) return
 
-    appending = true
-    appendError = null
+    composing = true
+    composeError = null
+    composeNotice = null
     try {
-      await appendWorkbenchEntry(chapter.path, body)
-      note = ''
+      const decision = await addEntry(chapter.path, composeKind, text)
+      entryText = ''
       await reloadLog()
+      composeNotice = `Signed ${decision.kind} ${decision.id}`
     } catch (cause) {
-      appendError = describeError(cause)
+      composeError = describeError(cause)
     } finally {
-      appending = false
+      composing = false
+    }
+  }
+
+  async function draft(): Promise<void> {
+    if (drafting || composing) return
+
+    drafting = true
+    composeError = null
+    composeNotice = null
+    try {
+      const result = await draftEntry(
+        chapter.path,
+        composeKind,
+        entryText.trim() || 'Draft a one-line entry from the chapter documents.',
+      )
+      entryText = result.text
+      await reloadLog()
+      composeNotice = `Draft ready — review it and press Sign & add`
+    } catch (cause) {
+      composeError = describeError(cause)
+    } finally {
+      drafting = false
     }
   }
 
@@ -168,11 +222,11 @@
   }
 </script>
 
-<div class="workbench">
-  <section class="decisions">
+<div class="decisions-stage">
+  <section class="entries">
     <header class="panel-head">
       <h3>Decisions</h3>
-      <span class="count">{decisions.length}</span>
+      <span class="count">{all.length}</span>
       <span class="spacer"></span>
       <span class="hint">{runHint}</span>
       <button
@@ -199,65 +253,134 @@
 
     {#if decisionsError}
       <p class="empty error">{decisionsError}</p>
-    {:else if decisions.length === 0}
+    {:else if all.length === 0}
       <p class="empty">
-        No decision blocks yet. They are parsed from <code>workbench.qmd</code>.
+        Nothing signed yet. Write a surprise or a decision below and sign it.
       </p>
     {:else}
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>ID</th>
-              <th>Timestamp</th>
-              <th>Action</th>
-              <th>Status</th>
-              <th>Signature</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each decisions as decision (decision.id ?? decision.line)}
-              <tr class:selected={selectedId === decision.id}>
-                <td class="mono">
-                  <button
-                    type="button"
-                    class="pick"
-                    class:active={selectedId === decision.id}
-                    title={decision.id ?? 'no id'}
-                    onclick={() => (selectedId = decision.id)}
-                  >{short(decision.id)}</button>
-                </td>
-                <td class="mono">{decision.timestamp ?? '—'}</td>
-                <td class="action">{decision.action ?? decision.heading}</td>
-                <td>
-                  <span class="status" class:signed={decision.status === 'SIGNED'}>
-                    {decision.status}
-                  </span>
-                  {#if decision.verified}
-                    <span class="tick" title="signature verified">✓</span>
-                  {/if}
-                  {#if decision.historyCount > 1}
-                    <span class="history" title="append-only transitions">{decision.historyCount}</span>
-                  {/if}
-                </td>
-                <td class="mono">{short(decision.signature)}</td>
-                <td class="actions">
-                  {#each ACTIONS as action (action.status)}
-                    <button
-                      type="button"
-                      disabled={busy === decision.id}
-                      title="{action.label} {decision.id ?? ''}"
-                      onclick={() => act(decision, action.status)}
-                    >{action.label}</button>
-                  {/each}
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+      <div class="tables">
+        {#each groups as group (group.key)}
+          <section class="group">
+            <header class="group-head">
+              <h4>{group.title}</h4>
+              <span class="group-hint">{group.hint}</span>
+              <span class="count">{group.rows.length}</span>
+            </header>
+
+            {#if group.rows.length === 0}
+              <p class="empty small">No {group.title.toLowerCase()} yet.</p>
+            {:else}
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>ID</th>
+                      <th>Timestamp</th>
+                      <th>Entry</th>
+                      <th>Status</th>
+                      <th>Signature</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {#each group.rows as item (item.id ?? item.line)}
+                      <tr class:selected={selectedId === item.id}>
+                        <td class="mono">
+                          <button
+                            type="button"
+                            class="pick"
+                            class:active={selectedId === item.id}
+                            title={item.id ?? 'no id'}
+                            onclick={() => (selectedId = item.id)}
+                          >{short(item.id)}</button>
+                        </td>
+                        <td class="mono">{item.timestamp ?? '—'}</td>
+                        <td class="entry">{item.action ?? item.heading}</td>
+                        <td>
+                          <span class="status" class:signed={item.status === 'SIGNED'}>
+                            {item.status}
+                          </span>
+                          {#if item.verified}
+                            <span class="tick" title="signature verified">✓</span>
+                          {/if}
+                          {#if item.historyCount > 1}
+                            <span class="history" title="append-only transitions">{item.historyCount}</span>
+                          {/if}
+                        </td>
+                        <td class="mono">{short(item.signature)}</td>
+                        <td class="actions">
+                          {#each group.actions as action (action.status)}
+                            <button
+                              type="button"
+                              disabled={busy === item.id || item.status === action.status}
+                              title="{action.label} {item.id ?? ''}"
+                              onclick={() => act(item, action.status)}
+                            >{action.label}</button>
+                          {/each}
+                        </td>
+                      </tr>
+                    {/each}
+                  </tbody>
+                </table>
+              </div>
+            {/if}
+          </section>
+        {/each}
       </div>
     {/if}
+  </section>
+
+  <section class="composer">
+    <header class="panel-head">
+      <h3>Add an entry</h3>
+      <div class="kind" role="group" aria-label="Entry kind">
+        <button
+          type="button"
+          class:active={composeKind === 'surprise'}
+          onclick={() => (composeKind = 'surprise')}
+        >Surprise</button>
+        <button
+          type="button"
+          class:active={composeKind === 'decision'}
+          onclick={() => (composeKind = 'decision')}
+        >Decision</button>
+      </div>
+      <span class="spacer"></span>
+      <span class="hint">signing appends to decisions.qmd</span>
+    </header>
+
+    <div class="composer-body">
+      <textarea
+        bind:value={entryText}
+        placeholder={composeKind === 'surprise'
+          ? 'An unexpected observation, e.g. the inlet profile was flipped in the first 395 attempt…'
+          : 'A choice and its reason, e.g. rerun Re_tau = 395 on M2 before touching the domain length…'}
+        spellcheck="false"
+        disabled={composing || drafting}
+      ></textarea>
+
+      <div class="composer-actions">
+        {#if composeError}
+          <span class="error-text">{composeError}</span>
+        {:else if composeNotice}
+          <span class="ok-text">{composeNotice}</span>
+        {/if}
+        <span class="spacer"></span>
+        <button
+          type="button"
+          class="ghost"
+          disabled={composing || drafting}
+          title="Ask the agent for a one-line draft; nothing is signed until you add it"
+          onclick={draft}
+        >{drafting ? 'Drafting…' : '✦ Ask agent'}</button>
+        <button
+          type="button"
+          class="primary"
+          disabled={!entryText.trim() || composing || drafting}
+          onclick={add}
+        >{composing ? 'Signing…' : 'Sign & add'}</button>
+      </div>
+    </div>
   </section>
 
   <section class="log">
@@ -276,61 +399,64 @@
       {:else if entry?.status === 'error'}
         <p class="empty error">{entry.error}</p>
       {:else}
-        <p class="empty">Loading workbench.qmd…</p>
+        <p class="empty">Loading decisions.qmd…</p>
       {/if}
-    </div>
-  </section>
-
-  <section class="append">
-    <header class="panel-head">
-      <h3>Append a note</h3>
-      <span class="hint">only the end of the log can grow</span>
-    </header>
-    <div class="append-body">
-      <textarea
-        bind:value={note}
-        placeholder="New free-text entry, appended verbatim by the backend…"
-        spellcheck="false"
-      ></textarea>
-      <div class="append-actions">
-        {#if appendError}
-          <span class="error-text">{appendError}</span>
-        {/if}
-        <button
-          type="button"
-          class="primary"
-          disabled={!note.trim() || appending}
-          onclick={append}
-        >
-          {appending ? 'Appending…' : 'Append'}
-        </button>
-      </div>
     </div>
   </section>
 </div>
 
 <style>
-  .workbench {
+  .decisions-stage {
     flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
   }
 
-  .decisions {
-    flex: 0 1 auto;
-    max-height: 46%;
+  .entries {
+    flex: 1 1 46%;
     min-height: 0;
     display: flex;
     flex-direction: column;
     border-bottom: 1px solid var(--border);
   }
 
-  .log {
-    flex: 1;
+  .tables {
+    overflow: auto;
     min-height: 0;
+  }
+
+  .group {
+    border-bottom: 1px solid var(--border);
+  }
+
+  .group:last-child {
+    border-bottom: none;
+  }
+
+  .group-head {
     display: flex;
-    flex-direction: column;
+    align-items: baseline;
+    gap: 0.5rem;
+    padding: 0.35rem 0.7rem 0.2rem;
+    background: var(--panel);
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+
+  .group-head h4 {
+    margin: 0;
+    font-size: 0.72rem;
+    font-weight: 650;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text);
+  }
+
+  .group-hint {
+    font-size: 0.66rem;
+    color: var(--muted);
   }
 
   .panel-head {
@@ -423,6 +549,7 @@
     padding: 0.32rem 0.7rem;
     font-size: 0.74rem;
     border-bottom: 1px solid var(--border);
+    flex: none;
   }
 
   .banner.ok {
@@ -449,7 +576,7 @@
   th,
   td {
     text-align: left;
-    padding: 0.32rem 0.7rem;
+    padding: 0.28rem 0.7rem;
     border-bottom: 1px solid var(--border);
     white-space: nowrap;
   }
@@ -467,9 +594,9 @@
     background: var(--selected);
   }
 
-  td.action {
+  td.entry {
     white-space: normal;
-    min-width: 13rem;
+    min-width: 14rem;
   }
 
   .mono {
@@ -555,27 +682,45 @@
     cursor: default;
   }
 
-  .log-body {
-    flex: 1;
-    min-height: 0;
+  .kind {
+    display: flex;
+    gap: 1px;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    overflow: hidden;
   }
 
-  .append {
-    flex: none;
-    border-top: 1px solid var(--border);
+  .kind button {
+    font: inherit;
+    font-size: 0.68rem;
+    color: var(--muted);
+    background: none;
+    border: none;
+    padding: 0.12rem 0.5rem;
+    cursor: pointer;
+  }
+
+  .kind button.active {
+    background: var(--selected);
+    color: var(--text);
+  }
+
+  .composer {
+    flex: 0 0 auto;
+    border-bottom: 1px solid var(--border);
     background: var(--panel);
   }
 
-  .append-body {
+  .composer-body {
     display: flex;
     flex-direction: column;
     gap: 0.35rem;
-    padding: 0.45rem 0.7rem 0.6rem;
+    padding: 0.45rem 0.7rem 0.55rem;
   }
 
   textarea {
     font-family: var(--mono);
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     line-height: 1.5;
     color: var(--text);
     background: var(--bg);
@@ -583,8 +728,8 @@
     border-radius: 6px;
     padding: 0.4rem 0.55rem;
     resize: vertical;
-    min-height: 3.2rem;
-    max-height: 8rem;
+    min-height: 2.9rem;
+    max-height: 7rem;
   }
 
   textarea:focus {
@@ -592,14 +737,13 @@
     outline-offset: 0;
   }
 
-  .append-actions {
+  .composer-actions {
     display: flex;
     align-items: center;
-    justify-content: flex-end;
-    gap: 0.6rem;
+    gap: 0.5rem;
   }
 
-  .append-actions .primary {
+  .composer-actions .primary {
     font: inherit;
     font-size: 0.76rem;
     font-weight: 500;
@@ -611,29 +755,46 @@
     cursor: pointer;
   }
 
-  .append-actions .primary:disabled {
+  .composer-actions .primary:disabled {
     opacity: 0.45;
     cursor: default;
   }
 
   .error-text {
-    font-size: 0.74rem;
+    font-size: 0.72rem;
     color: var(--danger);
+  }
+
+  .ok-text {
+    font-size: 0.72rem;
+    color: var(--ok);
+  }
+
+  .log {
+    flex: 1 1 34%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .log-body {
+    flex: 1;
+    min-height: 0;
   }
 
   .empty {
     margin: 0;
-    padding: 0.8rem 0.7rem;
+    padding: 0.7rem;
     font-size: 0.8rem;
     color: var(--muted);
   }
 
-  .empty.error {
-    color: var(--danger);
+  .empty.small {
+    padding: 0.45rem 0.7rem;
+    font-size: 0.74rem;
   }
 
-  code {
-    font-family: var(--mono);
-    font-size: 0.9em;
+  .empty.error {
+    color: var(--danger);
   }
 </style>

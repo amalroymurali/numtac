@@ -2,7 +2,7 @@
 //!
 //! Phase 4 ships the submission stub required by Instruction Set §6.5: it runs
 //! `ssh <host> "cd <dir> && sbatch <script>"`, parses Slurm's job id, and
-//! appends the submission to `workbench.qmd`. Credentials come from the user's
+//! appends the submission to `decisions.qmd`. Credentials come from the user's
 //! existing SSH agent/keys; the app stores none.
 
 use std::path::Path;
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 use crate::signing;
-use crate::workbench_log::{self, Decision};
+use crate::decision_log::{self, Decision};
 
 #[derive(Debug, Deserialize)]
 struct Parameters {
@@ -44,6 +44,15 @@ pub fn submit(chapter: &Path, decision: &Decision) -> AppResult<JobSubmission> {
         .clone()
         .ok_or_else(|| AppError::new("unknownDecision", "decision has no id"))?;
 
+    if decision.kind != "decision" {
+        return Err(AppError::new(
+            "notADecision",
+            format!(
+                "{id} is a {}, and only decisions can be submitted",
+                decision.kind
+            ),
+        ));
+    }
     if decision.status != "SIGNED" {
         return Err(AppError::new(
             "notSigned",
@@ -53,7 +62,7 @@ pub fn submit(chapter: &Path, decision: &Decision) -> AppResult<JobSubmission> {
             ),
         ));
     }
-    if !workbench_log::verify(decision) {
+    if !decision_log::verify(decision) {
         return Err(AppError::new(
             "badSignature",
             format!("the signature on decision {id} does not verify"),
@@ -130,7 +139,7 @@ pub fn submit(chapter: &Path, decision: &Decision) -> AppResult<JobSubmission> {
         parameters.remote_dir,
         parameters.script,
     );
-    workbench_log::append(chapter, &block)?;
+    decision_log::append(chapter, &block)?;
 
     Ok(JobSubmission {
         host: parameters.host,

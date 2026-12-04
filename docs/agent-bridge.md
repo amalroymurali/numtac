@@ -4,18 +4,19 @@ Date: 2026-12-04
 
 The **Agent…** button in the titlebar hands the chapter to a local coding agent
 (`opencode` by default, `claude` optional) and brings the result back into the
-workbench log.
+decisions log.
 
 ## What the agent receives
 
 One brief, built by `agent_bridge::build_prompt`, containing:
 
 1. the task, exactly as typed in the dialog;
-2. the full text of all six chapter documents — `instruct.qmd`, `workbench.qmd`,
-   `results.qmd`, `draft.qmd`, `publish.qmd`, `present.qmd`;
+2. the full text of the seven prose documents — `instruct.qmd`, `decisions.qmd`,
+   `scratchpad.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd`, `present.qmd`;
+   `dashboard.html` is HTML and is left out of the prose brief;
 3. the rules: the working directory is the chapter, work only inside `code/`,
-   `data/` and `plots/`, never edit `workbench.qmd`, do not touch anything
-   outside the chapter, and finish with a short summary.
+   `data/`, `plots/` and `dashboard.html`, never edit `decisions.qmd`, do not
+   touch anything outside the chapter, and finish with a short summary.
 
 The brief is written to a temporary file and attached with `opencode run --file`.
 The subprocess runs with the chapter as its working directory.
@@ -24,7 +25,7 @@ The subprocess runs with the chapter as its working directory.
 
 Pressing **Sign & send** does two things in order:
 
-1. `workbench_log::sign_new` writes a new `## Decision … [SIGNED]` block whose
+1. `decision_log::sign_new` writes a new `## Decision … [SIGNED]` block whose
    `parameters` carry `{agent, model, task, timeout_seconds}` and signs it with
    the machine key;
 2. `agent_bridge::run` re-verifies that signature before spawning the agent.
@@ -42,7 +43,7 @@ line) into:
 - `cost`: the summed `step_finish` cost when the provider reports one;
 - `exitCode`, `timedOut`, `durationMs`, `truncated`.
 
-The dialog shows all of it. The same data is appended to `workbench.qmd` as:
+The dialog shows all of it. The same data is appended to `decisions.qmd` as:
 
 ```markdown
 ### Agent <iso8601> [ok|exit N|timeout|killed]
@@ -76,7 +77,8 @@ snippet instead of a chapter-wide task.
 - The caret snaps to the end of the current block, so a list item or a paragraph
   is never split.
 - The target document is sent with `<!-- NUMTAC_INSERT -->` at that position,
-  plus the other five documents as context and an inventory of `plots/` files.
+  plus the other prose documents as context and an inventory of `plots/` files.
+  `decisions.qmd` and `dashboard.html` are never valid insertion targets.
   The agent is told to use `![caption](plots/<file>){#fig-<id>}` for a figure.
 - This run passes **no `--auto`**: the agent can only reply with text, so it
   cannot edit files or call tools. Its answer is cleaned (wrapping fence and
@@ -87,6 +89,15 @@ snippet instead of a chapter-wide task.
 
 Errors: `badStage`, `emptyTask`, `emptyInsertion`, `insertionTooLarge`,
 `logTampered`, plus the gate errors above.
+
+## Drafting a surprise or decision
+
+**✦ Ask agent** in the Decisions composer calls `draft_entry`. It signs a
+decision authorising the draft, runs the agent without `--auto` (text only) and
+returns one cleaned line of at most 240 characters. That line lands in the
+composer, **not** in `decisions.qmd`: the scientist edits it and presses
+**Sign & add**, which calls `add_entry` and appends the signed block. The
+drafting run is logged as `### Agent … [draft surprise|decision ok]`.
 
 ## Non-interactive tool use needs `--auto`
 
@@ -100,7 +111,7 @@ gate and the audit log matter: the agent acts without a per-call prompt.
 - Only `opencode` and `claude` may be started (`ALLOWED_AGENTS`).
 - The child runs with a cleared environment, null stdin, a 15-minute default
   timeout and 64 KiB caps per stream.
-- The agent is told never to touch `workbench.qmd`, and the bridge enforces it
+- The agent is told never to touch `decisions.qmd`, and the bridge enforces it
   differently: it snapshots the log before the run and refuses to append if a
   single byte changed. A rewrite cannot hide behind the app's own append.
 - Each run is recorded with its decision id, so a log block can always be traced

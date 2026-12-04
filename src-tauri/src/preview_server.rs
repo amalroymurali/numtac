@@ -21,6 +21,7 @@ use serde::Serialize;
 use tokio::sync::oneshot;
 
 use crate::error::{AppError, AppResult};
+use crate::fs_guard::DASHBOARD_FILE;
 
 /// Tauri-managed state: at most one preview server per app instance.
 #[derive(Default)]
@@ -161,6 +162,7 @@ pub async fn serve(
     let app = Router::new()
         .route("/health", get(health))
         .route("/plots/{chapter}/{*path}", get(plot))
+        .route("/dashboard/{chapter}", get(dashboard))
         .with_state(Arc::new(ServerState { root }));
 
     axum::serve(listener, app)
@@ -170,6 +172,60 @@ pub async fn serve(
 
 async fn health() -> &'static str {
     "ok"
+}
+
+async fn dashboard(
+    State(state): State<Arc<ServerState>>,
+    AxumPath(chapter): AxumPath<String>,
+) -> Response {
+    let file = match resolve_dashboard(&state.root, &chapter) {
+        Ok(file) => file,
+        Err(status) => return status.into_response(),
+    };
+
+    match tokio::fs::read(&file).await {
+        Ok(bytes) => {
+            let mut response = bytes.into_response();
+            let headers = response.headers_mut();
+            headers.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/html; charset=utf-8"),
+            );
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            headers.insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            );
+            response
+        }
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            format!("cannot read dashboard: {err}"),
+        )
+            .into_response(),
+    }
+}
+
+/// Resolves `<root>/<chapter>/dashboard.html`; the chapter name is a single
+/// safe segment and the resolved file must stay inside that chapter folder.
+pub fn resolve_dashboard(root: &Path, chapter: &str) -> Result<PathBuf, StatusCode> {
+    if !is_safe_segment(chapter) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let folder = root.join(chapter).canonicalize().map_err(|_| StatusCode::NOT_FOUND)?;
+    let candidate = folder
+        .join(DASHBOARD_FILE)
+        .canonicalize()
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+
+    if !candidate.starts_with(&folder) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if !candidate.is_file() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(candidate)
 }
 
 async fn plot(
@@ -332,6 +388,24 @@ mod tests {
         std::fs::create_dir_all(tmp.path().join("chapter-01").join("data")).unwrap();
         std::fs::write(tmp.path().join("chapter-01").join("data").join("secret.csv"), "x").unwrap();
         tmp
+    }
+
+    #[test]
+    fn resolves_the_chapter_dashboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = tmp.path().join("chapter-01");
+        std::fs::create_dir_all(&chapter).unwrap();
+        std::fs::write(chapter.join("dashboard.html"), "<html></html>").unwrap();
+
+        let resolved = resolve_dashboard(tmp.path(), "chapter-01").unwrap();
+        assert!(resolved.ends_with("dashboard.html"));
+    }
+
+    #[test]
+    fn refuses_a_traversing_dashboard_chapter() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(resolve_dashboard(tmp.path(), "..").is_err());
+        assert!(resolve_dashboard(tmp.path(), "chapter/../x").is_err());
     }
 
     #[test]

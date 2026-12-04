@@ -13,7 +13,7 @@ import {
   type StageFile,
 } from './api'
 import { describeError } from './errors'
-import type { Stage } from './stages'
+import { isTextStage, type Stage } from './stages'
 
 export type DocStatus = 'loading' | 'ready' | 'error'
 
@@ -63,6 +63,7 @@ class DocsStore {
     stage: Stage,
     options: { force?: boolean } = {},
   ): Promise<void> {
+    if (!isTextStage(stage)) return
     const key = DocsStore.key(chapter.id, stage)
     const existing = this.entries[key]
 

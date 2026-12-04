@@ -67,14 +67,14 @@ small popover anchored under the caret. Type an instruction, press **Insert**:
 
 1. the caret is snapped to the end of the current block, so a paragraph is never
    split mid-sentence or mid-list-item (on a blank line it stays put);
-2. `agent_insert` signs a decision and appends it to `workbench.qmd`;
-3. the agent receives the six chapter documents, with
+2. `agent_insert` signs a decision and appends it to `decisions.qmd`;
+3. the agent receives the chapter's prose documents, with
    `<!-- NUMTAC_INSERT -->` marking the insertion point;
 4. it runs **without `--auto`** — the insertion agent can only answer with text,
    so it cannot edit files or call tools;
 5. the reply is cleaned (a wrapping fence and an echoed marker are removed) and
    inserted into the buffer, selected for review;
-6. the snippet is recorded in the workbench log under
+6. the snippet is recorded in the decisions log under
    `### Agent … [insert ok]`, so the draft is auditable even if it is later
    edited.
 

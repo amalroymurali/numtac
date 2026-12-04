@@ -8,6 +8,7 @@
   import StageTabs from './lib/components/StageTabs.svelte'
   import { startColumnDrag } from './lib/drag'
   import { docs } from './lib/docs.svelte'
+  import { isTextStage } from './lib/stages'
   import { study } from './lib/study.svelte'
   import { FONT_DEFAULT, FONT_MAX, FONT_MIN, ui } from './lib/ui.svelte'
 
@@ -23,7 +24,7 @@
 
     if (key === 's') {
       const chapter = study.selected
-      if (!chapter) return
+      if (!chapter || !isTextStage(study.stage)) return
       event.preventDefault()
       await docs.save(chapter.id, study.stage)
       return
@@ -127,7 +128,7 @@
         type="button"
         class="ghost agent"
         disabled={!study.selected || study.busy}
-        title="Send the six chapter documents to a coding agent"
+        title="Send the chapter documents to a coding agent"
         onclick={() => (agentOpen = true)}
       >
         <span class="spark" aria-hidden="true">✦</span> Agent…
@@ -187,7 +188,7 @@
         <span class="bad">{study.invalidCount} invalid</span>
       {/if}
     {:else}
-      <span class="muted">Phase 0 — skeleton, chapter discovery and closed-schema validation.</span>
+      <span class="muted">No study open — use ⌘O or Open Study…</span>
     {/if}
   </footer>
 

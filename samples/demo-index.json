@@ -29,6 +29,21 @@
         "state": "invalid",
         "violations": [
           {
+            "path": "decisions.qmd",
+            "kind": "missingFile",
+            "detail": "required file is missing"
+          },
+          {
+            "path": "scratchpad.qmd",
+            "kind": "missingFile",
+            "detail": "required file is missing"
+          },
+          {
+            "path": "dashboard.html",
+            "kind": "missingFile",
+            "detail": "required file is missing"
+          },
+          {
             "path": "plots",
             "kind": "missingDir",
             "detail": "required folder is missing"
@@ -36,12 +51,17 @@
           {
             "path": "README.txt",
             "kind": "unexpectedEntry",
-            "detail": "chapter roots are closed: a file is not one of the six files or three folders"
+            "detail": "chapter roots are closed: a file is not one of the eight files or three folders"
+          },
+          {
+            "path": "workbench.qmd",
+            "kind": "unexpectedEntry",
+            "detail": "chapter roots are closed: a file is not one of the eight files or three folders"
           }
         ]
       }
     }
   ],
   "warnings": [],
-  "scannedAtMs": 1796311904418
+  "scannedAtMs": 1796389348307
 }

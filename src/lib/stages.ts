@@ -1,8 +1,10 @@
-/** The six fixed stages of a chapter, in canonical order. */
+/** The eight chapter panels, in canonical order. */
 
 export const STAGES = [
   'instruct',
-  'workbench',
+  'decisions',
+  'scratchpad',
+  'dashboard',
   'results',
   'draft',
   'publish',
@@ -11,9 +13,24 @@ export const STAGES = [
 
 export type Stage = (typeof STAGES)[number]
 
+/** The seven panels backed by a `.qmd` file (Dashboard is HTML). */
+export const TEXT_STAGES = [
+  'instruct',
+  'decisions',
+  'scratchpad',
+  'results',
+  'draft',
+  'publish',
+  'present',
+] as const
+
+export type TextStage = (typeof TEXT_STAGES)[number]
+
 export const STAGE_LABELS: Record<Stage, string> = {
-  instruct: 'Instruct',
-  workbench: 'Workbench',
+  instruct: 'Instructions',
+  decisions: 'Decisions',
+  scratchpad: 'ScratchPad',
+  dashboard: 'Dashboard',
   results: 'Results',
   draft: 'Draft',
   publish: 'Publish',
@@ -22,4 +39,8 @@ export const STAGE_LABELS: Record<Stage, string> = {
 
 export function isStage(value: string): value is Stage {
   return (STAGES as readonly string[]).includes(value)
+}
+
+export function isTextStage(value: Stage): value is TextStage {
+  return (TEXT_STAGES as readonly string[]).includes(value)
 }

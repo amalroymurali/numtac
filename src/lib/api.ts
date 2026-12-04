@@ -59,7 +59,7 @@ export interface AppInfo {
   schemaVersion: string
 }
 
-/** One of the six stage files, read verbatim from disk. */
+/** One of the seven text stage files, read verbatim from disk. */
 export interface StageFile {
   path: string
   stage: string
@@ -129,8 +129,10 @@ export async function listPlots(chapterPath: string): Promise<PlotEntry[]> {
   return invoke<PlotEntry[]>('list_plots', { chapterPath })
 }
 
-/** One `## Decision …` block parsed out of `workbench.qmd`. */
+/** One `## Surprise …` or `## Decision …` block parsed out of `decisions.qmd`. */
 export interface Decision {
+  /** `decision` or `surprise`. */
+  kind: 'decision' | 'surprise'
   id: string | null
   heading: string
   timestamp: string | null
@@ -244,18 +246,11 @@ export interface SaveOutcome {
   provenance: ProvenanceReport | null
 }
 
-export interface AppendResult {
-  bytesAppended: number
-  totalBytes: number
-  fingerprint: string
-  modifiedAtMs: number
-}
-
 /**
  * Writes one stage file byte for byte.
  *
  * Rejects a stale `expectedFingerprint` (the file changed on disk) and always
- * rejects `workbench`, which is append-only.
+ * rejects `decisions`, which is append-only.
  */
 export async function saveStageFile(
   chapterPath: string,
@@ -297,6 +292,40 @@ export async function runDecision(
   return invoke<RunRecord>('run_decision', { chapterPath, decisionId })
 }
 
+/** Signs and appends a user-authored surprise or decision. */
+export async function addEntry(
+  chapterPath: string,
+  kind: 'decision' | 'surprise',
+  text: string,
+): Promise<Decision> {
+  return invoke<Decision>('add_entry', { chapterPath, kind, text })
+}
+
+export interface AgentDraft {
+  /** The signed block that authorised the drafting run. */
+  decision: Decision
+  run: AgentRun
+  /** The one-line draft, ready to edit in the composer. */
+  text: string
+}
+
+/** Asks the agent for a one-line entry draft; nothing is signed until the user adds it. */
+export async function draftEntry(
+  chapterPath: string,
+  kind: 'decision' | 'surprise',
+  instruction: string,
+  agent?: string,
+  model?: string,
+): Promise<AgentDraft> {
+  return invoke<AgentDraft>('draft_entry', {
+    chapterPath,
+    kind,
+    instruction,
+    agent,
+    model,
+  })
+}
+
 /** Signs a decision for this task, then hands it to the local coding agent. */
 export async function dispatchAgent(
   chapterPath: string,
@@ -332,13 +361,6 @@ export async function submitJob(
   decisionId: string,
 ): Promise<JobSubmission> {
   return invoke<JobSubmission>('submit_job', { chapterPath, decisionId })
-}
-
-export async function appendWorkbenchEntry(
-  chapterPath: string,
-  markdown: string,
-): Promise<AppendResult> {
-  return invoke<AppendResult>('append_workbench_entry', { chapterPath, markdown })
 }
 
 /** Study root given on the command line, if any. */

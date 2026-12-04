@@ -1,0 +1,7 @@
+---
+title: "ScratchPad — solver convergence study"
+---
+
+## Working notes
+
+Free-form notes for this chapter.

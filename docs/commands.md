@@ -29,14 +29,14 @@ Errors: `notFound`, `notADirectory`, `io`.
 
 ## `read_stage_file`
 
-Reads one of the six stage files verbatim. Read-only; the file name comes from
+Reads one of the seven text stage files verbatim. Read-only; the file name comes from
 the closed schema, never from the caller.
 
 ```ts
 readStageFile(chapterPath: string, stage: string): Promise<StageFile>
 ```
 
-`StageFile`: `{ path, stage, text, bytes, modifiedAtMs }`.
+`StageFile`: `{ path, stage, text, bytes, modifiedAtMs, fingerprint }`.
 
 Errors: `unknownStage`, `notADirectory`, `notFound`, `wrongType`, `notUtf8`,
 `io`. Non-UTF-8 files are refused rather than lossily converted, so a later
@@ -59,8 +59,8 @@ Enforced in the backend:
 
 | Rule | Error |
 | ---- | ----- |
-| only the six schema file names can be written | `unknownStage` |
-| `workbench.qmd` is append-only | `appendOnly` |
+| only the seven text stage names can be written | `unknownStage` |
+| `decisions.qmd` is append-only | `appendOnly` |
 | the chapter must still match the closed schema | `invalidChapter` |
 | the fingerprint must match what was read | `conflict` |
 | the bytes read back must equal the bytes written | `verifyFailed` |
@@ -68,6 +68,34 @@ Enforced in the backend:
 The write goes to a scratch file inside `code/` and is renamed over the target,
 so the chapter root never holds an entry outside the schema and a partial write
 is never observable.
+
+## `add_entry`
+
+Signs and appends a user-authored surprise or decision.
+
+```ts
+addEntry(chapterPath, kind, text): Promise<Decision>
+```
+
+`kind` is `surprise` or `decision`. The block is signed with the machine key
+and appended to `decisions.qmd`; nothing unsigned can enter the log.
+
+Errors: `unknownKind`, `emptyAction`, `invalidChapter`, `io`.
+
+## `draft_entry`
+
+Asks the agent for a one-line entry draft; nothing is signed until the user
+presses **Sign & add**.
+
+```ts
+draftEntry(chapterPath, kind, instruction, agent?, model?): Promise<AgentDraft>
+```
+
+`AgentDraft`: `{ decision, run, text }`. The drafting run itself is authorised
+by a signed decision and logged, but `text` only reaches the composer.
+
+Errors: `unknownKind`, `emptyTask`, `notSigned`, `badSignature`, `spawn`,
+`emptyDraft`, `logTampered`.
 
 ## `decide`
 
@@ -88,7 +116,7 @@ Errors: `unknownStatus`, `unknownDecision`, `invalidChapter`, `notFound`, `io`.
 ## `run_decision`
 
 Runs a signed decision's command inside its chapter and appends the result to
-`workbench.qmd`.
+`decisions.qmd`.
 
 ```ts
 runDecision(chapterPath, decisionId): Promise<RunRecord>
@@ -123,11 +151,11 @@ The decision must be `SIGNED` and its signature must verify. The agent is
 optional `parameters.model` is passed as `--model`. `task` overrides
 `parameters.task`, which overrides the decision's `action`.
 
-The six chapter documents are attached as one brief, the child runs with the
-chapter as cwd, and the run is appended to `workbench.qmd`.
+The chapter's prose documents are attached as one brief, the child runs with the
+chapter as cwd, and the run is appended to `decisions.qmd`.
 
-Errors: `notSigned`, `badSignature`, `agentNotAllowed`, `emptyTask`, `spawn`,
-`logTampered`, `io`.
+Errors: `notADecision`, `notSigned`, `badSignature`, `agentNotAllowed`,
+`emptyTask`, `spawn`, `logTampered`, `io`.
 
 ## `dispatch_agent`
 
@@ -155,7 +183,7 @@ agentInsert(chapterPath, stage, instruction, document, agent?, model?): Promise<
 `AgentInsert`: `{ decision, run, insertion }`. `document` is the stage text with
 `<!-- NUMTAC_INSERT -->` at the insertion point; the other five documents are
 added as context by the backend. The stage must be one of `instruct`, `results`,
-`draft`, `publish`, `present` — never `workbench`.
+`draft`, `publish`, `present` — never `decisions` or `dashboard`.
 
 The decision is signed and appended first. The agent runs without `--auto`, so it
 can only answer with text. The reply is cleaned and returned; the caller inserts
@@ -177,8 +205,8 @@ submitJob(chapterPath, decisionId): Promise<JobSubmission>
 `ssh <host> "cd <dir> && sbatch [-p …] [-t …] <script>"` and parses
 `Submitted batch job <id>`.
 
-Errors: `notSigned`, `badSignature`, `badParameters`, `sshFailed`,
-`unknownDecision`.
+Errors: `notADecision`, `notSigned`, `badSignature`, `badParameters`,
+`sshFailed`, `unknownDecision`.
 
 ## `check_provenance`
 
@@ -202,7 +230,7 @@ folders are refused.
 
 ## `list_decisions`
 
-Parses the `## Decision …` blocks of a chapter's `workbench.qmd`.
+Parses the `## Decision …` blocks of a chapter's `decisions.qmd`.
 
 ```ts
 listDecisions(chapterPath): Promise<Decision[]>
@@ -212,19 +240,6 @@ listDecisions(chapterPath): Promise<Decision[]>
 signedBy, signedAt, line, raw }`. `status` comes from the heading brackets and
 defaults to `UNMARKED`; unknown keys are ignored, so a malformed block never
 hides its neighbours.
-
-## `append_workbench_entry`
-
-Appends one entry at the very end of `workbench.qmd`; history is never rewritten.
-
-```ts
-appendWorkbenchEntry(chapterPath, markdown): Promise<AppendResult>
-```
-
-`AppendResult`: `{ bytesAppended, totalBytes, fingerprint, modifiedAtMs }`.
-The backend opens the file in append mode, then re-reads it and verifies that
-the previous bytes are still a prefix. Errors: `emptyEntry`, `invalidChapter`,
-`notFound`, `appendOnly`, `io`.
 
 ## `start_preview_server`
 

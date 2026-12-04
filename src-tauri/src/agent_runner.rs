@@ -3,7 +3,7 @@
 //! Instruction Set §6.5: the RUN button is only enabled for a signed decision,
 //! the signature is verified again before anything is spawned, the working
 //! directory is the chapter, only allow-listed executables may run, and every
-//! run is appended to `workbench.qmd` immediately.
+//! run is appended to `decisions.qmd` immediately.
 //!
 //! What this module does **not** do: it cannot stop an allow-listed interpreter
 //! from writing elsewhere on disk. Write confinement is a sandbox concern; the
@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 use crate::signing;
-use crate::workbench_log::{self, Decision};
+use crate::decision_log::{self, Decision};
 
 /// Executables a decision may invoke. Anything else is refused.
 pub const ALLOWED_COMMANDS: [&str; 6] = ["bash", "sh", "zsh", "python3", "Rscript", "quarto"];
@@ -61,6 +61,15 @@ pub fn run(chapter: &Path, decision: &Decision) -> AppResult<RunRecord> {
         .clone()
         .ok_or_else(|| AppError::new("unknownDecision", "decision has no id"))?;
 
+    if decision.kind != "decision" {
+        return Err(AppError::new(
+            "notADecision",
+            format!(
+                "{id} is a {}, and only decisions can run",
+                decision.kind
+            ),
+        ));
+    }
     if decision.status != "SIGNED" {
         return Err(AppError::new(
             "notSigned",
@@ -70,7 +79,7 @@ pub fn run(chapter: &Path, decision: &Decision) -> AppResult<RunRecord> {
             ),
         ));
     }
-    if !workbench_log::verify(decision) {
+    if !decision_log::verify(decision) {
         return Err(AppError::new(
             "badSignature",
             format!("the signature on decision {id} does not verify"),
@@ -197,7 +206,7 @@ pub fn run(chapter: &Path, decision: &Decision) -> AppResult<RunRecord> {
         block.push_str("\n~~~\n");
     }
 
-    workbench_log::append(&chapter, &block)?;
+    decision_log::append(&chapter, &block)?;
 
     Ok(RunRecord {
         decision_id: id,
@@ -283,13 +292,13 @@ mod tests {
     fn signed_decision(chapter: &Path, parameters: &str) -> Decision {
         with_test_key();
         std::fs::write(
-            chapter.join("workbench.qmd"),
+            chapter.join(fs_guard::DECISIONS_FILE),
             format!(
                 "# Workbench\n\n## Decision 2026-12-04T08:00:00Z [PROPOSED]\n- id: abc123\n- action: test\n- parameters: {parameters}\n"
             ),
         )
         .unwrap();
-        workbench_log::transition(chapter, "abc123", "SIGNED").unwrap()
+        decision_log::transition(chapter, "abc123", "SIGNED").unwrap()
     }
 
     #[test]
@@ -298,17 +307,35 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let chapter = chapter(tmp.path());
         std::fs::write(
-            chapter.join("workbench.qmd"),
+            chapter.join(fs_guard::DECISIONS_FILE),
             "## Decision 2026-12-04T08:00:00Z [SIGNED]\n- id: x\n- action: t\n- parameters: {\"command\":\"bash\"}\n",
         )
         .unwrap();
 
-        let decision = workbench_log::list_decisions(&chapter).unwrap().remove(0);
+        let decision = decision_log::list_decisions(&chapter).unwrap().remove(0);
         assert!(!decision.verified);
         assert_eq!(
             run(&chapter, &decision).unwrap_err().code,
             "badSignature"
         );
+    }
+
+    #[test]
+    fn refuses_a_signed_surprise() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        with_test_key();
+        let surprise = decision_log::sign_new(
+            &chapter,
+            "surprise",
+            "the inlet profile was flipped",
+            "{\"command\":\"bash\"}",
+        )
+        .unwrap();
+        assert!(surprise.verified);
+
+        let error = run(&chapter, &surprise).unwrap_err();
+        assert_eq!(error.code, "notADecision");
     }
 
     #[test]
@@ -332,7 +359,7 @@ mod tests {
         assert!(record.stdout.contains("hello from"));
         assert!(record.stdout.contains("chapter-01"));
 
-        let log = std::fs::read_to_string(chapter.join("workbench.qmd")).unwrap();
+        let log = std::fs::read_to_string(chapter.join(fs_guard::DECISIONS_FILE)).unwrap();
         assert!(log.contains("### Run"));
         assert!(log.contains("- decision: abc123"));
         assert!(log.contains("hello from"));
@@ -373,7 +400,7 @@ mod tests {
         assert!(record.timed_out);
         assert!(record.duration_ms < 4_000);
 
-        let log = std::fs::read_to_string(chapter.join("workbench.qmd")).unwrap();
+        let log = std::fs::read_to_string(chapter.join(fs_guard::DECISIONS_FILE)).unwrap();
         assert!(log.contains("[timeout]"));
     }
 

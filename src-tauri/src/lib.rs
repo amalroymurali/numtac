@@ -3,8 +3,8 @@
 //! Instruction Set §5 module map:
 //!   fs_guard       — closed chapter schema, stage-file reads (implemented)
 //!   chapter_index  — study discovery and validation (implemented)
-//!   preview_server — loopback HTTP server for plots/ (implemented)
-//!   workbench_log  — append-only decision log (implemented)
+//!   preview_server — loopback HTTP server for plots/ and dashboard.html (implemented)
+//!   decision_log   — append-only decision log (implemented)
 //!   provenance     — figure → plot → data validation (implemented)
 //!   ssh_bridge     — job submission stub (implemented)
 //!   agent_runner   — gated command subprocesses (implemented)
@@ -14,13 +14,13 @@
 pub mod agent_bridge;
 pub mod agent_runner;
 pub mod chapter_index;
+pub mod decision_log;
 pub mod error;
 pub mod fs_guard;
 pub mod preview_server;
+pub mod provenance;
 pub mod signing;
 pub mod ssh_bridge;
-pub mod provenance;
-pub mod workbench_log;
 
 mod commands;
 
@@ -40,12 +40,13 @@ pub fn run() {
             commands::list_plots,
             commands::check_provenance,
             commands::list_decisions,
-            commands::append_workbench_entry,
             commands::decide,
             commands::run_decision,
             commands::run_agent,
             commands::dispatch_agent,
             commands::agent_insert,
+            commands::add_entry,
+            commands::draft_entry,
             commands::submit_job,
             commands::initial_study,
             commands::app_info

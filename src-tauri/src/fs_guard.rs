@@ -1,8 +1,8 @@
 //! `fs_guard` — the single gate for filesystem access.
 //!
-//! Instruction Set §1.1: a chapter root may contain **exactly** six `.qmd`
-//! files and **exactly** three subdirectories. Anything else is a schema
-//! violation and the chapter must not be opened.
+//! A chapter root may contain **exactly** the seven stage `.qmd` files, the
+//! dashboard page, and **exactly** three subdirectories. Anything else is a
+//! schema violation and the chapter must not be opened.
 //!
 //! Phase 0 implements the read-side check only. Every mutating operation
 //! added in later phases must be routed through this module.
@@ -14,14 +14,16 @@ use serde::Serialize;
 
 use crate::error::{AppError, AppResult};
 
-/// The six files every chapter root must contain — and nothing else.
-pub const CHAPTER_FILES: [&str; 6] = [
+/// The eight files every chapter root must contain — and nothing else.
+pub const CHAPTER_FILES: [&str; 8] = [
     "instruct.qmd",
-    "workbench.qmd",
+    "decisions.qmd",
+    "scratchpad.qmd",
     "results.qmd",
     "draft.qmd",
     "publish.qmd",
     "present.qmd",
+    "dashboard.html",
 ];
 
 /// The three folders every chapter root must contain.
@@ -30,8 +32,11 @@ pub const CHAPTER_DIRS: [&str; 3] = ["code", "data", "plots"];
 /// Generated study-level output directory; never hand-edited.
 pub const SITE_DIR: &str = "_site";
 
-/// The append-only audit log; only [`crate::workbench_log`] may write it.
-pub const WORKBENCH_FILE: &str = "workbench.qmd";
+/// The append-only audit log; only [`crate::decision_log`] may write it.
+pub const DECISIONS_FILE: &str = "decisions.qmd";
+
+/// The dashboard page, served at `/dashboard/<chapter>`.
+pub const DASHBOARD_FILE: &str = "dashboard.html";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,7 +67,7 @@ impl Violation {
     }
 }
 
-/// True when `name` is one of the nine legal entries at a chapter root.
+/// True when `name` is one of the eleven legal entries at a chapter root.
 pub fn is_allowed_chapter_entry(name: &str) -> bool {
     CHAPTER_FILES.contains(&name) || CHAPTER_DIRS.contains(&name)
 }
@@ -160,7 +165,7 @@ pub fn validate_chapter_schema(chapter: &Path) -> Result<(), Vec<Violation>> {
                 name,
                 ViolationKind::UnexpectedEntry,
                 format!(
-                    "chapter roots are closed: {} is not one of the six files or three folders",
+                    "chapter roots are closed: {} is not one of the eight files or three folders",
                     describe_kind(*kind)
                 ),
             ));
@@ -174,22 +179,30 @@ pub fn validate_chapter_schema(chapter: &Path) -> Result<(), Vec<Violation>> {
     }
 }
 
-/// The six stage names, in canonical order (parallel to [`CHAPTER_FILES`]).
-pub const STAGES: [&str; 6] = [
+/// The seven text stages, in canonical order. `dashboard` is HTML and is not
+/// read through this path.
+pub const STAGES: [&str; 7] = [
     "instruct",
-    "workbench",
+    "decisions",
+    "scratchpad",
     "results",
     "draft",
     "publish",
     "present",
 ];
 
-/// Maps a stage name to its file name, e.g. `draft` → `draft.qmd`.
+/// Maps a text stage name to its file name, e.g. `draft` → `draft.qmd`.
 pub fn stage_file_name(stage: &str) -> Option<&'static str> {
-    STAGES
-        .iter()
-        .position(|candidate| *candidate == stage)
-        .map(|index| CHAPTER_FILES[index])
+    match stage {
+        "instruct" => Some("instruct.qmd"),
+        "decisions" => Some("decisions.qmd"),
+        "scratchpad" => Some("scratchpad.qmd"),
+        "results" => Some("results.qmd"),
+        "draft" => Some("draft.qmd"),
+        "publish" => Some("publish.qmd"),
+        "present" => Some("present.qmd"),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -205,7 +218,7 @@ pub struct StageFile {
     pub fingerprint: String,
 }
 
-/// Reads one of the six stage files of a chapter. Read-only.
+/// Reads one of the seven text stage files of a chapter. Read-only.
 ///
 /// The file name comes from the closed schema, never from caller input, so no
 /// traversal is possible. The chapter folder is canonicalised first and the
@@ -271,12 +284,12 @@ pub fn fingerprint(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
-/// Writes one of the six stage files, byte for byte.
+/// Writes one of the seven text stage files, byte for byte.
 ///
 /// Rules enforced here (Instruction Set §1, §7):
-///   * only the six schema file names can be written — no new entries, ever;
-///   * `workbench.qmd` is refused: it is append-only and owned by
-///     [`crate::workbench_log`];
+///   * only the seven text stage names can be written — no new entries, ever;
+///   * `decisions.qmd` is refused: it is append-only and owned by
+///     [`crate::decision_log`];
 ///   * the chapter must still match the closed schema;
 ///   * the caller must present the fingerprint it read, otherwise the save is
 ///     refused as a conflict (someone else edited the file);
@@ -293,10 +306,10 @@ pub fn save_stage_file(
     let file_name = stage_file_name(stage)
         .ok_or_else(|| AppError::new("unknownStage", format!("unknown stage: {stage}")))?;
 
-    if file_name == WORKBENCH_FILE {
+    if file_name == DECISIONS_FILE {
         return Err(AppError::new(
             "appendOnly",
-            "workbench.qmd is append-only; use append_workbench_entry instead of saving it",
+            "decisions.qmd is append-only; use add_entry instead of saving it",
         ));
     }
 
@@ -454,14 +467,14 @@ mod tests {
     fn reports_every_missing_file_and_folder() {
         let tmp = tempfile::tempdir().unwrap();
         let chapter = valid_chapter(tmp.path(), "chapter-01");
-        fs::remove_file(chapter.join("workbench.qmd")).unwrap();
+        fs::remove_file(chapter.join("decisions.qmd")).unwrap();
         fs::remove_dir(chapter.join("plots")).unwrap();
 
         let violations = validate_chapter_schema(&chapter).unwrap_err();
         assert_eq!(violations.len(), 2);
         assert!(violations
             .iter()
-            .any(|v| v.path == "workbench.qmd" && v.kind == ViolationKind::MissingFile));
+            .any(|v| v.path == "decisions.qmd" && v.kind == ViolationKind::MissingFile));
         assert!(violations
             .iter()
             .any(|v| v.path == "plots" && v.kind == ViolationKind::MissingDir));
@@ -486,7 +499,7 @@ mod tests {
     }
 
     #[test]
-    fn allows_only_the_nine_legal_names() {
+    fn allows_only_the_eleven_legal_names() {
         for name in CHAPTER_FILES.iter().chain(CHAPTER_DIRS.iter()) {
             assert!(is_allowed_chapter_entry(name), "{name} should be allowed");
         }
@@ -496,7 +509,7 @@ mod tests {
     }
 
     #[test]
-    fn stage_names_match_the_six_files() {
+    fn stage_names_match_the_seven_text_files() {
         for (index, stage) in STAGES.iter().enumerate() {
             assert_eq!(stage_file_name(stage), Some(CHAPTER_FILES[index]));
         }
@@ -590,15 +603,15 @@ mod tests {
     }
 
     #[test]
-    fn save_refuses_the_append_only_workbench_log() {
+    fn save_refuses_the_append_only_decisions_log() {
         let tmp = tempfile::tempdir().unwrap();
         let chapter = valid_chapter(tmp.path(), "chapter-01");
-        let file = read_stage_file(&chapter, "workbench").unwrap();
+        let file = read_stage_file(&chapter, "decisions").unwrap();
 
-        let error = save_stage_file(&chapter, "workbench", "rewritten\n", &file.fingerprint).unwrap_err();
+        let error = save_stage_file(&chapter, "decisions", "rewritten\n", &file.fingerprint).unwrap_err();
         assert_eq!(error.code, "appendOnly");
         assert_eq!(
-            fs::read_to_string(chapter.join("workbench.qmd")).unwrap(),
+            fs::read_to_string(chapter.join("decisions.qmd")).unwrap(),
             "# placeholder\n"
         );
     }

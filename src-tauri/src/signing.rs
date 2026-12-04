@@ -1,7 +1,7 @@
 //! `signing` — HMAC-SHA256 decision signatures with a machine-local secret.
 //!
 //! Instruction Set §2/§6: signatures are stored inside the decision block in
-//! `workbench.qmd`. The key never leaves the machine: it lives in
+//! `decisions.qmd`. The key never leaves the machine: it lives in
 //! `~/Library/Application Support/NumTacStudio/signing.key` with mode 0600 and
 //! is generated from `/dev/urandom` on first use.
 //!
@@ -100,6 +100,21 @@ pub fn canonical(
 ) -> String {
     format!(
         "numtacstudio/decision/v1\nid:{id}\naction:{action}\nparameters:{parameters}\nstatus:{status}\nsigned-by:{signed_by}\nsigned-at:{signed_at}\n"
+    )
+}
+
+/// Like [`canonical`], but also covers the block kind (`decision`/`surprise`).
+pub fn canonical_with_kind(
+    kind: &str,
+    id: &str,
+    action: &str,
+    parameters: &str,
+    status: &str,
+    signed_by: &str,
+    signed_at: &str,
+) -> String {
+    format!(
+        "numtacstudio/decision/v1\nkind:{kind}\nid:{id}\naction:{action}\nparameters:{parameters}\nstatus:{status}\nsigned-by:{signed_by}\nsigned-at:{signed_at}\n"
     )
 }
 

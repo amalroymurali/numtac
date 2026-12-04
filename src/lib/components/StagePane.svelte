@@ -1,9 +1,10 @@
 <script lang="ts">
   import type { Violation } from '../api'
   import { study } from '../study.svelte'
-  import InstructStage from './InstructStage.svelte'
+  import DashboardStage from './DashboardStage.svelte'
+  import DecisionsStage from './DecisionsStage.svelte'
+  import ProseStage from './ProseStage.svelte'
   import StageWorkspace from './StageWorkspace.svelte'
-  import WorkbenchStage from './WorkbenchStage.svelte'
 
   let chapter = $derived(study.selected)
   let violations = $derived(
@@ -24,9 +25,10 @@
     <div class="empty">
       <h2>Open a study root</h2>
       <p>
-        A study root contains <code>chapter-*</code> folders, each holding exactly six
-        <code>.qmd</code> files and the <code>code/</code>, <code>data/</code> and
-        <code>plots/</code> folders.
+        A study root contains <code>chapter-*</code> folders, each holding exactly
+        eight files — seven <code>.qmd</code> panels plus <code>dashboard.html</code>
+        — and the <code>code/</code>, <code>data/</code> and <code>plots/</code>
+        folders.
       </p>
       <p class="muted">Use <kbd>⌘O</kbd> or the button in the toolbar.</p>
     </div>
@@ -54,10 +56,12 @@
         {/each}
       </ul>
     </div>
-  {:else if study.stage === 'instruct'}
-    <InstructStage {chapter} />
-  {:else if study.stage === 'workbench'}
-    <WorkbenchStage {chapter} />
+  {:else if study.stage === 'instruct' || study.stage === 'scratchpad' || study.stage === 'results'}
+    <ProseStage {chapter} stage={study.stage} />
+  {:else if study.stage === 'decisions'}
+    <DecisionsStage {chapter} />
+  {:else if study.stage === 'dashboard'}
+    <DashboardStage {chapter} />
   {:else}
     <StageWorkspace {chapter} stage={study.stage} />
   {/if}

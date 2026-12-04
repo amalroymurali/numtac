@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from 'svelte'
   import { agentInsert, listPlots, type ChapterEntry, type PlotEntry } from '../api'
   import { docs } from '../docs.svelte'
+  import { startColumnDrag } from '../drag'
   import { describeError } from '../errors'
   import type { EditorHandle } from '../editor/handle'
   import {
@@ -10,16 +11,24 @@
     setPlotResolver,
     type MathTarget,
   } from '../editor/livePreview'
+  import type { Stage } from '../stages'
   import { study } from '../study.svelte'
+  import { ui } from '../ui.svelte'
   import MathEditor from './MathEditor.svelte'
+  import ProvenancePanel from './ProvenancePanel.svelte'
   import QmdEditor from './QmdEditor.svelte'
 
-  let { chapter }: { chapter: ChapterEntry } = $props()
+  let { chapter, stage }: { chapter: ChapterEntry; stage: Stage } = $props()
 
   const MARKER = '<!-- NUMTAC_INSERT -->'
 
-  let entry = $derived(docs.peek(chapter.id, 'instruct'))
+  let entry = $derived(docs.peek(chapter.id, stage))
   let handle = $state<EditorHandle | null>(null)
+  let splitEl = $state<HTMLDivElement>()
+
+  // Results is the only prose panel with a second surface: the provenance
+  // report. It shares the editor/preview divider with Draft and Publish.
+  let showProvenance = $derived(stage === 'results')
 
   let open = $state(false)
   let instruction = $state('')
@@ -43,7 +52,7 @@
   $effect(() => {
     const target = chapter
     untrack(() => {
-      void docs.load(target, 'instruct')
+      void docs.load(target, stage)
     })
   })
 
@@ -82,15 +91,15 @@
   }
 
   function save(): void {
-    void docs.save(chapter.id, 'instruct')
+    void docs.save(chapter.id, stage)
   }
 
   function reload(): void {
-    void docs.reload(chapter.id, 'instruct')
+    void docs.reload(chapter.id, stage)
   }
 
   function onEdit(text: string): void {
-    docs.setText(chapter.id, 'instruct', text)
+    docs.setText(chapter.id, stage, text)
   }
 
   function place(
@@ -302,7 +311,7 @@
     try {
       const result = await agentInsert(
         chapter.path,
-        'instruct',
+        stage,
         text,
         markCursor(buffer, at),
       )
@@ -310,8 +319,8 @@
       open = false
       instruction = ''
       notice = `Inserted ${result.insertion.length} characters from ${result.decision.id} — ⌘S to save`
-      // The decision and the snippet are already in the workbench log.
-      await docs.load(chapter, 'workbench', { force: true })
+      // The decision and the snippet are already in the decisions log.
+      await docs.load(chapter, 'decisions', { force: true })
     } catch (cause) {
       error = describeError(cause)
     } finally {
@@ -325,6 +334,24 @@
     if (event.key === 'Escape') {
       event.preventDefault()
       close()
+    }
+  }
+
+  function startSplitDrag(event: PointerEvent): void {
+    const rect = splitEl?.getBoundingClientRect()
+    if (!rect) return
+    startColumnDrag(event, (clientX) => {
+      ui.setSplitRatio((clientX - rect.left) / rect.width)
+    })
+  }
+
+  function onSplitKey(event: KeyboardEvent): void {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      ui.setSplitRatio(ui.splitRatio - 0.02)
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      ui.setSplitRatio(ui.splitRatio + 0.02)
     }
   }
 
@@ -360,7 +387,7 @@
 
 <div class="instruct">
   <div class="docbar">
-    <span class="file">instruct.qmd</span>
+    <span class="file">{stage}.qmd</span>
     <span class="mode" title="Markdown is styled in place; the cursor reveals its source">live markdown</span>
     {#if entry?.dirty}
       <span class="dirty" title="Unsaved changes">● unsaved</span>
@@ -423,22 +450,60 @@
   {/if}
 
   {#if !entry || entry.status === 'loading'}
-    <div class="state">Loading instruct.qmd…</div>
+    <div class="state">Loading {stage}.qmd…</div>
   {:else if entry.status === 'error'}
     <div class="state error">{entry.error}</div>
   {:else if entry.file}
-    <div class="surface">
-      <QmdEditor
-        bind:handle
-        text={entry.buffer}
-        docKey={entry.key}
-        revision={entry.revision}
-        mode="live"
-        onAgentKey={openAgent}
-        onMathKey={insertMath}
-        onChange={onEdit}
-      />
-    </div>
+    {#if showProvenance}
+      <div
+        class="split"
+        bind:this={splitEl}
+        style="grid-template-columns: {ui.splitRatio * 100}% 6px minmax(0, 1fr)"
+      >
+        <div class="pane editor">
+          <QmdEditor
+            bind:handle
+            text={entry.buffer}
+            docKey={entry.key}
+            revision={entry.revision}
+            mode="live"
+            onAgentKey={openAgent}
+            onMathKey={insertMath}
+            onChange={onEdit}
+          />
+        </div>
+        <!-- A splitter is an interactive separator; the ARIA pattern needs both. -->
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div
+          class="gutter"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize the editor and provenance"
+          tabindex="0"
+          title="Drag to resize · double-click to reset"
+          onpointerdown={startSplitDrag}
+          ondblclick={() => ui.resetSplit()}
+          onkeydown={onSplitKey}
+        ></div>
+        <div class="pane report">
+          <ProvenancePanel {chapter} />
+        </div>
+      </div>
+    {:else}
+      <div class="surface">
+        <QmdEditor
+          bind:handle
+          text={entry.buffer}
+          docKey={entry.key}
+          revision={entry.revision}
+          mode="live"
+          onAgentKey={openAgent}
+          onMathKey={insertMath}
+          onChange={onEdit}
+        />
+      </div>
+    {/if}
   {/if}
 </div>
 
@@ -499,7 +564,7 @@
     <div class="pop-head">
       <span class="spark" aria-hidden="true">✦</span>
       <span class="pop-title">Agent at the cursor</span>
-      <span class="meta">instruct.qmd</span>
+      <span class="meta">{stage}.qmd</span>
     </div>
 
     <textarea
@@ -837,6 +902,56 @@
   .surface {
     flex: 1;
     min-height: 0;
+  }
+
+  .split {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+  }
+
+  .pane {
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .pane.editor {
+    background: var(--panel-alt);
+    overflow: hidden;
+  }
+
+  .pane.report {
+    background: var(--panel);
+    overflow: hidden;
+  }
+
+  .gutter {
+    position: relative;
+    min-height: 0;
+    background: var(--panel);
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .gutter::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 1px;
+    transform: translateX(-50%);
+    background: var(--border);
+  }
+
+  .gutter:hover::before,
+  .gutter:focus-visible::before {
+    width: 2px;
+    background: var(--accent);
+  }
+
+  .gutter:focus-visible {
+    outline: none;
   }
 
   .state {

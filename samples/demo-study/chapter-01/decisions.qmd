@@ -138,3 +138,11 @@ Say the word if you want a follow-up brief to address either.
 - signature: 8b1ba0871a2a39186c1706bdcfe25eb8b22fb0b6a249abdc6c358b5b4ad6c0ee
 - signed-by: roymurali
 - signed-at: 2026-12-04T10:17:26Z
+
+## Surprise 2026-12-04T09:30:00Z [SIGNED]
+- kind: surprise
+- id: 9c4e2a11
+- action: The inlet profile was flipped in the first Re_tau = 395 attempt
+- parameters: {"severity": "high"}
+- signed-by: roymurali
+- signed-at: 2026-12-04T09:30:00Z

@@ -16,7 +16,7 @@ use crate::fs_guard::{self, StageFile};
 use crate::preview_server::{self, PlotEntry, PreviewInfo, PreviewServer};
 use crate::provenance::{self, ProvenanceReport};
 use crate::ssh_bridge::{self, JobSubmission};
-use crate::workbench_log::{self, AppendResult, Decision};
+use crate::decision_log::{self, Decision};
 
 /// Validates a study root and returns its chapter index.
 ///
@@ -26,7 +26,7 @@ pub fn open_study(path: String) -> AppResult<StudyIndex> {
     chapter_index::open_study(&path)
 }
 
-/// Reads one of the six stage files of a chapter. Read-only.
+/// Reads one of the seven text stage files of a chapter. Read-only.
 #[tauri::command]
 pub fn read_stage_file(chapter_path: String, stage: String) -> AppResult<StageFile> {
     fs_guard::read_stage_file(Path::new(&chapter_path), &stage)
@@ -41,9 +41,9 @@ pub struct SaveOutcome {
     pub provenance: Option<ProvenanceReport>,
 }
 
-/// Writes one of the six stage files byte for byte.
+/// Writes one of the seven text stage files byte for byte.
 ///
-/// Refuses `workbench.qmd` (append-only), a chapter that violates the closed
+/// Refuses `decisions.qmd` (append-only), a chapter that violates the closed
 /// schema, and a stale `expected_fingerprint` (the file changed on disk).
 #[tauri::command]
 pub fn save_stage_file(
@@ -74,10 +74,10 @@ pub fn check_provenance(chapter_path: String) -> AppResult<ProvenanceReport> {
     provenance::check(Path::new(&chapter_path))
 }
 
-/// Parses the decision blocks of a chapter's workbench log.
+/// Parses the decision and surprise blocks of a chapter.
 #[tauri::command]
 pub fn list_decisions(chapter_path: String) -> AppResult<Vec<Decision>> {
-    workbench_log::list_decisions(Path::new(&chapter_path))
+    decision_log::list_decisions(Path::new(&chapter_path))
 }
 
 /// Appends a signed status transition for a decision.
@@ -87,7 +87,7 @@ pub fn decide(
     decision_id: String,
     status: String,
 ) -> AppResult<Decision> {
-    workbench_log::transition(Path::new(&chapter_path), &decision_id, &status)
+    decision_log::transition(Path::new(&chapter_path), &decision_id, &status)
 }
 
 /// Runs a signed decision's command inside the chapter and logs the result.
@@ -102,7 +102,7 @@ pub fn run_decision(chapter_path: String, decision_id: String) -> AppResult<RunR
 
 /// Hands a signed decision to the local coding agent and logs every tool call.
 ///
-/// The agent receives the six chapter documents and works inside the chapter.
+/// The agent receives the chapter documents and works inside the chapter.
 #[tauri::command(async)]
 pub fn run_agent(
     chapter_path: String,
@@ -112,6 +112,80 @@ pub fn run_agent(
     let chapter = Path::new(&chapter_path);
     let decision = find_decision(chapter, &decision_id)?;
     agent_bridge::run(chapter, &decision, task)
+}
+
+/// Signs and appends a user-authored surprise or decision.
+#[tauri::command]
+pub fn add_entry(chapter_path: String, kind: String, text: String) -> AppResult<Decision> {
+    decision_log::sign_new(Path::new(&chapter_path), &kind, text.trim(), "{}")
+}
+
+/// Asks the agent for a one-line surprise/decision draft. Nothing is signed
+/// until the scientist presses Sign & add in the composer.
+#[tauri::command(async)]
+pub fn draft_entry(
+    chapter_path: String,
+    kind: String,
+    instruction: String,
+    agent: Option<String>,
+    model: Option<String>,
+) -> AppResult<AgentDraft> {
+    let chapter = Path::new(&chapter_path);
+    let kind = kind.trim().to_ascii_lowercase();
+    if kind != "surprise" && kind != "decision" {
+        return Err(AppError::new(
+            "unknownKind",
+            format!("a block is a decision or a surprise, not {kind:?}"),
+        ));
+    }
+    if instruction.trim().is_empty() {
+        return Err(AppError::new(
+            "emptyTask",
+            "write an instruction for the draft first",
+        ));
+    }
+
+    let agent = agent
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "opencode".to_string());
+    let model = model
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+
+    let parameters = serde_json::json!({
+        "agent": agent,
+        "model": model,
+        "mode": "draft",
+        "kind": kind,
+        "task": instruction.trim(),
+        "timeout_seconds": 300,
+    })
+    .to_string();
+
+    let action = format!("Draft a {kind}: {}", instruction.trim());
+    let decision = decision_log::sign_new(chapter, "decision", &action, &parameters)?;
+    let id = decision.id.clone().unwrap_or_default();
+
+    match agent_bridge::draft(chapter, &decision, &kind, &instruction) {
+        Ok((run, text)) => Ok(AgentDraft {
+            decision,
+            run,
+            text,
+        }),
+        Err(err) => Err(AppError::new(
+            err.code,
+            format!("decision {id} was signed, but the draft failed: {}", err.message),
+        )),
+    }
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDraft {
+    pub decision: Decision,
+    pub run: AgentRun,
+    pub text: String,
 }
 
 /// Asks the agent for a snippet at the cursor, without touching any file.
@@ -129,10 +203,10 @@ pub fn agent_insert(
 ) -> AppResult<AgentInsert> {
     let chapter = Path::new(&chapter_path);
 
-    if stage == "workbench" || !fs_guard::CHAPTER_FILES.contains(&format!("{stage}.qmd").as_str()) {
+    if stage == "decisions" || fs_guard::stage_file_name(&stage).is_none() {
         return Err(AppError::new(
             "badStage",
-            format!("cannot insert into {stage}.qmd; pick one of the five prose stages"),
+            format!("cannot insert into {stage}; pick one of the prose stages"),
         ));
     }
     if instruction.trim().is_empty() {
@@ -161,7 +235,7 @@ pub fn agent_insert(
     .to_string();
 
     let action = format!("Insert into {stage}: {}", instruction.trim());
-    let decision = workbench_log::sign_new(chapter, &action, &parameters)?;
+    let decision = decision_log::sign_new(chapter, "decision", &action, &parameters)?;
     let id = decision.id.clone().unwrap_or_default();
 
     match agent_bridge::insert(chapter, &decision, &stage, &document) {
@@ -221,7 +295,7 @@ pub fn dispatch_agent(
     })
     .to_string();
 
-    let decision = workbench_log::sign_new(chapter, task, &parameters)?;
+    let decision = decision_log::sign_new(chapter, "decision", task, &parameters)?;
     let id = decision.id.clone().unwrap_or_default();
 
     match agent_bridge::run(chapter, &decision, None) {
@@ -249,21 +323,12 @@ pub fn submit_job(chapter_path: String, decision_id: String) -> AppResult<JobSub
 }
 
 fn find_decision(chapter: &Path, decision_id: &str) -> AppResult<Decision> {
-    workbench_log::list_decisions(chapter)?
+    decision_log::list_decisions(chapter)?
         .into_iter()
         .find(|decision| decision.id.as_deref() == Some(decision_id))
         .ok_or_else(|| {
             AppError::new("unknownDecision", format!("no decision with id {decision_id}"))
         })
-}
-
-/// Appends one entry at the end of `workbench.qmd`; never rewrites history.
-#[tauri::command]
-pub fn append_workbench_entry(
-    chapter_path: String,
-    markdown: String,
-) -> AppResult<AppendResult> {
-    workbench_log::append(Path::new(&chapter_path), &markdown)
 }
 
 /// Starts the loopback plot server for a study root. Idempotent per root.

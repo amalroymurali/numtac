@@ -2,9 +2,9 @@
 //!
 //! Instruction Set §2/§6: agents run as restricted subprocesses, gated by a
 //! signed decision, with every tool call and result appended to
-//! `workbench.qmd`.
+//! `decisions.qmd`.
 //!
-//! The agent is `opencode run` in non-interactive JSON mode. It receives the six
+//! The agent is `opencode run` in non-interactive JSON mode. It receives the chapter's
 //! chapter documents as an attachment, runs with the chapter as its working
 //! directory, and its event stream is parsed into tool-call records.
 
@@ -17,9 +17,9 @@ use serde_json::Value;
 
 use crate::agent_runner::{read_capped, tool_path};
 use crate::error::{AppError, AppResult};
-use crate::fs_guard::{CHAPTER_FILES, WORKBENCH_FILE};
+use crate::fs_guard::{CHAPTER_FILES, DECISIONS_FILE};
 use crate::signing;
-use crate::workbench_log::{self, Decision};
+use crate::decision_log::{self, Decision};
 
 /// Local coding agents this bridge may start.
 pub const ALLOWED_AGENTS: [&str; 2] = ["opencode", "claude"];
@@ -31,6 +31,8 @@ const MAX_TOOL_LINES: usize = 40;
 const MAX_INSERT_LOG_CHARS: usize = 8000;
 /// A cursor insertion is a paragraph or two, not a chapter.
 const MAX_INSERT_CHARS: usize = 20_000;
+/// A decisions/surprises entry is a line, not a paragraph.
+const MAX_ENTRY_CHARS: usize = 240;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -221,6 +223,77 @@ pub fn insert(
     Ok((run, insertion))
 }
 
+/// Asks the agent for a one-line surprise or decision entry.
+///
+/// Runs without `--auto`: the drafting agent can only answer with text. The
+/// returned line is shown in the Decisions composer; nothing is signed until
+/// the scientist presses Sign & add.
+pub fn draft(
+    chapter: &Path,
+    decision: &Decision,
+    kind: &str,
+    instruction: &str,
+) -> AppResult<(AgentRun, String)> {
+    let (id, parameters) = authorise(decision)?;
+    let agent = allowed_agent(&parameters)?;
+    if kind != "surprise" && kind != "decision" {
+        return Err(AppError::new(
+            "unknownKind",
+            format!("a block is a decision or a surprise, not {kind:?}"),
+        ));
+    }
+
+    let chapter = canonical(&chapter)?;
+    let prompt = build_draft_prompt(&chapter, kind, instruction)?;
+    let spawned = execute(
+        &chapter,
+        &agent,
+        parameters.model.as_deref(),
+        &prompt,
+        &format!("numtac-agent-{id}-draft.md"),
+        false,
+        INSERT_TIMEOUT_SECONDS,
+    )?;
+
+    let entry = clean_entry(&spawned.parsed.text);
+    if entry.is_empty() {
+        return Err(AppError::new(
+            "emptyDraft",
+            format!("the agent returned no entry (exit {:?})", spawned.exit_code),
+        ));
+    }
+
+    let label = outcome_label(&spawned);
+    append_draft_log(
+        &chapter,
+        &id,
+        &agent,
+        parameters.model.as_deref(),
+        kind,
+        instruction,
+        &label,
+        &spawned,
+        &entry,
+    )?;
+
+    let run = AgentRun {
+        decision_id: id,
+        agent,
+        model: parameters.model,
+        task: instruction.to_string(),
+        exit_code: spawned.exit_code,
+        timed_out: spawned.timed_out,
+        duration_ms: spawned.duration_ms,
+        tool_calls: spawned.parsed.tool_calls,
+        output: spawned.parsed.text,
+        stderr: spawned.stderr,
+        cost: spawned.parsed.cost,
+        truncated: spawned.truncated,
+    };
+
+    Ok((run, entry))
+}
+
 fn authorise(decision: &Decision) -> AppResult<(String, AgentParameters)> {
     let id = decision
         .id
@@ -236,7 +309,7 @@ fn authorise(decision: &Decision) -> AppResult<(String, AgentParameters)> {
             ),
         ));
     }
-    if !workbench_log::verify(decision) {
+    if !decision_log::verify(decision) {
         return Err(AppError::new(
             "badSignature",
             format!("the signature on decision {id} does not verify"),
@@ -337,9 +410,9 @@ fn execute(
         .stderr(Stdio::piped());
 
     // The agent must never touch the audit log. Snapshot it before the run so a
-    // rewrite cannot hide behind our own append: `workbench_log::append` would
+    // rewrite cannot hide behind our own append: `decision_log::append` would
     // happily treat the agent's bytes as the new prefix.
-    let log_path = chapter.join(WORKBENCH_FILE);
+    let log_path = chapter.join(DECISIONS_FILE);
     let log_before = std::fs::read(&log_path).map_err(|err| {
         AppError::new("io", format!("cannot read {}: {err}", log_path.display()))
     })?;
@@ -388,7 +461,7 @@ fn execute(
             "logTampered",
             format!(
                 "the agent modified {} during the run; refusing to append. Restore the log from version control before running again.",
-                WORKBENCH_FILE
+                DECISIONS_FILE
             ),
         ));
     }
@@ -403,7 +476,7 @@ fn execute(
     })
 }
 
-/// The brief handed to the agent: the task, the six documents, the rules.
+/// The brief handed to the agent: the task, the prose documents, the rules.
 fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
     let mut prompt = String::new();
     prompt.push_str("# NumTacStudio chapter brief\n\n## Task\n\n");
@@ -411,6 +484,9 @@ fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
     prompt.push_str("\n\n## Chapter documents\n\n");
 
     for file in CHAPTER_FILES {
+        if file == "dashboard.html" {
+            continue;
+        }
         let path = chapter.join(file);
         let text = std::fs::read_to_string(&path).unwrap_or_else(|_| "(unreadable)".to_string());
         prompt.push_str(&format!("### {file}\n\n~~~markdown\n{}\n~~~\n\n", text.trim_end()));
@@ -422,7 +498,7 @@ fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
         "## Rules\n\n\
          - The working directory is this chapter. Work only inside `code/`, `data/` and `plots/`.\n\
          - To insert a figure, use `![caption](plots/<file>){#fig-<id>}` with a file from the plot list.\n\
-         - Never edit `workbench.qmd`: it is an append-only audit log and the application is its only writer.\n\
+         - Never edit `decisions.qmd`: it is an append-only audit log and the application is its only writer.\n\
          - Do not modify anything outside the chapter directory.\n\
          - When you are finished, reply with a short summary of what you changed and why.\n",
     );
@@ -450,7 +526,7 @@ fn build_insert_prompt(
 
     let target = format!("{stage}.qmd");
     for file in CHAPTER_FILES {
-        if file == target {
+        if file == target || file == "dashboard.html" {
             continue;
         }
         let text = std::fs::read_to_string(chapter.join(file))
@@ -495,6 +571,82 @@ fn append_plot_inventory(prompt: &mut String, chapter: &Path) {
         prompt.push_str(&format!("- `plots/{name}`\n"));
     }
     prompt.push('\n');
+}
+
+/// The brief for a one-line surprise/decision entry.
+fn build_draft_prompt(chapter: &Path, kind: &str, instruction: &str) -> AppResult<String> {
+    let mut prompt = String::new();
+    prompt.push_str("# NumTacStudio entry draft\n\n## Kind\n\n");
+    prompt.push_str(kind);
+    prompt.push_str("\n\n## Instruction\n\n");
+    prompt.push_str(instruction.trim());
+    prompt.push_str("\n\n## Chapter documents\n\n");
+
+    for file in CHAPTER_FILES {
+        if file == "dashboard.html" {
+            continue;
+        }
+        let text = std::fs::read_to_string(chapter.join(file))
+            .unwrap_or_else(|_| "(unreadable)".to_string());
+        prompt.push_str(&format!("### {file}\n\n~~~markdown\n{}\n~~~\n\n", text.trim_end()));
+    }
+
+    append_plot_inventory(&mut prompt, chapter);
+
+    prompt.push_str(
+        "## Rules\n\n\
+         - Reply with ONE line, at most 240 characters.\n\
+         - No Markdown, no quotes, no commentary before or after.\n\
+         - A surprise is an unexpected observation; a decision is a choice and its reason.\n\
+         - Never invent numerical results or citations.\n",
+    );
+
+    Ok(prompt)
+}
+
+/// Collapses an answer to one line and strips wrapping quotes.
+fn clean_entry(text: &str) -> String {
+    let flat = text
+        .replace(['\n', '\r'], " ")
+        .trim()
+        .trim_matches(|character| character == '"' || character == '\'' || character == '`')
+        .trim()
+        .to_string();
+    if flat.chars().count() > MAX_ENTRY_CHARS {
+        let mut short: String = flat.chars().take(MAX_ENTRY_CHARS).collect();
+        short.push('…');
+        short
+    } else {
+        flat
+    }
+}
+
+/// Records the drafted entry, even though it only reaches the log if signed.
+#[allow(clippy::too_many_arguments)]
+fn append_draft_log(
+    chapter: &Path,
+    decision_id: &str,
+    agent: &str,
+    model: Option<&str>,
+    kind: &str,
+    instruction: &str,
+    label: &str,
+    spawned: &Spawned,
+    entry: &str,
+) -> AppResult<()> {
+    let block = format!(
+        "### Agent {} [draft {kind} {label}]\n- decision: {decision_id}\n- agent: {agent}\n- model: {}\n- kind: {kind}\n- instruction: {}\n- exit-code: {}\n- duration-ms: {}\n\n#### Draft\n\n~~~text\n{entry}\n~~~\n",
+        signing::now_iso8601(),
+        model.unwrap_or("default"),
+        one_line(instruction, 200),
+        spawned
+            .exit_code
+            .map(|code| code.to_string())
+            .unwrap_or_else(|| "none".to_string()),
+        spawned.duration_ms,
+    );
+
+    decision_log::append(chapter, &block).map(|_| ())
 }
 
 /// Removes a fence that wraps the whole answer and any echoed marker.
@@ -696,7 +848,7 @@ fn append_log(
         block.push_str("\n~~~\n");
     }
 
-    workbench_log::append(chapter, &block).map(|_| ())
+    decision_log::append(chapter, &block).map(|_| ())
 }
 
 /// Records the snippet the agent drafted, even if the scientist edits it after.
@@ -738,7 +890,7 @@ fn append_insert_log(
     }
     block.push_str("\n~~~\n");
 
-    workbench_log::append(chapter, &block).map(|_| ())
+    decision_log::append(chapter, &block).map(|_| ())
 }
 
 #[cfg(test)]
@@ -828,9 +980,14 @@ mod tests {
         let prompt = build_prompt(&chapter, "Summarise the chapter").unwrap();
         assert!(prompt.contains("Summarise the chapter"));
         for file in crate::fs_guard::CHAPTER_FILES {
+            if file == "dashboard.html" {
+                // The dashboard is HTML, not part of the prose brief.
+                assert!(!prompt.contains("content of dashboard.html"));
+                continue;
+            }
             assert!(prompt.contains(file), "missing {file}");
             assert!(prompt.contains(&format!("content of {file}")));
         }
-        assert!(prompt.contains("Never edit `workbench.qmd`"));
+        assert!(prompt.contains("Never edit `decisions.qmd`"));
     }
 }

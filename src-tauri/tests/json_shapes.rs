@@ -2,7 +2,7 @@
 //! part of the contract. `src/lib/api.ts` mirrors it.
 
 use numtacstudio_lib::fs_guard::StageFile;
-use numtacstudio_lib::workbench_log::{AppendResult, Decision};
+use numtacstudio_lib::decision_log::{AppendResult, Decision};
 
 #[test]
 fn stage_file_uses_camel_case_keys() {
@@ -25,6 +25,7 @@ fn stage_file_uses_camel_case_keys() {
 #[test]
 fn decision_uses_camel_case_keys() {
     let decision = Decision {
+        kind: "decision".into(),
         id: Some("4f6c".into()),
         heading: "## Decision 2026-12-03T10:15:00Z [SIGNED]".into(),
         timestamp: Some("2026-12-03T10:15:00Z".into()),
@@ -49,6 +50,7 @@ fn decision_uses_camel_case_keys() {
         "action",
         "signature",
         "signedBy",
+        "kind",
         "signedAt",
         "line",
         "raw",

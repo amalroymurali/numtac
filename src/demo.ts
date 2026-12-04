@@ -35,8 +35,11 @@ import instruct01 from '../samples/demo-study/chapter-01/instruct.qmd?raw'
 import present01 from '../samples/demo-study/chapter-01/present.qmd?raw'
 import publish01 from '../samples/demo-study/chapter-01/publish.qmd?raw'
 import results01 from '../samples/demo-study/chapter-01/results.qmd?raw'
-import workbench01 from '../samples/demo-study/chapter-01/workbench.qmd?raw'
+import decisions01 from '../samples/demo-study/chapter-01/decisions.qmd?raw'
+import scratchpad01 from '../samples/demo-study/chapter-01/scratchpad.qmd?raw'
 import instruct02 from '../samples/demo-study/chapter-02/instruct.qmd?raw'
+import decisions02 from '../samples/demo-study/chapter-02/decisions.qmd?raw'
+import scratchpad02 from '../samples/demo-study/chapter-02/scratchpad.qmd?raw'
 
 const index = fixture as unknown as StudyIndex
 
@@ -53,12 +56,15 @@ function fail(code: string, message: string): never {
 
 const sources: Record<string, string> = {
   'chapter-01::instruct': instruct01,
-  'chapter-01::workbench': workbench01,
+  'chapter-01::decisions': decisions01,
+  'chapter-01::scratchpad': scratchpad01,
   'chapter-01::results': results01,
   'chapter-01::draft': draft01,
   'chapter-01::publish': publish01,
   'chapter-01::present': present01,
   'chapter-02::instruct': instruct02,
+  'chapter-02::decisions': decisions02,
+  'chapter-02::scratchpad': scratchpad02,
 }
 
 const files = new Map<string, StageFile>()
@@ -84,7 +90,7 @@ function nextFingerprint(): string {
 const decisionsState = structuredClone(decisionsFixture) as Decision[]
 
 function appendWorkbenchBlock(block: string): void {
-  const key = 'chapter-01::workbench'
+  const key = 'chapter-01::decisions'
   const file = files.get(key)
   if (!file) return
   const separator = file.text === ''
@@ -161,8 +167,9 @@ function demoStamp(): string {
         decision.verified = true
         decision.historyCount += 1
         decision.signature = `demo-${decision.historyCount}`
+        const heading = decision.kind === 'surprise' ? 'Surprise' : 'Decision'
         appendWorkbenchBlock(
-          `## Decision ${demoStamp()} [${decision.status}]\n- id: ${decision.id}\n- action: ${decision.action ?? ''}\n- parameters: ${decision.parameters ?? '{}'}\n- signature: demo-${decision.historyCount}\n- signed-by: demo\n- signed-at: ${demoStamp()}`,
+          `## ${heading} ${demoStamp()} [${decision.status}]\n- kind: ${decision.kind}\n- id: ${decision.id}\n- action: ${decision.action ?? ''}\n- parameters: ${decision.parameters ?? '{}'}\n- signature: demo-${decision.historyCount}\n- signed-by: demo\n- signed-at: ${demoStamp()}`,
         )
         return { ...decision }
       }
@@ -212,6 +219,7 @@ function demoStamp(): string {
         })
 
         const decision: Decision = {
+          kind: 'decision',
           id,
           heading: `## Decision ${stamp} [SIGNED]`,
           timestamp: stamp,
@@ -278,6 +286,7 @@ function demoStamp(): string {
         })
 
         const decision: Decision = {
+          kind: 'decision',
           id,
           heading: `## Decision ${stamp} [SIGNED]`,
           timestamp: stamp,
@@ -334,7 +343,7 @@ function demoStamp(): string {
           durationMs: 18400,
           toolCalls,
           output:
-            'I read the brief and the six documents. results.qmd already cites data/Re180.prof and plots/velocity-profile.html. I added a draft paragraph to draft.qmd that compares the computed profile with Moser et al. (1999) and kept the existing captions intact. Nothing outside the chapter was touched.',
+            'I read the brief and the chapter documents. results.qmd already cites data/Re180.prof and plots/velocity-profile.html. I added a draft paragraph to draft.qmd that compares the computed profile with Moser et al. (1999) and kept the existing captions intact. Nothing outside the chapter was touched.',
           stderr: '',
           cost: 0.0412,
           truncated: false,
@@ -370,37 +379,87 @@ function demoStamp(): string {
         return provenanceFixture
       }
 
-      case 'append_workbench_entry': {
-        const key = 'chapter-01::workbench'
-        const file = files.get(key)
-        if (!file) fail('notFound', 'the demo backend has no workbench fixture')
-
-        const body = String(args.markdown).trim()
-        if (!body) fail('emptyEntry', 'nothing to append')
-
-        const separator = file.text === ''
-          ? ''
-          : file.text.endsWith('\n\n')
-            ? ''
-            : file.text.endsWith('\n')
-              ? '\n'
-              : '\n\n'
-        const payload = `${separator}${body}\n`
-        const text = file.text + payload
-        const saved: StageFile = {
-          ...file,
-          text,
-          bytes: byteLength(text),
-          modifiedAtMs: Date.now(),
-          fingerprint: nextFingerprint(),
+      case 'add_entry': {
+        const kind = String(args.kind ?? 'surprise')
+        if (kind !== 'surprise' && kind !== 'decision') {
+          fail('unknownKind', `a block is a decision or a surprise, not ${kind}`)
         }
-        files.set(key, saved)
+        const text = String(args.text ?? '').trim()
+        if (!text) fail('emptyAction', 'a decision needs an action')
 
+        const id = Math.random().toString(16).slice(2, 10)
+        const stamp = demoStamp()
+        const decision: Decision = {
+          kind: kind as 'surprise' | 'decision',
+          id,
+          heading: `## ${kind === 'surprise' ? 'Surprise' : 'Decision'} ${stamp} [SIGNED]`,
+          timestamp: stamp,
+          status: 'SIGNED',
+          action: text,
+          parameters: '{}',
+          signature: `demo-${id}`,
+          signedBy: 'demo',
+          signedAt: stamp,
+          line: 0,
+          raw: '',
+          verified: true,
+          historyCount: 1,
+        }
+        decisionsState.push(decision)
+        appendWorkbenchBlock(
+          `## ${kind === 'surprise' ? 'Surprise' : 'Decision'} ${stamp} [SIGNED]\n- kind: ${kind}\n- id: ${id}\n- action: ${text}\n- parameters: {}\n- signature: demo-${id}\n- signed-by: demo\n- signed-at: ${stamp}`,
+        )
+        return { ...decision }
+      }
+
+      case 'draft_entry': {
+        await new Promise((resolve) => setTimeout(resolve, 1100))
+
+        const kind = String(args.kind ?? 'surprise')
+        const instruction = String(args.instruction ?? '').trim()
+        const id = Math.random().toString(16).slice(2, 10)
+        const stamp = demoStamp()
+        const text = kind === 'surprise'
+          ? 'The first Re_tau = 395 attempt showed an inverted inlet profile; the M2 mesh is the likely cause.'
+          : 'Rerun Re_tau = 395 on M2 before touching the domain length; the mesh fix is cheaper to test.'
+
+        const decision: Decision = {
+          kind: 'decision',
+          id,
+          heading: `## Decision ${stamp} [SIGNED]`,
+          timestamp: stamp,
+          status: 'SIGNED',
+          action: `Draft a ${kind}: ${instruction}`,
+          parameters: JSON.stringify({ agent: 'opencode', mode: 'draft', kind, task: instruction }),
+          signature: `demo-${id}`,
+          signedBy: 'demo',
+          signedAt: stamp,
+          line: 0,
+          raw: '',
+          verified: true,
+          historyCount: 1,
+        }
+        decisionsState.push(decision)
+        appendWorkbenchBlock(
+          `## Decision ${stamp} [SIGNED]\n- kind: decision\n- id: ${id}\n- action: ${decision.action}\n- parameters: ${decision.parameters}\n- signature: demo-${id}\n- signed-by: demo\n- signed-at: ${stamp}\n\n### Agent ${stamp} [draft ${kind} ok]\n- decision: ${id}\n- kind: ${kind}\n- instruction: ${instruction}\n\n#### Draft\n\n~~~text\n${text}\n~~~`,
+        )
         return {
-          bytesAppended: payload.length,
-          totalBytes: text.length,
-          fingerprint: saved.fingerprint,
-          modifiedAtMs: saved.modifiedAtMs,
+          decision: { ...decision },
+          run: {
+            decisionId: id,
+            agent: 'opencode',
+            model: null,
+            task: instruction,
+            exitCode: 0,
+            timedOut: false,
+            durationMs: 11000,
+            toolCalls: [],
+            output: text,
+            stderr: '',
+            cost: 0.006,
+            truncated: false,
+          },
+          text,
         }
       }
 

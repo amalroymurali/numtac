@@ -2,7 +2,7 @@
 //! one against the closed schema enforced by [`crate::fs_guard`].
 //!
 //! Discovery is deliberately strict: a folder that does not match the
-//! six-files + three-folders layout is still listed, but as *invalid* with the
+//! eight-files + three-folders layout is still listed, but as *invalid* with the
 //! full list of violations. It is never silently ignored, so a drifted study
 //! cannot hide from the scientist.
 

@@ -57,6 +57,101 @@ await send('Page.enable')
 await send('Runtime.enable')
 await sleep(1500)
 
+if (process.env.QA_STAGE) {
+  const label = process.env.QA_STAGE
+  await evaluate(`[...document.querySelectorAll('.tabs button')].find((b) => b.innerText === ${JSON.stringify(label)})?.click()`)
+  await sleep(1400)
+
+  const shot = await send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(out, Buffer.from(shot.data, 'base64'))
+  console.log(`stage: ${label}`)
+  console.log(`screenshot: ${out}`)
+  socket.close()
+  process.exit(0)
+}
+
+if (process.env.QA_PANELS === '1') {
+  const state = {}
+
+  state.tabs = await evaluate(`JSON.stringify(
+    [...document.querySelectorAll('.tabs button')].map((el) => el.innerText)
+  )`)
+  state.initial = await evaluate(`JSON.stringify({
+    groups: [...document.querySelectorAll('.group-head h4')].map((el) => el.innerText),
+    surpriseRows: document.querySelectorAll('.group:nth-child(1) tbody tr').length,
+    decisionRows: document.querySelectorAll('.group:nth-child(2) tbody tr').length,
+    composerKind: document.querySelector('.kind button.active')?.innerText,
+    signDisabled: [...document.querySelectorAll('.composer .primary')][0]?.disabled,
+    logHasSurprise: (document.querySelector('.log-body')?.innerText ?? '').includes('Surprise'),
+  })`)
+
+  await evaluate(`(() => {
+    const el = document.querySelector('.composer textarea')
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    setter.call(el, 'The wall-clock drift on M2 was larger than the reported error bar.')
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await sleep(250)
+  state.ready = await evaluate(`JSON.stringify({
+    signDisabled: [...document.querySelectorAll('.composer .primary')][0]?.disabled,
+  })`)
+
+  await evaluate("document.querySelector('.composer .primary')?.click()")
+  await sleep(900)
+  state.added = await evaluate(`JSON.stringify({
+    surpriseRows: document.querySelectorAll('.group:nth-child(1) tbody tr').length,
+    notice: document.querySelector('.composer .ok-text')?.innerText ?? null,
+    logHasDrift: (document.querySelector('.log-body')?.innerText ?? '').includes('wall-clock drift'),
+  })`)
+
+  await evaluate("[...document.querySelectorAll('.composer .ghost')].find((b) => b.innerText.includes('Ask agent'))?.click()")
+  await sleep(1700)
+  state.drafted = await evaluate(`JSON.stringify({
+    text: document.querySelector('.composer textarea')?.value,
+    notice: document.querySelector('.composer .ok-text')?.innerText ?? null,
+  })`)
+
+  const shot = await send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(out, Buffer.from(shot.data, 'base64'))
+
+  const clickTab = async (label) => {
+    await evaluate(`[...document.querySelectorAll('.tabs button')].find((b) => b.innerText === ${JSON.stringify(label)})?.click()`)
+    await sleep(900)
+  }
+
+  await clickTab('ScratchPad')
+  state.scratchpad = await evaluate(`JSON.stringify({
+    file: document.querySelector('.docbar .file')?.innerText,
+    editor: Boolean(document.querySelector('.cm-editor')),
+    live: Boolean(document.querySelector('.cm-lp-h2')),
+  })`)
+
+  await clickTab('Dashboard')
+  state.dashboard = await evaluate(`JSON.stringify({
+    src: document.querySelector('.dashboard iframe')?.getAttribute('src'),
+    title: (() => { try { return document.querySelector('.dashboard iframe')?.contentDocument?.title ?? null } catch { return null } })(),
+    hasPlot: (() => { try { return Boolean(document.querySelector('.dashboard iframe')?.contentDocument?.querySelector('iframe')) } catch { return false } })(),
+  })`)
+
+  await clickTab('Results')
+  state.results = await evaluate(`JSON.stringify({
+    file: document.querySelector('.docbar .file')?.innerText,
+    live: Boolean(document.querySelector('.cm-editor')),
+    provenance: Boolean(document.querySelector('.pane.report .provenance')),
+    figures: document.querySelectorAll('.pane.report .figures > li').length,
+  })`)
+
+  await clickTab('Draft')
+  state.draft = await evaluate(`JSON.stringify({
+    split: Boolean(document.querySelector('.split')),
+    preview: Boolean(document.querySelector('.qmd-body')),
+  })`)
+
+  console.log(JSON.stringify(state, null, 1))
+  socket.close()
+  process.exit(0)
+}
+
 if (process.env.QA_SETTINGS === '1') {
   const state = {}
 
@@ -408,7 +503,7 @@ if (process.env.QA_INSTRUCT === '1') {
   writeFileSync(out, Buffer.from(shot.data, 'base64'))
   console.log(JSON.stringify(state, null, 1))
 
-  // The signed decision and the insert block must be in the workbench log.
+  // The signed decision and the insert block must be in the decisions log.
   await evaluate("[...document.querySelectorAll('button')].find((b) => b.innerText === 'Workbench')?.click()")
   await sleep(1200)
   state.log = await evaluate(`JSON.stringify({
@@ -469,7 +564,7 @@ if (process.env.QA_AGENT === '1') {
   writeFileSync(out, Buffer.from(shot.data, 'base64'))
   console.log(JSON.stringify(state, null, 1))
 
-  await evaluate("[...document.querySelectorAll('button')].find((b) => b.innerText === 'Open workbench log')?.click()")
+  await evaluate("[...document.querySelectorAll('button')].find((b) => b.innerText === 'Open decisions log')?.click()")
   await sleep(900)
   state.log = await evaluate(`JSON.stringify({
     stage: document.querySelector('.file')?.innerText,
@@ -542,36 +637,6 @@ if (process.env.QA_FIX === '1') {
     dirty: Boolean(document.querySelector('.dirty')),
     docbar: document.querySelector('.docbar')?.innerText.replace(/\\s+/g, ' ').trim(),
     bufferHasFix: (document.querySelector('.cm-content')?.innerText ?? '').includes('data: \\\`data/re180-profile.csv\\\`'),
-  })`)
-  console.log(state)
-
-  const shot = await send('Page.captureScreenshot', { format: 'png' })
-  writeFileSync(out, Buffer.from(shot.data, 'base64'))
-  console.log(`screenshot: ${out}`)
-  socket.close()
-  process.exit(0)
-}
-
-if (process.env.QA_APPEND === '1') {
-  const note = process.argv[3] ?? 'QA appended note'
-  const filled = await evaluate(`(() => {
-    const area = document.querySelector('textarea')
-    if (!area) return 'no textarea'
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
-    setter.call(area, ${JSON.stringify(note)})
-    area.dispatchEvent(new Event('input', { bubbles: true }))
-    return 'filled'
-  })()`)
-  await sleep(300)
-  await evaluate("document.querySelector('.append-actions .primary')?.click()")
-  await sleep(1200)
-
-  const state = await evaluate(`JSON.stringify({
-    filled: ${JSON.stringify(filled)},
-    decisions: document.querySelectorAll('tbody tr').length,
-    logHasNote: (document.querySelector('.log-body')?.innerText ?? '').includes(${JSON.stringify(note)}),
-    appendError: document.querySelector('.error-text')?.innerText ?? null,
-    logBytes: document.querySelector('.log .meta')?.innerText ?? null,
   })`)
   console.log(state)
 
