@@ -11,8 +11,9 @@
 //! ## Surprise 2026-12-04T10:00:00Z [SIGNED]
 //! ```
 //!
-//! Surprises are observations worth remembering; decisions are choices. Both
-//! carry an HMAC signature and are signed by the scientist.
+//! Surprises are observations worth remembering; decisions are choices. A new
+//! entry starts as an unsigned `PROPOSED` block; `transition` appends a signed
+//! status block, and only signed blocks can reach an agent.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;

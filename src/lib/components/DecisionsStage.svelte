@@ -53,6 +53,8 @@
   let composeNotice = $state<string | null>(null)
   let agentOpen = $state(false)
 
+  let locked = $derived(busy !== null || executing || composing || drafting)
+
   let entry = $derived(docs.peek(chapter.id, 'decisions'))
 
   let groups = $derived([
@@ -211,7 +213,7 @@
   }
 
   async function act(decision: Decision, status: string): Promise<void> {
-    if (!decision.id || busy || executing) return
+    if (!decision.id || locked) return
 
     busy = decision.id
     actionError = null
@@ -231,7 +233,7 @@
   }
 
   async function run(): Promise<void> {
-    if (!selected?.id || busy || executing) return
+    if (!selected?.id || locked) return
 
     busy = selected.id
     actionError = null
@@ -249,7 +251,7 @@
   }
 
   async function submit(): Promise<void> {
-    if (!selected?.id || busy || executing) return
+    if (!selected?.id || locked) return
 
     busy = selected.id
     actionError = null
@@ -266,7 +268,7 @@
   }
 
   async function executeQueue(): Promise<void> {
-    if (executing || busy) return
+    if (locked) return
 
     const ids = queue
       .map((item) => item.id)
@@ -312,7 +314,7 @@
 
   async function add(): Promise<void> {
     const text = entryText.trim()
-    if (!text || composing || executing) return
+    if (!text || locked) return
 
     composing = true
     composeError = null
@@ -331,7 +333,7 @@
   }
 
   async function draft(): Promise<void> {
-    if (drafting || composing || executing) return
+    if (locked) return
 
     drafting = true
     composeError = null
@@ -368,28 +370,28 @@
       <button
         type="button"
         class="execute"
-        disabled={queue.length === 0 || busy !== null || executing}
+        disabled={queue.length === 0 || locked}
         title="Run every signed, unexecuted build decision with the LLM"
         onclick={executeQueue}
       >{executing ? 'EXECUTING' : `EXECUTE ${queue.length}`}</button>
       <button
         type="button"
         class="ghost"
-        disabled={!canRun || busy !== null || executing}
+        disabled={!canRun || locked}
         title={runHint}
         onclick={run}
       >Run cmd</button>
       <button
         type="button"
         class="ghost"
-        disabled={!canSubmit || busy !== null || executing}
+        disabled={!canSubmit || locked}
         title="Submit this decision's script over SSH"
         onclick={submit}
       >Submit</button>
       <button
         type="button"
         class="ghost build"
-        disabled={busy !== null || executing}
+        disabled={locked}
         title="Run the build agent under a signed decision (writes code/, data/, plots/)"
         onclick={() => (agentOpen = true)}
       ><span class="spark" aria-hidden="true">✦</span> Build…</button>
@@ -490,7 +492,7 @@
                           {#each group.actions as action (action.status)}
                             <button
                               type="button"
-                              disabled={busy === item.id || executing || item.status === action.status}
+                              disabled={locked || item.status === action.status}
                               title="{action.label} {item.id ?? ''}"
                               onclick={() => act(item, action.status)}
                             >{action.label}</button>
@@ -541,7 +543,7 @@
           ? 'An unexpected observation, e.g. the inlet profile was flipped in the first 395 attempt…'
           : 'A choice and its reason, e.g. rerun Re_tau = 395 on M2 before touching the domain length…'}
         spellcheck="false"
-        disabled={composing || drafting || executing}
+        disabled={locked}
       ></textarea>
 
       <div class="composer-actions">
@@ -554,14 +556,14 @@
         <button
           type="button"
           class="ghost"
-          disabled={composing || drafting || executing}
+          disabled={locked}
           title="Ask the agent for a one-line draft; nothing is signed until you add and sign it"
           onclick={draft}
         >{drafting ? 'Drafting…' : '✦ Ask agent'}</button>
         <button
           type="button"
           class="primary"
-          disabled={!entryText.trim() || composing || drafting || executing}
+          disabled={!entryText.trim() || locked}
           onclick={add}
         >{composing ? 'Adding…' : 'Add proposal'}</button>
       </div>
