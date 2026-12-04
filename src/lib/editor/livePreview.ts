@@ -6,21 +6,40 @@
 // its raw source, so the buffer stays plain Markdown and every save is still
 // byte-identical to what the editor holds.
 //
+// Maths is the exception: it is *always* rendered, on the active line too.
+// Clicking an equation opens the math editor (see `MathWidget`), the way the
+// Quarto visual editor treats an equation as a node rather than as source.
+//
 // This is deliberately not a WYSIWYG document model: there is one CodeMirror
 // state, one text buffer, no hidden representation.
 
+import { Prec, StateField, type EditorState } from '@codemirror/state'
 import katex from 'katex'
 import {
   Decoration,
   EditorView,
-  ViewPlugin,
   WidgetType,
+  keymap,
   type DecorationSet,
-  type ViewUpdate,
 } from '@codemirror/view'
-import type { EditorState } from '@codemirror/state'
 
 const hidden = Decoration.replace({})
+
+export interface MathTarget {
+  from: number
+  to: number
+  tex: string
+  display: boolean
+  /** True when the source was a `$$` block spread over several lines. */
+  multiline: boolean
+}
+
+let mathHandler: ((target: MathTarget) => void) | null = null
+
+/** The editor registers one handler; every math widget calls it on click. */
+export function setMathHandler(handler: ((target: MathTarget) => void) | null): void {
+  mathHandler = handler
+}
 
 class BulletWidget extends WidgetType {
   eq(other: WidgetType): boolean {
@@ -39,31 +58,57 @@ const bullet = Decoration.replace({ widget: new BulletWidget() })
 
 class MathWidget extends WidgetType {
   constructor(
+    readonly from: number,
+    readonly to: number,
     readonly tex: string,
     readonly display: boolean,
+    readonly multiline: boolean,
   ) {
     super()
   }
 
   eq(other: WidgetType): boolean {
-    return other instanceof MathWidget && other.tex === this.tex && other.display === this.display
+    return (
+      other instanceof MathWidget &&
+      other.from === this.from &&
+      other.to === this.to &&
+      other.tex === this.tex &&
+      other.display === this.display &&
+      other.multiline === this.multiline
+    )
   }
 
   toDOM(): HTMLElement {
     const node = document.createElement(this.display ? 'div' : 'span')
     node.className = this.display ? 'cm-lp-math-block' : 'cm-lp-math'
+    node.title = 'Click to edit this equation'
+    node.setAttribute('aria-label', `Equation: ${this.tex}`)
     node.innerHTML = katex.renderToString(this.tex, {
       displayMode: this.display,
       throwOnError: false,
       strict: false,
       trust: false,
       output: 'htmlAndMathml',
+      errorColor: '#cf3b3b',
     })
+
+    node.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      mathHandler?.({
+        from: this.from,
+        to: this.to,
+        tex: this.tex,
+        display: this.display,
+        multiline: this.multiline,
+      })
+    })
+
     return node
   }
 
   ignoreEvent(): boolean {
-    return false
+    return true
   }
 }
 
@@ -85,41 +130,94 @@ function replace(from: number, to: number, value: Decoration = hidden): Range {
   return { from, to, value }
 }
 
-function widget(from: number, to: number, value: WidgetType): Range {
-  return { from, to, value: Decoration.replace({ widget: value }) }
-}
-
 function isActive(state: EditorState, from: number, to: number): boolean {
   return state.selection.ranges.some((range) => range.from <= to && range.to >= from)
 }
 
-function build(view: EditorView): DecorationSet {
-  const state = view.state
+interface Built {
+  decorations: DecorationSet
+  math: DecorationSet
+}
+
+const INLINE_MATH = /(?<!\\)\$(?!\$)([^\s$][^$\n]*?[^\s$]|[^\s$])\$(?!\$)/g
+const DISPLAY_MATH_LINE = /^\s*\$\$([^$\n]+)\$\$\s*$/g
+
+function build(state: EditorState): Built {
   const doc = state.doc
   const ranges: Range[] = []
+  const mathRanges: Range[] = []
   let inFrontmatter = false
   let inFence = false
+  let index = 1
 
-  for (let index = 1; index <= doc.lines; index += 1) {
+  while (index <= doc.lines) {
     const line = doc.line(index)
     const text = line.text
-    const active = isActive(state, line.from, line.to)
 
     if (index === 1 && text.trim() === '---') {
       inFrontmatter = true
       ranges.push(lineDeco(line.from, 'cm-lp-frontmatter'))
+      index += 1
       continue
     }
     if (inFrontmatter) {
       ranges.push(lineDeco(line.from, 'cm-lp-frontmatter'))
       if (text.trim() === '---') inFrontmatter = false
+      index += 1
       continue
     }
     if (/^\s*(```|~~~)/.test(text)) {
       inFence = !inFence
+      index += 1
       continue
     }
-    if (inFence) continue
+    if (inFence) {
+      index += 1
+      continue
+    }
+
+    // A `$$` block over several lines is one block widget, always rendered.
+    const opening = /^\s*\$\$/.exec(text)
+    if (opening) {
+      const afterOpen = text.slice(opening[0].length)
+      if (!afterOpen.includes('$$')) {
+        let closing = index + 1
+        let closeAt = -1
+        while (closing <= doc.lines) {
+          const candidate = doc.line(closing).text
+          const at = candidate.indexOf('$$')
+          if (at >= 0) {
+            closeAt = at
+            break
+          }
+          closing += 1
+        }
+
+        if (closeAt >= 0) {
+          const last = doc.line(closing)
+          const lines = [afterOpen]
+          for (let cursor = index + 1; cursor < closing; cursor += 1) {
+            lines.push(doc.line(cursor).text)
+          }
+          lines.push(last.text.slice(0, closeAt))
+
+          const from = line.from
+          const to = last.from + closeAt + 2
+          const tex = lines.join('\n').trim()
+          const value = Decoration.replace({
+            widget: new MathWidget(from, to, tex, true, true),
+            block: true,
+          })
+
+          ranges.push({ from, to, value })
+          mathRanges.push({ from, to, value })
+          index = closing + 1
+          continue
+        }
+      }
+    }
+
+    const active = isActive(state, line.from, line.to)
 
     const heading = /^(#{1,6})\s+/.exec(text)
     if (heading) {
@@ -141,8 +239,6 @@ function build(view: EditorView): DecorationSet {
       ranges.push(replace(from, to, bullet))
     }
 
-    if (active) continue
-
     const occupied: Array<[number, number]> = []
     const take = (from: number, to: number): boolean => {
       if (occupied.some(([start, end]) => from < end && to > start)) return false
@@ -159,16 +255,40 @@ function build(view: EditorView): DecorationSet {
     }
 
     // Inline code first: its content must not be read as emphasis or maths.
+    // On the active line the range is still reserved, so `$x$` in code stays
+    // code even while the line's source is visible.
     scan(/`([^`\n]+)`/g, (start, match) => {
+      if (active) return
       const end = start + match[0].length
       ranges.push(replace(start, start + 1))
       ranges.push(mark(start + 1, end - 1, 'cm-lp-code'))
       ranges.push(replace(end - 1, end))
     })
 
-    scan(/(?<!\\)\$(?!\$)([^\s$][^$\n]*?[^\s$]|[^\s$])\$(?!\$)/g, (start, match) => {
-      ranges.push(widget(start, start + match[0].length, new MathWidget(match[1], false)))
+    // Maths is rendered whether or not the line is active.
+    scan(DISPLAY_MATH_LINE, (start, match) => {
+      const to = start + match[0].length
+      const value = Decoration.replace({
+        widget: new MathWidget(start, to, match[1].trim(), true, false),
+        block: false,
+      })
+      ranges.push({ from: start, to, value })
+      mathRanges.push({ from: start, to, value })
     })
+
+    scan(INLINE_MATH, (start, match) => {
+      const to = start + match[0].length
+      const value = Decoration.replace({
+        widget: new MathWidget(start, to, match[1], false, false),
+      })
+      ranges.push({ from: start, to, value })
+      mathRanges.push({ from: start, to, value })
+    })
+
+    if (active) {
+      index += 1
+      continue
+    }
 
     for (const pattern of [/\*\*([^*\n]+)\*\*/g, /__([^_\n]+)__/g]) {
       scan(pattern, (start, match) => {
@@ -206,30 +326,82 @@ function build(view: EditorView): DecorationSet {
       ranges.push(replace(labelEnd, end))
     })
 
-    // Single-line display maths; multi-line `$$ … $$` stays raw on purpose.
-    scan(/^\s*\$\$([^$\n]+)\$\$\s*$/g, (start, match) => {
-      ranges.push(widget(start, start + match[0].length, new MathWidget(match[1].trim(), true)))
-    })
+    index += 1
   }
 
-  return Decoration.set(ranges, true)
+  return {
+    decorations: Decoration.set(ranges, true),
+    math: Decoration.set(mathRanges, true),
+  }
 }
 
-export const livePreview = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet
-
-    constructor(view: EditorView) {
-      this.decorations = build(view)
-    }
-
-    update(update: ViewUpdate) {
-      if (update.docChanged || update.selectionSet) {
-        this.decorations = build(update.view)
-      }
-    }
+// Block decorations (the `$$` widget) may not come from a ViewPlugin, so the
+// whole set lives in a StateField and is rebuilt when the doc or selection moves.
+const livePreviewField = StateField.define<Built>({
+  create: (state) => build(state),
+  update: (value, transaction) => {
+    if (transaction.docChanged || transaction.selection) return build(transaction.state)
+    return value
   },
-  { decorations: (plugin) => plugin.decorations },
+  provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
+})
+
+export const livePreview = livePreviewField
+
+/** Arrow keys and backspace treat an equation as one node. */
+export const livePreviewAtomic = EditorView.atomicRanges.of(
+  (view) => view.state.field(livePreviewField).math,
+)
+
+function mathEdge(
+  view: EditorView,
+  position: number,
+  side: 'before' | 'after',
+): { from: number; to: number } | null {
+  const math = view.state.field(livePreviewField).math
+
+  for (const iterator = math.iter(); iterator.value; iterator.next()) {
+    if (side === 'after' ? iterator.to === position : iterator.from === position) {
+      return { from: iterator.from, to: iterator.to }
+    }
+  }
+  return null
+}
+
+/** Backspace/Delete next to an equation removes the whole node, not a `$`. */
+export const livePreviewKeymap = Prec.highest(
+  keymap.of([
+    {
+      key: 'Backspace',
+      run: (view) => {
+        const range = view.state.selection.main
+        if (!range.empty) return false
+        const hit = mathEdge(view, range.head, 'after')
+        if (!hit) return false
+        view.dispatch({
+          changes: { from: hit.from, to: hit.to },
+          selection: { anchor: hit.from },
+          userEvent: 'delete.math',
+        })
+        return true
+      },
+    },
+    {
+      key: 'Delete',
+      run: (view) => {
+        const range = view.state.selection.main
+        if (!range.empty) return false
+        const hit = mathEdge(view, range.head, 'before')
+        if (!hit) return false
+        view.dispatch({
+          changes: { from: hit.from, to: hit.to },
+          selection: { anchor: hit.from },
+          userEvent: 'delete.math',
+        })
+        return true
+      },
+    },
+  ]),
 )
 
 /** A writing surface: no gutters, sans prose, centred column. */
@@ -289,11 +461,27 @@ export const livePreviewTheme = EditorView.theme({
   },
   '.cm-lp-math': {
     fontSize: '1.02em',
+    cursor: 'pointer',
+    borderRadius: '3px',
+    padding: '0.02em 0.12em',
+  },
+  '.cm-lp-math:hover': {
+    background: 'var(--hover)',
+    boxShadow: '0 0 0 1px var(--border-strong)',
   },
   '.cm-lp-math-block': {
     display: 'block',
+    maxWidth: '100%',
+    overflowX: 'auto',
     textAlign: 'center',
-    padding: '0.4em 0',
+    padding: '0.55em 0.2em',
+    margin: '0.2em 0',
+    cursor: 'pointer',
+    borderRadius: '4px',
+  },
+  '.cm-lp-math-block:hover': {
+    background: 'var(--hover)',
+    boxShadow: 'inset 0 0 0 1px var(--border-strong)',
   },
   '.cm-lp-math-block .katex-display': {
     margin: '0',

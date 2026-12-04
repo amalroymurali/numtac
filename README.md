@@ -131,9 +131,11 @@ numtacstudio/
    anything. Only allow-listed executables run, in the chapter directory, with
    the result appended to the log.
 8. **Instruct is edited in place** — the live Markdown view styles headings,
-   emphasis, lists and maths where they are written, and reveals the raw syntax
-   on the caret's line. The buffer is still the file; **✦ Agent at cursor**
-   drafts a snippet into the buffer without touching disk until ⌘S.
+   emphasis and lists where they are written, and reveals the raw syntax on the
+   caret's line. Maths is always rendered; clicking an equation opens a live
+   KaTeX editor with a symbol palette and an inline/display toggle. The buffer
+   is still the file; **✦ Agent at cursor** drafts a snippet into the buffer
+   without touching disk until ⌘S.
 9. **The agent is a subprocess behind the same gate** — **Agent…** builds one
    brief from all six chapter documents, signs a decision for the task, runs
    `opencode`/`claude` with the chapter as cwd, and appends every tool call and

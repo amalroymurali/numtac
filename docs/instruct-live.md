@@ -21,6 +21,29 @@ set of decorations computed from the document and the selection:
 Because it is a decoration layer, the buffer never diverges from the file:
 saving writes exactly the bytes the editor holds, which is invariant 2.
 
+## WYSIWYG maths
+
+Maths is treated as a node, not as source. Every equation is rendered with
+KaTeX **whether or not its line is active** — the way the Quarto visual editor
+shows an equation — and clicking it opens an equation editor anchored at the
+equation:
+
+- a LaTeX field with a **live rendered preview** that updates as you type;
+- a 33-symbol palette (fractions, roots, scripts, sums, integrals, Greek,
+  relations, arrows) that inserts at the caret and places it inside the first
+  `{}` of a template;
+- an **inline / display** toggle; converting an inline equation to display gives
+  it its own `$$` block;
+- **Remove** deletes the whole equation.
+
+**∑ Math** in the docbar (or **⇧⌘M**) creates a new equation; if text is
+selected it becomes the initial LaTeX. A single-line `$$…$$` and a multi-line
+`$$` block both render as display equations.
+
+The equation is atomic in the editor: arrow keys step over it and
+Backspace/Delete next to it removes the whole node, never a stray `$`. Adjacent
+equations are kept apart so `$x$$y$` cannot be mistaken for a display delimiter.
+
 ## Agent at the cursor
 
 The docbar button **✦ Agent at cursor** (or **⌘⏎** inside the editor) opens a
@@ -44,8 +67,12 @@ drafts, so the insertion offset cannot drift.
 
 ## Honest limitations
 
-- Multi-line `$$ … $$`, tables and images stay as raw Markdown in the live view;
-  they are rendered in the Results/Draft preview panes.
+- The equation editor edits **LaTeX with a live preview**, not a LyX-style
+  structured formula tree: there is no visual fraction builder inside the
+  document, and the LaTeX source remains the truth (which is what keeps the
+  `.qmd` byte-identical).
+- Tables and images stay as raw Markdown in the live view; they are rendered in
+  the Results/Draft preview panes.
 - Revealing the source on the active line is deliberate, not a bug: a WYSIWYG
   document model would break the byte-identical guarantee.
 - The live view is Instruct-only for now. The same extension can be enabled for

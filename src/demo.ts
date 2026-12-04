@@ -449,6 +449,12 @@ if (params.get('edit') === '1') {
   }, 700)
 }
 
+// Dev-only inspection hook for the QA driver (never shipped).
+;(window as unknown as { __NUMTAC_DEMO__: unknown }).__NUMTAC_DEMO__ = {
+  doc: (key: string) => files.get(key)?.text ?? null,
+  buffer: (chapterId: string, stage: Stage) => docs.peek(chapterId, stage)?.buffer ?? null,
+}
+
 const target = document.getElementById('app')
 if (!target) throw new Error('#app mount point is missing from demo.html')
 

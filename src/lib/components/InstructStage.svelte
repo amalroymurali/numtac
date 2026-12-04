@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { agentInsert } from '../api'
   import type { ChapterEntry } from '../api'
   import { docs } from '../docs.svelte'
   import { describeError } from '../errors'
   import type { EditorHandle } from '../editor/handle'
+  import { setMathHandler, type MathTarget } from '../editor/livePreview'
+  import MathEditor from './MathEditor.svelte'
   import QmdEditor from './QmdEditor.svelte'
 
   let { chapter }: { chapter: ChapterEntry } = $props()
@@ -24,11 +26,20 @@
   let popover = $state<HTMLDivElement>()
   let input = $state<HTMLTextAreaElement>()
 
+  let mathTarget = $state<MathTarget | null>(null)
+  let mathAnchor = $state({ left: 16, top: 16 })
+
   $effect(() => {
     const target = chapter
     untrack(() => {
       void docs.load(target, 'instruct')
     })
+  })
+
+  // Every rendered equation calls this when clicked.
+  onMount(() => {
+    setMathHandler(openMath)
+    return () => setMathHandler(null)
   })
 
   function byteLength(text: string): number {
@@ -53,25 +64,94 @@
     docs.setText(chapter.id, 'instruct', text)
   }
 
-  function openAgent(): void {
-    if (!handle || !entry?.file) return
-
-    offset = insertionPoint(entry.buffer, handle.cursorOffset())
-    const coords = handle.coords(offset)
-    const width = 390
+  function place(
+    coords: { left: number; top: number; bottom: number } | null,
+    width: number,
+    height: number,
+  ): { left: number; top: number } {
     const left = coords
       ? Math.min(Math.max(coords.left, 12), window.innerWidth - width - 12)
       : 16
     let top = coords ? coords.bottom + 8 : 80
-    if (top > window.innerHeight - 210) {
-      top = Math.max((coords?.top ?? 220) - 200, 12)
+    if (top + height > window.innerHeight - 12) {
+      top = Math.max((coords?.top ?? height + 20) - height - 8, 12)
     }
+    return { left, top }
+  }
 
-    anchor = { left, top }
+  function openAgent(): void {
+    if (!handle || !entry?.file) return
+
+    if (mathTarget) closeMath()
+    offset = insertionPoint(entry.buffer, handle.cursorOffset())
+    anchor = place(handle.coords(offset), 390, 210)
     open = true
     error = null
     notice = null
     void tick().then(() => input?.focus())
+  }
+
+  function openMath(target: MathTarget): void {
+    if (!handle) return
+    if (open) open = false
+    mathAnchor = place(handle.coords(target.from), 432, 340)
+    mathTarget = target
+    handle.setReadOnly(true)
+  }
+
+  function closeMath(): void {
+    mathTarget = null
+    handle?.setReadOnly(false)
+    handle?.focus()
+  }
+
+  function applyMath(tex: string, display: boolean): void {
+    const target = mathTarget
+    if (!handle || !target) return
+
+    const trimmed = tex.trim()
+    let replacement = ''
+    if (trimmed) {
+      if (display) {
+        if (target.multiline) {
+          replacement = `$$\n${trimmed}\n$$`
+        } else if (target.display) {
+          replacement = `$$${trimmed}$$`
+        } else {
+          // inline → display: give the equation its own block.
+          replacement = `\n\n$$\n${trimmed}\n$$\n\n`
+        }
+      } else {
+        replacement = `$${trimmed}$`
+      }
+    }
+
+    // `$x$$y$` would read as a display delimiter; keep adjacent equations apart.
+    const buffer = entry?.buffer ?? ''
+    if (replacement.startsWith('$') && buffer[target.from - 1] === '$') {
+      replacement = ` ${replacement}`
+    }
+    if (replacement.endsWith('$') && buffer[target.to] === '$') {
+      replacement = `${replacement} `
+    }
+
+    handle.replaceRange(target.from, target.to, replacement)
+    mathTarget = null
+    handle.setReadOnly(false)
+    handle.focus()
+  }
+
+  /** ∑ Math, or ⇧⌘M: wrap the selection (or start fresh) in inline maths. */
+  function insertMath(): void {
+    if (!handle || !entry?.file) return
+    const range = handle.selection()
+    openMath({
+      from: range.from,
+      to: range.to,
+      tex: entry.buffer.slice(range.from, range.to),
+      display: false,
+      multiline: false,
+    })
   }
 
   function close(): void {
@@ -164,8 +244,23 @@
   }
 
   function onWindowClick(event: MouseEvent): void {
-    if (!open || busy) return
     const target = event.target as Node
+    if (target instanceof Element) {
+      // The click that opens the equation editor must not close it again.
+      if (
+        target.closest('.math-pop') ||
+        target.closest('.math-trigger') ||
+        target.closest('.cm-lp-math') ||
+        target.closest('.cm-lp-math-block')
+      ) {
+        return
+      }
+    }
+    if (mathTarget) {
+      closeMath()
+      return
+    }
+    if (!open || busy) return
     if (popover?.contains(target)) return
     if (target instanceof Element && target.closest('.agent-trigger')) return
     close()
@@ -190,6 +285,15 @@
     {#if entry?.status === 'ready'}
       <span class="meta">{formatBytes(byteLength(entry.buffer))}</span>
     {/if}
+    <button
+      type="button"
+      class="math-trigger"
+      disabled={!entry?.file}
+      title="Insert an equation (⇧⌘M)"
+      onclick={insertMath}
+    >
+      <span class="sigma" aria-hidden="true">∑</span> Math <kbd>⇧⌘M</kbd>
+    </button>
     <button
       type="button"
       class="agent-trigger"
@@ -233,11 +337,21 @@
         revision={entry.revision}
         mode="live"
         onAgentKey={openAgent}
+        onMathKey={insertMath}
         onChange={onEdit}
       />
     </div>
   {/if}
 </div>
+
+{#if mathTarget}
+  <MathEditor
+    target={mathTarget}
+    anchor={mathAnchor}
+    onapply={applyMath}
+    onclose={closeMath}
+  />
+{/if}
 
 {#if open && entry?.file}
   <div
@@ -338,6 +452,32 @@
 
   .muted {
     color: var(--muted);
+  }
+
+  .math-trigger {
+    font: inherit;
+    font-size: 0.72rem;
+    color: var(--text);
+    background: none;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 0.14rem 0.55rem;
+    cursor: pointer;
+  }
+
+  .math-trigger:hover:not(:disabled) {
+    background: var(--hover);
+  }
+
+  .math-trigger:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .sigma {
+    color: var(--accent-2);
+    font-size: 0.9em;
+    margin-right: 0.1rem;
   }
 
   .agent-trigger {

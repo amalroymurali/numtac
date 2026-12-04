@@ -7,7 +7,12 @@
   import { editorBridge } from '../editor/bridge'
   import { editorCache } from '../editor/cache'
   import type { EditorHandle } from '../editor/handle'
-  import { livePreview, livePreviewTheme } from '../editor/livePreview'
+  import {
+    livePreview,
+    livePreviewAtomic,
+    livePreviewKeymap,
+    livePreviewTheme,
+  } from '../editor/livePreview'
   import { quartoDecorations, studioTheme } from '../editor/quarto'
 
   let {
@@ -17,6 +22,7 @@
     onChange,
     mode = 'source',
     onAgentKey,
+    onMathKey,
     handle = $bindable(null),
   }: {
     text: string
@@ -28,6 +34,8 @@
     mode?: 'source' | 'live'
     /** ⌘⏎ inside the editor. */
     onAgentKey?: () => void
+    /** ⇧⌘M inside the editor. */
+    onMathKey?: () => void
     handle?: EditorHandle | null
   } = $props()
 
@@ -48,6 +56,8 @@
       quartoDecorations,
       studioTheme,
       mode === 'live' ? livePreview : [],
+      mode === 'live' ? livePreviewAtomic : [],
+      mode === 'live' ? livePreviewKeymap : [],
       mode === 'live' ? livePreviewTheme : [],
       readOnly.of([EditorState.readOnly.of(false), EditorView.editable.of(true)]),
       keymap.of([
@@ -55,6 +65,13 @@
           key: 'Mod-Enter',
           run: () => {
             onAgentKey?.()
+            return true
+          },
+        },
+        {
+          key: 'Mod-Shift-m',
+          run: () => {
+            onMathKey?.()
             return true
           },
         },
@@ -102,6 +119,20 @@
       },
       cursorOffset(): number {
         return view?.state.selection.main.head ?? 0
+      },
+      selection() {
+        const range = view?.state.selection.main
+        return { from: range?.from ?? 0, to: range?.to ?? 0 }
+      },
+      replaceRange(from: number, to: number, text: string): void {
+        if (!view) return
+        view.dispatch({
+          changes: { from, to, insert: text },
+          selection: { anchor: from + text.length },
+          scrollIntoView: true,
+          userEvent: 'input.math',
+        })
+        view.focus()
       },
       coords(offset: number) {
         const rect = view?.coordsAtPos(offset)

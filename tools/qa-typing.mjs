@@ -57,6 +57,127 @@ await send('Page.enable')
 await send('Runtime.enable')
 await sleep(1500)
 
+if (process.env.QA_MATH === '1') {
+  const state = {}
+  const clickAt = async (expression) => {
+    const point = await evaluate(`(() => {
+      const el = ${expression}
+      if (!el) return null
+      const r = el.getBoundingClientRect()
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }
+    })()`)
+    if (!point) throw new Error('no element for ' + expression)
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 })
+    await sleep(400)
+  }
+
+  state.rendered = await evaluate(`JSON.stringify({
+    inline: document.querySelectorAll('.cm-lp-math').length,
+    display: document.querySelectorAll('.cm-lp-math-block').length,
+    katexInline: document.querySelectorAll('.cm-lp-math .katex').length,
+    katexDisplay: document.querySelectorAll('.cm-lp-math-block .katex').length,
+    title: document.querySelector('.cm-lp-math-block')?.getAttribute('title'),
+  })`)
+
+  // Click the inline equation in the Problem paragraph.
+  await clickAt("document.querySelector('.cm-lp-math')")
+  state.inlineEditor = await evaluate(`JSON.stringify({
+    open: Boolean(document.querySelector('.math-pop')),
+    title: document.querySelector('.math-pop .title')?.innerText,
+    badge: document.querySelector('.math-pop .badge')?.innerText,
+    tex: document.querySelector('.math-pop textarea')?.value,
+    palette: document.querySelectorAll('.math-pop .palette button').length,
+    preview: document.querySelectorAll('.math-pop .preview .katex').length,
+  })`)
+
+  await evaluate(`(() => {
+    const el = document.querySelector('.math-pop textarea')
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    setter.call(el, ${JSON.stringify('Re_\\tau = 395')})
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await sleep(300)
+  state.typed = await evaluate(`JSON.stringify({
+    value: document.querySelector('.math-pop textarea')?.value,
+    preview: document.querySelector('.math-pop .preview .katex')?.innerText?.slice(0, 40) ?? null,
+  })`)
+
+  const shot = await send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(out, Buffer.from(shot.data, 'base64'))
+
+  await evaluate("[...document.querySelectorAll('.math-pop .primary')].find((b) => b.innerText === 'Apply')?.click()")
+  await sleep(500)
+  state.applied = await evaluate(`JSON.stringify({
+    closed: !document.querySelector('.math-pop'),
+    inline: document.querySelectorAll('.cm-lp-math').length,
+  })`)
+
+  // Re-open it: the source must now hold the edited LaTeX.
+  await clickAt("document.querySelector('.cm-lp-math')")
+  state.reopened = await evaluate(`JSON.stringify({
+    tex: document.querySelector('.math-pop textarea')?.value,
+    badge: document.querySelector('.math-pop .badge')?.innerText,
+  })`)
+  await evaluate("[...document.querySelectorAll('.math-pop .ghost')].find((b) => b.innerText === 'Cancel')?.click()")
+  await sleep(300)
+
+  // Display equation: click the block widget.
+  await clickAt("document.querySelector('.cm-lp-math-block')")
+  state.displayEditor = await evaluate(`JSON.stringify({
+    title: document.querySelector('.math-pop .title')?.innerText,
+    badge: document.querySelector('.math-pop .badge')?.innerText,
+    tex: (document.querySelector('.math-pop textarea')?.value ?? '').slice(0, 60),
+  })`)
+  await evaluate("[...document.querySelectorAll('.math-pop .ghost')].find((b) => b.innerText === 'Cancel')?.click()")
+  await sleep(300)
+
+  // Create a new inline equation from the toolbar.
+  await evaluate("document.querySelector('.math-trigger')?.click()")
+  await sleep(400)
+  state.creating = await evaluate(`JSON.stringify({
+    title: document.querySelector('.math-pop .title')?.innerText,
+    tex: document.querySelector('.math-pop textarea')?.value,
+    remove: Boolean(document.querySelector('.math-pop .remove')),
+  })`)
+  await evaluate(`(() => {
+    const el = document.querySelector('.math-pop textarea')
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    setter.call(el, ${JSON.stringify('\\alpha + \\beta')})
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await sleep(250)
+  await evaluate("[...document.querySelectorAll('.math-pop .primary')].find((b) => b.innerText === 'Apply')?.click()")
+  await sleep(500)
+  state.created = await evaluate(`JSON.stringify({
+    closed: !document.querySelector('.math-pop'),
+    inline: document.querySelectorAll('.cm-lp-math').length,
+  })`)
+
+  // Toggle the edited equation to display: it must become a block widget.
+  await clickAt("document.querySelector('.cm-lp-math')")
+  await evaluate("document.querySelector('.math-pop .badge')?.click()")
+  await sleep(250)
+  state.toggle = await evaluate("document.querySelector('.math-pop .badge')?.innerText")
+  await evaluate("[...document.querySelectorAll('.math-pop .primary')].find((b) => b.innerText === 'Apply')?.click()")
+  await sleep(600)
+  state.displayed = await evaluate(`JSON.stringify({
+    inline: document.querySelectorAll('.cm-lp-math').length,
+    display: document.querySelectorAll('.cm-lp-math-block').length,
+  })`)
+
+  state.source = await evaluate(
+    "JSON.stringify(window.__NUMTAC_DEMO__?.buffer('chapter-01', 'instruct') ?? null)",
+  )
+
+  const shot2 = await send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(out.replace(/\.png$/, '-after.png'), Buffer.from(shot2.data, 'base64'))
+
+  console.log(JSON.stringify(state, null, 1))
+  socket.close()
+  process.exit(0)
+}
+
 if (process.env.QA_INSTRUCT === '1') {
   const state = {}
 

@@ -6,7 +6,12 @@ subtitle: "Demo chapter for NumTacStudio phase 0"
 ## Problem
 
 Quantify how the mean velocity profile of a turbulent channel flow departs
-from the logarithmic law as the friction Reynolds number is varied.
+from the logarithmic law as the friction Reynolds number $\mathrm{Re}_\tau = u_\tau \delta / \nu$ is varied.
+
+$$
+\frac{\partial u}{\partial t} + u \cdot \nabla u
+  = -\nabla p + \frac{1}{\mathrm{Re}_\tau} \nabla^2 u
+$$
 
 ## Specification
 
