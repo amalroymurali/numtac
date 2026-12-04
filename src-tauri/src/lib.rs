@@ -47,6 +47,8 @@ pub fn run() {
             commands::agent_insert,
             commands::add_entry,
             commands::draft_entry,
+            commands::chat_send,
+            commands::chat_history,
             commands::submit_job,
             commands::initial_study,
             commands::app_info

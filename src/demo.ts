@@ -17,6 +17,7 @@ import 'katex/dist/katex.min.css'
 import './app.css'
 import App from './App.svelte'
 import type {
+  ChatTurn,
   Decision,
   PlotEntry,
   ProvenanceReport,
@@ -88,6 +89,10 @@ function nextFingerprint(): string {
 
 // The harness keeps mutable copies so Sign/RUN actually change the demo state.
 const decisionsState = structuredClone(decisionsFixture) as Decision[]
+
+// Read-only chat transcript, kept per chapter. The real backend rebuilds this
+// from `### Chat …` blocks in decisions.qmd.
+const chatState = new Map<string, { sessionId: string | null; turns: ChatTurn[] }>()
 
 function appendWorkbenchBlock(block: string): void {
   const key = 'chapter-01::decisions'
@@ -460,6 +465,113 @@ function demoStamp(): string {
             truncated: false,
           },
           text,
+        }
+      }
+
+      case 'chat_history': {
+        const chapter = chapterIdOf(String(args.chapterPath))
+        const state = chatState.get(chapter)
+        return {
+          sessionId: state?.sessionId ?? null,
+          turns: state ? structuredClone(state.turns) : [],
+        }
+      }
+
+      case 'chat_send': {
+        // Keep the "Thinking…" state visible long enough to inspect it.
+        await new Promise((resolve) => setTimeout(resolve, 1200))
+
+        const chapter = chapterIdOf(String(args.chapterPath))
+        const text = String(args.message ?? '').trim()
+        if (!text) fail('emptyMessage', 'write a message first')
+
+        const model = args.model ? String(args.model) : null
+        const state = chatState.get(chapter) ?? { sessionId: null, turns: [] }
+        const sessionId = state.sessionId ?? `ses_demo_${Math.random().toString(16).slice(2, 12)}`
+        const id = Math.random().toString(16).slice(2, 10)
+        const stamp = demoStamp()
+        const parameters = JSON.stringify({
+          agent: 'opencode',
+          model,
+          mode: 'chat-readonly',
+          read_only: true,
+          session: sessionId,
+          task: text,
+          timeout_seconds: 900,
+        })
+
+        const decision: Decision = {
+          kind: 'decision',
+          id,
+          heading: `## Decision ${stamp} [SIGNED]`,
+          timestamp: stamp,
+          status: 'SIGNED',
+          action: `Chat (read-only): ${text.replace(/\s+/g, ' ').slice(0, 120)}`,
+          parameters,
+          signature: `demo-${id}`,
+          signedBy: 'demo',
+          signedAt: stamp,
+          line: 0,
+          raw: '',
+          verified: true,
+          historyCount: 1,
+        }
+        decisionsState.push(decision)
+        appendWorkbenchBlock(
+          `## Decision ${stamp} [SIGNED]\n- id: ${id}\n- action: ${decision.action}\n- parameters: ${parameters}\n- signature: demo-${id}\n- signed-by: demo\n- signed-at: ${stamp}`,
+        )
+
+        const reply =
+          'I am in read-only mode: I can read the chapter and discuss it, but I will not create, edit or delete a file.\n\n' +
+          `The chapter has eight stage files and two plots. You asked: “${text}”. ` +
+          'To apply a change, run the build agent from the Decisions panel.'
+
+        const toolCalls = [
+          {
+            tool: 'read',
+            status: 'completed',
+            input: 'instruct.qmd',
+            output: 'chapter brief',
+          },
+        ]
+
+        const turn: ChatTurn = {
+          decisionId: id,
+          sessionId,
+          timestamp: stamp,
+          user: text,
+          reply,
+          toolCalls,
+          status: 'ok',
+          exitCode: 0,
+          durationMs: 1200,
+          cost: 0.0007,
+        }
+        state.sessionId = sessionId
+        state.turns.push(turn)
+        chatState.set(chapter, state)
+
+        appendWorkbenchBlock(
+          `### Chat ${stamp} [ok]\n- decision: ${id}\n- session: ${sessionId}\n- agent: opencode\n- model: ${model ?? 'default'}\n- user: ${text.replace(/\s+/g, ' ').slice(0, 300)}\n- exit-code: 0\n- duration-ms: 1200\n- tool-calls: 1\n- cost: 0.0007\n\n#### Tool calls\n\n- \`read\` [completed] instruct.qmd → chapter brief\n\n#### Reply\n\n~~~text\n${reply}\n~~~`,
+        )
+
+        return {
+          decision: { ...decision },
+          run: {
+            decisionId: id,
+            agent: 'opencode',
+            model,
+            task: text,
+            exitCode: 0,
+            timedOut: false,
+            durationMs: 1200,
+            toolCalls,
+            output: reply,
+            stderr: '',
+            cost: 0.0007,
+            truncated: false,
+          },
+          sessionId,
         }
       }
 

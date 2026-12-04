@@ -7,10 +7,19 @@
 //! The agent is `opencode run` in non-interactive JSON mode. It receives the chapter's
 //! chapter documents as an attachment, runs with the chapter as its working
 //! directory, and its event stream is parsed into tool-call records.
+//!
+//! Two gates are deliberately separate:
+//!   * the ScratchPad chat is **read-only** — it runs OpenCode's `plan` agent,
+//!     never passes `--auto`, and the chapter tree is snapshotted before and
+//!     after the turn; any change aborts the turn without logging it;
+//!   * the **build** agent (writes under `code/`, `data/`, `plots/`) is only
+//!     reachable from the Decisions panel and always runs under a signed
+//!     decision.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -363,8 +372,24 @@ struct Spawned {
     truncated: bool,
 }
 
-/// Runs one agent process, snapshots the log around it, and parses the events.
-#[allow(clippy::too_many_arguments)]
+/// The common environment for every agent subprocess.
+fn base_command(agent: &str, chapter: &Path) -> Command {
+    let mut command = Command::new(agent);
+    command
+        .current_dir(chapter)
+        .env_clear()
+        .env("PATH", tool_path())
+        .env("HOME", std::env::var("HOME").unwrap_or_default())
+        .env("NUMTAC_CHAPTER", chapter)
+        .env("NUMTAC_WRITE_ROOTS", "code:data:plots")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    command
+}
+
+/// Runs one agent process with a prompt file, snapshots the log around it, and
+/// parses the events.
 fn execute(
     chapter: &Path,
     agent: &str,
@@ -378,7 +403,7 @@ fn execute(
     std::fs::write(&prompt_path, prompt)
         .map_err(|err| AppError::new("io", format!("cannot write the prompt file: {err}")))?;
 
-    let mut command = Command::new(agent);
+    let mut command = base_command(agent, chapter);
     command
         .arg("run")
         .arg("--archived")
@@ -392,23 +417,68 @@ fn execute(
     if let Some(model) = model {
         command.arg("--model").arg(model);
     }
+    command.arg(if auto_tools {
+        "Work through the attached NumTacStudio brief and carry out its task."
+    } else {
+        "Answer the attached NumTacStudio insertion request with the Markdown to insert."
+    });
 
+    let result = spawn_agent(command, chapter, agent, timeout_seconds);
+    let _ = std::fs::remove_file(&prompt_path);
+    result
+}
+
+/// Runs one read-only chat turn. The first turn creates a session with the
+/// chapter context; later turns continue it by id.
+///
+/// Read-only is enforced twice: OpenCode's `plan` agent denies edits, and the
+/// chapter tree is snapshotted around the turn so a shell write is caught.
+fn execute_chat(
+    chapter: &Path,
+    agent: &str,
+    model: Option<&str>,
+    session_id: Option<&str>,
+    prompt: &str,
+    first: bool,
+    timeout_seconds: u64,
+) -> AppResult<Spawned> {
+    let mut command = base_command(agent, chapter);
     command
-        .arg(if auto_tools {
-            "Work through the attached NumTacStudio brief and carry out its task."
-        } else {
-            "Answer the attached NumTacStudio insertion request with the Markdown to insert."
-        })
-        .current_dir(chapter)
-        .env_clear()
-        .env("PATH", tool_path())
-        .env("HOME", std::env::var("HOME").unwrap_or_default())
-        .env("NUMTAC_CHAPTER", chapter)
-        .env("NUMTAC_WRITE_ROOTS", "code:data:plots")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .arg("run")
+        .arg("--archived")
+        .arg("--format")
+        .arg("json")
+        // The plan agent is read-only; never pass --auto here.
+        .arg("--agent")
+        .arg("plan");
 
+    if let Some(session) = session_id {
+        command.arg("--session").arg(session);
+    } else if first {
+        let chapter_name = chapter
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("chapter");
+        command
+            .arg("--title")
+            .arg(format!("NumTacStudio chat — {chapter_name}"));
+    }
+    if let Some(model) = model {
+        command.arg("--model").arg(model);
+    }
+    command.arg("--").arg(prompt);
+
+    spawn_agent(command, chapter, agent, timeout_seconds)
+}
+
+/// Spawns a configured command and waits for it, refusing to continue if the
+/// agent changed the audit log.
+fn spawn_agent(
+    mut command: Command,
+    chapter: &Path,
+    agent: &str,
+    timeout_seconds: u64,
+) -> AppResult<Spawned> {
     // The agent must never touch the audit log. Snapshot it before the run so a
     // rewrite cannot hide behind our own append: `decision_log::append` would
     // happily treat the agent's bytes as the new prefix.
@@ -453,7 +523,6 @@ fn execute(
 
     let (stdout, out_truncated) = out_handle.join().unwrap_or_default();
     let (stderr, err_truncated) = err_handle.join().unwrap_or_default();
-    let _ = std::fs::remove_file(&prompt_path);
 
     let log_after = std::fs::read(&log_path).unwrap_or_default();
     if log_after != log_before {
@@ -673,12 +742,15 @@ struct Parsed {
     text: String,
     tool_calls: Vec<ToolCall>,
     cost: Option<f64>,
+    session_id: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct Event {
     #[serde(rename = "type")]
     kind: String,
+    #[serde(default, rename = "sessionID")]
+    session_id: Option<String>,
     #[serde(default)]
     part: Option<Part>,
 }
@@ -712,6 +784,7 @@ fn parse_events(stdout: &str) -> Parsed {
     let mut text = String::new();
     let mut tool_calls = Vec::new();
     let mut cost: Option<f64> = None;
+    let mut session_id: Option<String> = None;
 
     for line in stdout.lines() {
         let line = line.trim();
@@ -721,6 +794,12 @@ fn parse_events(stdout: &str) -> Parsed {
         let Ok(event) = serde_json::from_str::<Event>(line) else {
             continue;
         };
+
+        if session_id.is_none() {
+            if let Some(id) = event.session_id.as_deref().filter(|id| !id.is_empty()) {
+                session_id = Some(id.to_string());
+            }
+        }
 
         match event.kind.as_str() {
             "text" => {
@@ -760,6 +839,7 @@ fn parse_events(stdout: &str) -> Parsed {
         text,
         tool_calls,
         cost,
+        session_id,
     }
 }
 
@@ -851,6 +931,446 @@ fn append_log(
     decision_log::append(chapter, &block).map(|_| ())
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatTurn {
+    pub decision_id: String,
+    pub session_id: String,
+    pub timestamp: String,
+    pub user: String,
+    pub reply: String,
+    pub tool_calls: Vec<ToolCall>,
+    pub status: String,
+    pub exit_code: Option<i32>,
+    pub duration_ms: u64,
+    pub cost: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatHistory {
+    /// The session of the newest turn, if any.
+    pub session_id: Option<String>,
+    pub turns: Vec<ChatTurn>,
+}
+
+/// A cheap identity for one path in the chapter tree. Length and mtime catch
+/// writes; directories are recorded so an empty directory cannot appear unseen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TreeEntry {
+    dir: bool,
+    len: u64,
+    modified_ns: u128,
+}
+
+fn snapshot_tree(root: &Path) -> AppResult<BTreeMap<String, TreeEntry>> {
+    let mut entries = BTreeMap::new();
+    collect_tree(root, root, &mut entries)?;
+    Ok(entries)
+}
+
+fn collect_tree(
+    root: &Path,
+    dir: &Path,
+    out: &mut BTreeMap<String, TreeEntry>,
+) -> AppResult<()> {
+    let listing = std::fs::read_dir(dir).map_err(|err| {
+        AppError::new("io", format!("cannot snapshot {}: {err}", dir.display()))
+    })?;
+
+    for entry in listing {
+        let entry = entry.map_err(|err| {
+            AppError::new("io", format!("cannot snapshot {}: {err}", dir.display()))
+        })?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name == ".git" || name == "_site" {
+            continue;
+        }
+
+        let path = entry.path();
+        let relative = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        // symlink_metadata: never follow a link out of the chapter.
+        let metadata = std::fs::symlink_metadata(&path).map_err(|err| {
+            AppError::new("io", format!("cannot snapshot {}: {err}", path.display()))
+        })?;
+        let modified_ns = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+
+        if metadata.is_dir() {
+            out.insert(
+                format!("{relative}/"),
+                TreeEntry {
+                    dir: true,
+                    len: 0,
+                    modified_ns,
+                },
+            );
+            collect_tree(root, &path, out)?;
+        } else {
+            out.insert(
+                relative,
+                TreeEntry {
+                    dir: false,
+                    len: metadata.len(),
+                    modified_ns,
+                },
+            );
+        }
+    }
+
+    Ok(())
+}
+
+/// Returns a short description of the first changes, or `None` if identical.
+fn tree_change(
+    before: &BTreeMap<String, TreeEntry>,
+    after: &BTreeMap<String, TreeEntry>,
+) -> Option<String> {
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    let mut modified = Vec::new();
+
+    for (path, entry) in after {
+        match before.get(path) {
+            None => added.push(path.clone()),
+            Some(old) if old != entry => modified.push(path.clone()),
+            _ => {}
+        }
+    }
+    for path in before.keys() {
+        if !after.contains_key(path) {
+            removed.push(path.clone());
+        }
+    }
+
+    if added.is_empty() && removed.is_empty() && modified.is_empty() {
+        return None;
+    }
+
+    let mut parts = Vec::new();
+    if !added.is_empty() {
+        parts.push(format!("added {}", list_paths(&added)));
+    }
+    if !removed.is_empty() {
+        parts.push(format!("removed {}", list_paths(&removed)));
+    }
+    if !modified.is_empty() {
+        parts.push(format!("modified {}", list_paths(&modified)));
+    }
+    Some(parts.join("; "))
+}
+
+fn list_paths(paths: &[String]) -> String {
+    let shown: Vec<&str> = paths.iter().take(6).map(String::as_str).collect();
+    let mut text = shown.join(", ");
+    if paths.len() > shown.len() {
+        text.push_str(&format!(" and {} more", paths.len() - shown.len()));
+    }
+    text
+}
+
+/// Runs one chat turn under a signed decision.
+///
+/// The first turn creates an OpenCode session with the chapter context; later
+/// turns continue it by id. The session id is read back from the event stream
+/// and recorded in the log, so the conversation can be resumed after a restart.
+pub fn chat(
+    chapter: &Path,
+    decision: &Decision,
+    session_id: Option<&str>,
+    message: &str,
+) -> AppResult<(AgentRun, String)> {
+    let (id, parameters) = authorise(decision)?;
+    let agent = allowed_agent(&parameters)?;
+    if agent != "opencode" {
+        return Err(AppError::new(
+            "readOnlyChat",
+            "the ScratchPad chat is read-only and runs the opencode plan agent only",
+        ));
+    }
+    if message.trim().is_empty() {
+        return Err(AppError::new("emptyMessage", "write a message first"));
+    }
+
+    let chapter = canonical(&chapter)?;
+    let first = session_id.is_none();
+    let prompt = build_chat_prompt(&chapter, message, first)?;
+
+    // Snapshot the whole chapter, not just the audit log: the plan agent must
+    // not touch anything, and a shell command that writes must be caught.
+    let before = snapshot_tree(&chapter)?;
+    let result = execute_chat(
+        &chapter,
+        &agent,
+        parameters.model.as_deref(),
+        session_id,
+        &prompt,
+        first,
+        DEFAULT_TIMEOUT_SECONDS,
+    );
+    let after = snapshot_tree(&chapter)?;
+    if let Some(change) = tree_change(&before, &after) {
+        return Err(AppError::new(
+            "readOnlyViolation",
+            format!(
+                "the read-only chat agent changed the chapter ({change}). The turn was not logged; review those paths before continuing."
+            ),
+        ));
+    }
+    let spawned = result?;
+
+    let session = spawned
+        .parsed
+        .session_id
+        .clone()
+        .ok_or_else(|| AppError::new("noSession", "the agent did not report a session id"))?;
+    let label = outcome_label(&spawned);
+    append_chat_log(
+        &chapter,
+        &id,
+        &session,
+        &agent,
+        parameters.model.as_deref(),
+        message,
+        &label,
+        &spawned,
+    )?;
+
+    let run = AgentRun {
+        decision_id: id,
+        agent,
+        model: parameters.model,
+        task: message.to_string(),
+        exit_code: spawned.exit_code,
+        timed_out: spawned.timed_out,
+        duration_ms: spawned.duration_ms,
+        tool_calls: spawned.parsed.tool_calls,
+        output: spawned.parsed.text,
+        stderr: spawned.stderr,
+        cost: spawned.parsed.cost,
+        truncated: spawned.truncated,
+    };
+
+    Ok((run, session))
+}
+
+/// The first chat message carries the chapter context; later messages are the
+/// scientist's text alone, because the session already holds the context.
+fn build_chat_prompt(chapter: &Path, message: &str, first: bool) -> AppResult<String> {
+    let message = message.trim();
+    if !first {
+        return Ok(message.to_string());
+    }
+
+    let mut prompt = String::new();
+    prompt.push_str("# NumTacStudio chat — read-only\n\n");
+    prompt.push_str("You are in the chapter directory. The chapter files are listed below; read the ones you need.\n\n");
+    prompt.push_str("## Rules\n\n");
+    prompt.push_str("- This chat is **read-only**. Never create, edit, move or delete a file.\n");
+    prompt.push_str("- Do not run commands that write, install, download or change state; read-only commands only.\n");
+    prompt.push_str("- Never edit `decisions.qmd` or any stage `.qmd` file.\n");
+    prompt.push_str("- Do not modify anything outside the chapter directory.\n");
+    prompt.push_str("- Answer the scientist directly; use read-only tools when they help.\n");
+    prompt.push_str("- If a change is needed, describe it and let the scientist run the build agent from the Decisions panel.\n\n");
+    prompt.push_str("## Chapter files\n\n");
+    for file in CHAPTER_FILES {
+        prompt.push_str(&format!("- `{file}`\n"));
+    }
+    append_plot_inventory(&mut prompt, chapter);
+    prompt.push_str("\n## Scientist's message\n\n");
+    prompt.push_str(message);
+    Ok(prompt)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_chat_log(
+    chapter: &Path,
+    decision_id: &str,
+    session_id: &str,
+    agent: &str,
+    model: Option<&str>,
+    user: &str,
+    label: &str,
+    spawned: &Spawned,
+) -> AppResult<()> {
+    let mut block = format!(
+        "### Chat {} [{label}]\n- decision: {decision_id}\n- session: {session_id}\n- agent: {agent}\n- model: {}\n- user: {}\n- exit-code: {}\n- duration-ms: {}\n- tool-calls: {}\n",
+        signing::now_iso8601(),
+        model.unwrap_or("default"),
+        one_line(user, 300),
+        spawned
+            .exit_code
+            .map(|code| code.to_string())
+            .unwrap_or_else(|| "none".to_string()),
+        spawned.duration_ms,
+        spawned.parsed.tool_calls.len(),
+    );
+
+    if let Some(cost) = spawned.parsed.cost {
+        block.push_str(&format!("- cost: {cost:.4}\n"));
+    }
+
+    if !spawned.parsed.tool_calls.is_empty() {
+        block.push_str("\n#### Tool calls\n\n");
+        for call in spawned.parsed.tool_calls.iter().take(MAX_TOOL_LINES) {
+            block.push_str(&format!(
+                "- `{}` [{}] {} → {}\n",
+                call.tool, call.status, call.input, call.output
+            ));
+        }
+        if spawned.parsed.tool_calls.len() > MAX_TOOL_LINES {
+            block.push_str(&format!(
+                "- … {} more\n",
+                spawned.parsed.tool_calls.len() - MAX_TOOL_LINES
+            ));
+        }
+    }
+
+    if !spawned.parsed.text.trim().is_empty() {
+        block.push_str("\n#### Reply\n\n~~~text\n");
+        block.push_str(spawned.parsed.text.trim_end());
+        block.push_str("\n~~~\n");
+    }
+
+    decision_log::append(chapter, &block).map(|_| ())
+}
+
+/// Reads the `### Chat` blocks back out of `decisions.qmd`.
+pub fn history(chapter: &Path) -> AppResult<ChatHistory> {
+    let file = crate::fs_guard::read_stage_file(chapter, "decisions")?;
+    let lines: Vec<&str> = file.text.lines().collect();
+    let mut turns = Vec::new();
+    let mut index = 0;
+
+    while index < lines.len() {
+        let line = lines[index].trim_end();
+        if !line.starts_with("### Chat ") {
+            index += 1;
+            continue;
+        }
+
+        let heading = line.trim_start_matches("### Chat ");
+        let timestamp = heading
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_string();
+        let status = heading
+            .rsplit_once('[')
+            .and_then(|(_, tail)| tail.strip_suffix(']'))
+            .unwrap_or("unknown")
+            .to_string();
+
+        let mut fields: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        index += 1;
+        while index < lines.len() {
+            let field = lines[index].trim_end();
+            if !field.starts_with("- ") {
+                break;
+            }
+            if let Some((key, value)) = field[2..].split_once(": ") {
+                fields.insert(key.to_string(), value.to_string());
+            }
+            index += 1;
+        }
+
+        let mut reply = String::new();
+        let mut tool_calls = Vec::new();
+        while index < lines.len() && !lines[index].starts_with("### ") {
+            if lines[index].trim() == "#### Reply" {
+                index += 1;
+                while index < lines.len() && !lines[index].trim_start().starts_with("~~~") {
+                    index += 1;
+                }
+                if index < lines.len() {
+                    index += 1;
+                }
+                let mut body = Vec::new();
+                while index < lines.len() && lines[index].trim_end() != "~~~" {
+                    body.push(lines[index]);
+                    index += 1;
+                }
+                reply = body.join("\n");
+                if index < lines.len() {
+                    index += 1;
+                }
+            } else if lines[index].trim() == "#### Tool calls" {
+                index += 1;
+                while index < lines.len()
+                    && !lines[index].starts_with("#### ")
+                    && !lines[index].starts_with("### ")
+                {
+                    if let Some(call) = parse_chat_tool(lines[index]) {
+                        tool_calls.push(call);
+                    }
+                    index += 1;
+                }
+            } else {
+                index += 1;
+            }
+        }
+
+        let decision_id = fields.get("decision").cloned().unwrap_or_default();
+        let session_id = fields.get("session").cloned().unwrap_or_default();
+        let user = fields.get("user").cloned().unwrap_or_default();
+        let exit_code = fields
+            .get("exit-code")
+            .and_then(|value| value.parse::<i32>().ok());
+        let duration_ms = fields
+            .get("duration-ms")
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0);
+        let cost = fields
+            .get("cost")
+            .and_then(|value| value.parse::<f64>().ok());
+
+        turns.push(ChatTurn {
+            decision_id,
+            session_id,
+            timestamp,
+            user,
+            reply,
+            tool_calls,
+            status,
+            exit_code,
+            duration_ms,
+            cost,
+        });
+    }
+
+    let session_id = turns
+        .iter()
+        .rev()
+        .find(|turn| !turn.session_id.is_empty())
+        .map(|turn| turn.session_id.clone());
+
+    Ok(ChatHistory { session_id, turns })
+}
+
+fn parse_chat_tool(line: &str) -> Option<ToolCall> {
+    let line = line.trim();
+    let rest = line.strip_prefix("- `")?;
+    let (tool, rest) = rest.split_once("` [")?;
+    let (status, rest) = rest.split_once("] ")?;
+    let (input, output) = rest.split_once(" → ").unwrap_or((rest, ""));
+    Some(ToolCall {
+        tool: tool.to_string(),
+        status: status.to_string(),
+        input: input.to_string(),
+        output: output.to_string(),
+    })
+}
+
 /// Records the snippet the agent drafted, even if the scientist edits it after.
 #[allow(clippy::too_many_arguments)]
 fn append_insert_log(
@@ -900,7 +1420,7 @@ mod tests {
     #[test]
     fn parses_text_tool_calls_and_cost() {
         let stdout = concat!(
-            r#"{"type":"step_start","part":{"type":"step-start"}}"#,
+            r#"{"type":"step_start","sessionID":"ses_test","part":{"type":"step-start"}}"#,
             "\n",
             r#"{"type":"tool_use","part":{"type":"tool","tool":"shell","state":{"status":"completed","input":{"command":"ls -1"},"output":"a.txt\nb.txt\n"}}}"#,
             "\n",
@@ -919,6 +1439,78 @@ mod tests {
         assert_eq!(parsed.tool_calls[0].input, "ls -1");
         assert_eq!(parsed.tool_calls[0].output, "a.txt b.txt");
         assert_eq!(parsed.cost, Some(0.0125));
+        assert_eq!(parsed.session_id.as_deref(), Some("ses_test"));
+    }
+
+    #[test]
+    fn reads_chat_history_from_the_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = tmp.path().join("chapter-01");
+        std::fs::create_dir_all(&chapter).unwrap();
+        std::fs::write(
+            chapter.join(crate::fs_guard::DECISIONS_FILE),
+            "# Decisions\n\n### Chat 2026-12-04T12:00:00Z [ok]\n- decision: abc123\n- session: ses_test\n- agent: opencode\n- model: default\n- user: How is the mesh?\n- exit-code: 0\n- duration-ms: 1234\n- tool-calls: 1\n- cost: 0.0010\n\n#### Tool calls\n\n- `read` [completed] instruct.qmd → 42 lines\n\n#### Reply\n\n~~~text\nIt is 188.6 M nodes.\n~~~\n",
+        )
+        .unwrap();
+
+        let history = history(&chapter).unwrap();
+        assert_eq!(history.session_id.as_deref(), Some("ses_test"));
+        assert_eq!(history.turns.len(), 1);
+        let turn = &history.turns[0];
+        assert_eq!(turn.decision_id, "abc123");
+        assert_eq!(turn.user, "How is the mesh?");
+        assert_eq!(turn.reply, "It is 188.6 M nodes.");
+        assert_eq!(turn.tool_calls.len(), 1);
+        assert_eq!(turn.tool_calls[0].tool, "read");
+        assert_eq!(turn.exit_code, Some(0));
+        assert_eq!(turn.cost, Some(0.001));
+    }
+
+    #[test]
+    fn the_first_chat_prompt_carries_the_chapter_context() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = tmp.path().join("chapter-01");
+        std::fs::create_dir_all(chapter.join("plots")).unwrap();
+        for file in crate::fs_guard::CHAPTER_FILES {
+            std::fs::write(chapter.join(file), "content\n").unwrap();
+        }
+
+        let first = build_chat_prompt(&chapter, "Where is the mesh?", true).unwrap();
+        assert!(first.contains("Where is the mesh?"));
+        assert!(first.contains("## Chapter files"));
+        assert!(first.contains("`decisions.qmd`"));
+        assert!(first.contains("Never edit `decisions.qmd`"));
+        assert!(first.contains("read-only"));
+        assert!(first.contains("build agent from the Decisions panel"));
+
+        let next = build_chat_prompt(&chapter, "And the nodes?", false).unwrap();
+        assert_eq!(next, "And the nodes?");
+    }
+
+    #[test]
+    fn detects_a_file_written_during_a_read_only_turn() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = tmp.path().join("chapter-01");
+        std::fs::create_dir_all(chapter.join("code")).unwrap();
+        std::fs::write(chapter.join("scratchpad.qmd"), "notes\n").unwrap();
+        std::fs::write(chapter.join("code/run.py"), "print(1)\n").unwrap();
+
+        let before = snapshot_tree(&chapter).unwrap();
+        assert!(tree_change(&before, &snapshot_tree(&chapter).unwrap()).is_none());
+
+        std::fs::write(chapter.join("scratchpad.qmd"), "rewritten\n").unwrap();
+        let change = tree_change(&before, &snapshot_tree(&chapter).unwrap()).unwrap();
+        assert!(change.contains("modified scratchpad.qmd"), "{change}");
+
+        let before = snapshot_tree(&chapter).unwrap();
+        std::fs::write(chapter.join("code/new.py"), "print(2)\n").unwrap();
+        let change = tree_change(&before, &snapshot_tree(&chapter).unwrap()).unwrap();
+        assert!(change.contains("added code/new.py"), "{change}");
+
+        let before = snapshot_tree(&chapter).unwrap();
+        std::fs::remove_file(chapter.join("code/new.py")).unwrap();
+        let change = tree_change(&before, &snapshot_tree(&chapter).unwrap()).unwrap();
+        assert!(change.contains("removed code/new.py"), "{change}");
     }
 
     #[test]

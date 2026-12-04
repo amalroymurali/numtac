@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { initialStudy } from './lib/api'
-  import AgentPanel from './lib/components/AgentPanel.svelte'
   import ChapterList from './lib/components/ChapterList.svelte'
   import StagePane from './lib/components/StagePane.svelte'
   import SettingsDialog from './lib/components/SettingsDialog.svelte'
@@ -41,7 +40,6 @@
   }
 
   let studyName = $derived(study.index?.name ?? 'No study open')
-  let agentOpen = $state(false)
   let settingsOpen = $state(false)
 
   // `NumTacStudio.app --args <study-root>` opens a study without the picker.
@@ -124,15 +122,6 @@
           onclick={() => ui.stepFont(1)}
         >A+</button>
       </div>
-      <button
-        type="button"
-        class="ghost agent"
-        disabled={!study.selected || study.busy}
-        title="Send the chapter documents to a coding agent"
-        onclick={() => (agentOpen = true)}
-      >
-        <span class="spark" aria-hidden="true">✦</span> Agent…
-      </button>
       <button type="button" class="ghost" disabled={!study.index || study.busy} onclick={() => study.reload()}>
         Rescan
       </button>
@@ -192,7 +181,6 @@
     {/if}
   </footer>
 
-  <AgentPanel bind:open={agentOpen} />
   <SettingsDialog bind:open={settingsOpen} />
 </div>
 
@@ -289,20 +277,10 @@
     background: transparent;
   }
 
-  button.agent {
-    border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong));
-  }
-
   button.settings {
     padding: 0.28rem 0.5rem;
     font-size: 0.9rem;
     line-height: 1;
-  }
-
-  .spark {
-    color: var(--accent);
-    font-size: 0.85em;
-    margin-right: 0.15rem;
   }
 
   button.small {

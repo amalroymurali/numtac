@@ -796,6 +796,73 @@ if (process.env.QA_WORKBENCH === '1') {
   process.exit(0)
 }
 
+if (process.env.QA_CHAT === '1') {
+  const state = {}
+
+  await evaluate(
+    `[...document.querySelectorAll('.tabs button')].find((b) => b.innerText.includes('ScratchPad'))?.click()`,
+  )
+  await sleep(700)
+  await evaluate(
+    `[...document.querySelectorAll('.mode-tabs button')].find((b) => b.innerText.includes('Chat'))?.click()`,
+  )
+  await sleep(400)
+
+  state.empty = await evaluate(`JSON.stringify({
+    tabs: [...document.querySelectorAll('.mode-tabs button')].map((el) => el.innerText.trim()),
+    hint: document.querySelector('.chat-head .hint')?.innerText ?? null,
+    empty: document.querySelector('.empty')?.innerText.replace(/\\s+/g, ' ').trim() ?? null,
+    hasAgentSelect: Boolean(document.querySelector('.chat-head select')),
+  })`)
+
+  await evaluate(`(() => {
+    const textarea = document.querySelector('.composer textarea')
+    if (!textarea) return false
+    textarea.focus()
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    setter.call(textarea, 'What is the mesh size?')
+    textarea.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  })()`)
+  await sleep(150)
+  state.composer = await evaluate(`JSON.stringify({
+    value: document.querySelector('.composer textarea')?.value ?? null,
+    sendDisabled: document.querySelector('.composer .primary')?.disabled ?? null,
+  })`)
+
+  await evaluate("document.querySelector('.composer .primary')?.click()")
+  await sleep(450)
+  state.thinking = await evaluate(`JSON.stringify({
+    thinking: Boolean(document.querySelector('.thinking')),
+    user: document.querySelector('.bubble.user')?.innerText ?? null,
+  })`)
+
+  await sleep(1800)
+  state.reply = await evaluate(`JSON.stringify({
+    thinking: Boolean(document.querySelector('.thinking')),
+    user: document.querySelector('.bubble.user')?.innerText ?? null,
+    assistant: document.querySelector('.bubble.assistant')?.innerText.replace(/\\s+/g, ' ').trim() ?? null,
+    signed: document.querySelector('.signed')?.innerText ?? null,
+    tools: document.querySelector('.tools summary')?.innerText ?? null,
+  })`)
+
+  const shot = await send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(out, Buffer.from(shot.data, 'base64'))
+
+  await evaluate("document.querySelector('.signed')?.click()")
+  await sleep(600)
+  state.decisions = await evaluate(`JSON.stringify({
+    stage: document.querySelector('.decisions-stage') !== null,
+    buildAgent: [...document.querySelectorAll('button')].some((el) => el.innerText.includes('Build agent')),
+    globalAgent: [...document.querySelectorAll('button')].some((el) => el.innerText.trim() === 'Agent…'),
+  })`)
+
+  console.log(JSON.stringify(state, null, 1))
+  console.log(`screenshot: ${out}`)
+  socket.close()
+  process.exit(0)
+}
+
 if (process.env.QA_FIX === '1') {
   const picked = await evaluate(`(() => {
     const select = document.querySelector('.fix select')

@@ -155,23 +155,27 @@ restart; **Reset text** and **Reset layout** restore the defaults.
    anything. Only a signed, verified *decision* can run; surprises cannot. Only
    allow-listed executables run, in the chapter directory, with the result
    appended to the log.
-8. **Prose is edited in place** — Instructions, ScratchPad and Results share
-   one live Markdown editor: headings, emphasis and lists are styled where they
-   are written, and the raw syntax appears on the caret's line. Maths is always
-   rendered; clicking an equation opens a live KaTeX editor with an
+8. **Prose is edited in place** — Instructions, ScratchPad Notes and Results
+   share one live Markdown editor: headings, emphasis and lists are styled where
+   they are written, and the raw syntax appears on the caret's line. Maths is
+   always rendered; clicking an equation opens a live KaTeX editor with an
    inline/display toggle. **Plot…** inserts a `plots/` figure, rendered as an
    iframe in place. The buffer is still the file; **✦ Agent at cursor** drafts a
-   snippet into the buffer without touching disk until ⌘S.
-9. **The agent is a subprocess behind the same gate** — **Agent…** builds one
-   brief from the chapter's prose documents, signs a decision for the task, runs
-   `opencode`/`claude` with the chapter as cwd, and appends every tool call and
-   the final answer to the log. The log is snapshotted before the run; a rewrite
-   by the agent is detected and refused. **✦ Ask agent** in the Decisions
-   composer can draft a one-line surprise or decision, but only the scientist's
-   **Sign & add** appends it.
+   snippet into the buffer without touching disk until ⌘S. It is not offered in
+   the ScratchPad.
+9. **Two agent modes, two gates** — the ScratchPad **Chat** is read-only: it
+   signs a read-only decision, runs OpenCode's `plan` agent (never `--auto`),
+   and verifies the chapter tree is unchanged before logging the turn. The
+   **build** agent is only reachable from the Decisions panel (**✦ Build
+   agent…**): it builds one brief from the chapter's prose documents, signs a
+   decision for the task, runs `opencode`/`claude` with the chapter as cwd, and
+   appends every tool call and the final answer to the log. The log is
+   snapshotted before the run; a rewrite by the agent is detected and refused.
+   **✦ Ask agent** in the Decisions composer can draft a one-line surprise or
+   decision, but only the scientist's **Sign & add** appends it.
 10. **Dashboard is a chapter page** — the Dashboard panel renders
-   `<chapter>/dashboard.html` through `/dashboard/<chapter>`; the agent can
-   build it from ScratchPad. It is a page, not a second editor.
+   `<chapter>/dashboard.html` through `/dashboard/<chapter>`; the build agent
+   can build it from the Decisions panel. It is a page, not a second editor.
 
 Every invariant of the instruction set is now implemented except OS-level write
 confinement for the runner (`sandbox: none` is recorded in each run block) and

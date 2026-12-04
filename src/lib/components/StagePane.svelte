@@ -4,6 +4,7 @@
   import DashboardStage from './DashboardStage.svelte'
   import DecisionsStage from './DecisionsStage.svelte'
   import ProseStage from './ProseStage.svelte'
+  import ScratchpadStage from './ScratchpadStage.svelte'
   import StageWorkspace from './StageWorkspace.svelte'
 
   let chapter = $derived(study.selected)
@@ -56,8 +57,10 @@
         {/each}
       </ul>
     </div>
-  {:else if study.stage === 'instruct' || study.stage === 'scratchpad' || study.stage === 'results'}
+  {:else if study.stage === 'instruct' || study.stage === 'results'}
     <ProseStage {chapter} stage={study.stage} />
+  {:else if study.stage === 'scratchpad'}
+    <ScratchpadStage {chapter} />
   {:else if study.stage === 'decisions'}
     <DecisionsStage {chapter} />
   {:else if study.stage === 'dashboard'}

@@ -188,6 +188,74 @@ pub struct AgentDraft {
     pub text: String,
 }
 
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatReply {
+    /// The signed block that authorised this turn.
+    pub decision: Decision,
+    pub run: AgentRun,
+    pub session_id: String,
+}
+
+/// Runs one read-only chat turn under a signed decision.
+///
+/// The ScratchPad chat never writes the chapter: it runs OpenCode's `plan`
+/// agent and the chapter tree is verified unchanged before the turn is logged.
+/// The build agent, which may write, is only reachable from the Decisions panel.
+#[tauri::command(async)]
+pub fn chat_send(
+    chapter_path: String,
+    message: String,
+    session_id: Option<String>,
+    model: Option<String>,
+) -> AppResult<ChatReply> {
+    let chapter = Path::new(&chapter_path);
+    let message = message.trim();
+    if message.is_empty() {
+        return Err(AppError::new("emptyMessage", "write a message first"));
+    }
+
+    let model = model
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let session_id = session_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+
+    let parameters = serde_json::json!({
+        "agent": "opencode",
+        "model": model.clone(),
+        "mode": "chat-readonly",
+        "read_only": true,
+        "session": session_id.clone(),
+        "task": message,
+        "timeout_seconds": 900,
+    })
+    .to_string();
+
+    let action = format!("Chat (read-only): {message}");
+    let decision = decision_log::sign_new(chapter, "decision", &action, &parameters)?;
+    let id = decision.id.clone().unwrap_or_default();
+
+    match agent_bridge::chat(chapter, &decision, session_id.as_deref(), message) {
+        Ok((run, session)) => Ok(ChatReply {
+            decision,
+            run,
+            session_id: session,
+        }),
+        Err(err) => Err(AppError::new(
+            err.code,
+            format!("decision {id} was signed, but the chat run failed: {}", err.message),
+        )),
+    }
+}
+
+/// Reads the chat turns back out of the chapter's decisions log.
+#[tauri::command]
+pub fn chat_history(chapter_path: String) -> AppResult<agent_bridge::ChatHistory> {
+    agent_bridge::history(Path::new(&chapter_path))
+}
+
 /// Asks the agent for a snippet at the cursor, without touching any file.
 ///
 /// The signed decision is appended first; the snippet is returned to the editor

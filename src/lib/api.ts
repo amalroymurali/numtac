@@ -201,6 +201,49 @@ export interface AgentInsert {
   insertion: string
 }
 
+export interface ChatTurn {
+  /** The signed decision that authorised this turn. */
+  decisionId: string
+  sessionId: string
+  timestamp: string
+  user: string
+  reply: string
+  toolCalls: AgentToolCall[]
+  status: string
+  exitCode: number | null
+  durationMs: number
+  cost: number | null
+}
+
+export interface ChatHistory {
+  /** The session of the newest turn, if any. */
+  sessionId: string | null
+  turns: ChatTurn[]
+}
+
+export interface ChatReply {
+  /** The signed block that authorised this turn. */
+  decision: Decision
+  run: AgentRun
+  sessionId: string
+}
+
+/** Runs one chat turn under a signed decision. */
+/** Runs one read-only chat turn under a signed decision. */
+export async function chatSend(
+  chapterPath: string,
+  message: string,
+  sessionId?: string,
+  model?: string,
+): Promise<ChatReply> {
+  return invoke<ChatReply>('chat_send', { chapterPath, message, sessionId, model })
+}
+
+/** Reads the chat turns back out of the chapter's decisions log. */
+export async function chatHistory(chapterPath: string): Promise<ChatHistory> {
+  return invoke<ChatHistory>('chat_history', { chapterPath })
+}
+
 export interface JobSubmission {
   host: string
   remoteDir: string

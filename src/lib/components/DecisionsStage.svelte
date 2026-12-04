@@ -12,6 +12,7 @@
   } from '../api'
   import { docs } from '../docs.svelte'
   import { describeError } from '../errors'
+  import AgentPanel from './AgentPanel.svelte'
   import QmdPreview from './QmdPreview.svelte'
 
   let { chapter }: { chapter: ChapterEntry } = $props()
@@ -41,6 +42,7 @@
   let drafting = $state(false)
   let composeError = $state<string | null>(null)
   let composeNotice = $state<string | null>(null)
+  let agentOpen = $state(false)
 
   let entry = $derived(docs.peek(chapter.id, 'decisions'))
 
@@ -243,6 +245,13 @@
         title="Submit this decision's script over SSH"
         onclick={submit}
       >Submit</button>
+      <button
+        type="button"
+        class="ghost build"
+        disabled={busy !== null}
+        title="Run the build agent under a signed decision (writes code/, data/, plots/)"
+        onclick={() => (agentOpen = true)}
+      ><span class="spark" aria-hidden="true">✦</span> Build agent…</button>
     </header>
 
     {#if actionError}
@@ -405,6 +414,8 @@
   </section>
 </div>
 
+<AgentPanel bind:open={agentOpen} />
+
 <style>
   .decisions-stage {
     flex: 1;
@@ -543,6 +554,10 @@
   .ghost:disabled {
     opacity: 0.45;
     cursor: default;
+  }
+
+  .spark {
+    color: var(--accent);
   }
 
   .banner {

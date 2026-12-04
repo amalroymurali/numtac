@@ -2,9 +2,12 @@
 
 Date: 2026-12-04
 
-The **Agent…** button in the titlebar hands the chapter to a local coding agent
-(`opencode` by default, `claude` optional) and brings the result back into the
-decisions log.
+The **Build agent…** button in the Decisions panel hands the chapter to a local
+coding agent (`opencode` by default, `claude` optional) and brings the result
+back into the decisions log. It is the only build-mode entry point: the agent
+may write under `code/`, `data/` and `plots/`.
+
+The ScratchPad has a separate **read-only chat**; see below.
 
 ## What the agent receives
 
@@ -71,9 +74,10 @@ The dialog shows all of it. The same data is appended to `decisions.qmd` as:
 
 ## Insertion at the cursor
 
-The Instruct live editor has its own entry point: **✦ Agent at cursor** (⌘⏎)
-opens a popover, signs a decision for the instruction, and asks the agent for a
-snippet instead of a chapter-wide task.
+The Instruct and Results live editors have their own entry point: **✦ Agent at
+cursor** (⌘⏎) opens a popover, signs a decision for the instruction, and asks
+the agent for a snippet instead of a chapter-wide task. The ScratchPad has no
+such button: its only LLM is the read-only chat.
 
 - The caret snaps to the end of the current block, so a list item or a paragraph
   is never split.
@@ -99,6 +103,30 @@ returns one cleaned line of at most 240 characters. That line lands in the
 composer, **not** in `decisions.qmd`: the scientist edits it and presses
 **Sign & add**, which calls `add_entry` and appends the signed block. The
 drafting run is logged as `### Agent … [draft surprise|decision ok]`.
+
+## ScratchPad chat (read-only)
+
+The ScratchPad **Chat** tab is a conversation, not a build run. `chat_send`
+signs a read-only decision, then `agent_bridge::chat` starts OpenCode with
+`--agent plan` and **never** `--auto`. The `plan` agent denies `edit` and
+`browser`, so the model can read and reason but cannot change a chapter file.
+
+The bridge does not trust the prompt alone:
+
+1. it snapshots every path in the chapter tree (length, mtime, directory
+   entries) before the turn;
+2. it runs the turn;
+3. it snapshots again and aborts with `readOnlyViolation` if anything was
+   added, removed or modified — the turn is not appended to the log.
+
+The first turn creates a session titled `NumTacStudio chat — <chapter>` and
+records the session id in the log. Later turns pass `--session <id>`, so the
+conversation survives a restart; `chat_history` rebuilds the transcript from
+`### Chat …` blocks in `decisions.qmd`.
+
+Only `opencode` is accepted for chat (`readOnlyChat` otherwise). The build
+agent remains the only path that can write, and it is only reachable from the
+Decisions panel.
 
 ## Non-interactive tool use needs `--auto`
 

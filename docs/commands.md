@@ -159,8 +159,8 @@ Errors: `notADecision`, `notSigned`, `badSignature`, `agentNotAllowed`,
 
 ## `dispatch_agent`
 
-One click from the agent dialog: sign a decision for the task, then run the
-agent on it.
+One click from the **Build agent…** dialog in the Decisions panel: sign a
+decision for the task, then run the agent on it.
 
 ```ts
 dispatchAgent(chapterPath, task, agent?, model?): Promise<AgentDispatch>
@@ -171,6 +171,39 @@ agent starts, so it exists even when the run fails.
 
 Errors: `emptyTask`, plus every `run_agent` error (prefixed with the decision
 id).
+
+## `chat_send`
+
+Runs one **read-only** chat turn in the ScratchPad.
+
+```ts
+chatSend(chapterPath, message, sessionId?, model?): Promise<ChatReply>
+```
+
+`ChatReply`: `{ decision, run, sessionId }`. The decision is signed with
+`mode: "chat-readonly"` and `read_only: true`; the backend then runs OpenCode's
+`plan` agent (never `--auto`) with the chapter as cwd. The first turn creates a
+session; later turns continue it by `sessionId`.
+
+The chapter tree is snapshotted before and after the turn. If any path was
+added, removed or modified, the command fails with `readOnlyViolation` and the
+turn is not logged.
+
+Errors: `emptyMessage`, `readOnlyChat`, `readOnlyViolation`, `notSigned`,
+`badSignature`, `spawn`, `noSession`, `logTampered`, `io`.
+
+## `chat_history`
+
+Rebuilds the ScratchPad transcript from `### Chat …` blocks in
+`decisions.qmd`.
+
+```ts
+chatHistory(chapterPath): Promise<ChatHistory>
+```
+
+`ChatHistory`: `{ sessionId, turns }`, where each turn is
+`{ decisionId, sessionId, timestamp, user, reply, toolCalls, status, exitCode,
+durationMs, cost }`. Read-only: it never writes the log.
 
 ## `agent_insert`
 

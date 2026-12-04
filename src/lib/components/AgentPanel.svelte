@@ -129,12 +129,12 @@
       if (event.target === event.currentTarget) close()
     }}
   >
-    <div class="panel" role="dialog" aria-modal="true" aria-label="Send the chapter to a coding agent">
+    <div class="panel" role="dialog" aria-modal="true" aria-label="Run the build agent under a signed decision">
       <header class="head">
         <div class="title">
-          <h2>Agent</h2>
+          <h2>Build agent</h2>
           <span class="sub">
-            reads the chapter documents · works inside the chapter · every tool call is logged
+            writes inside code/, data/, plots/ · launched from Decisions · every tool call is logged
           </span>
         </div>
         <button type="button" class="icon" title="Close (Esc)" onclick={close}>✕</button>

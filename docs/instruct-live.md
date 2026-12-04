@@ -63,7 +63,9 @@ rather than an invented one.
 ## Agent at the cursor
 
 The docbar button **✦ Agent at cursor** (or **⌘⏎** inside the editor) opens a
-small popover anchored under the caret. Type an instruction, press **Insert**:
+small popover anchored under the caret. It is available on Instructions and
+Results, but not in the ScratchPad, whose only LLM is the read-only chat. Type
+an instruction, press **Insert**:
 
 1. the caret is snapped to the end of the current block, so a paragraph is never
    split mid-sentence or mid-list-item (on a blank line it stays put);

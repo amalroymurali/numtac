@@ -1,6 +1,7 @@
 //! The frontend reads these payloads by exact key name, so the serde shape is
 //! part of the contract. `src/lib/api.ts` mirrors it.
 
+use numtacstudio_lib::agent_bridge::{ChatTurn, ToolCall};
 use numtacstudio_lib::fs_guard::StageFile;
 use numtacstudio_lib::decision_log::{AppendResult, Decision};
 
@@ -74,5 +75,45 @@ fn append_result_uses_camel_case_keys() {
     let json = serde_json::to_value(&result).unwrap();
     for key in ["bytesAppended", "totalBytes", "fingerprint", "modifiedAtMs"] {
         assert!(json.get(key).is_some(), "missing {key} in {json}");
+    }
+}
+
+#[test]
+fn chat_turn_uses_camel_case_keys() {
+    let turn = ChatTurn {
+        decision_id: "abc123".into(),
+        session_id: "ses_test".into(),
+        timestamp: "2026-12-04T12:00:00Z".into(),
+        user: "How is the mesh?".into(),
+        reply: "188.6 M nodes.".into(),
+        tool_calls: vec![ToolCall {
+            tool: "read".into(),
+            status: "completed".into(),
+            input: "instruct.qmd".into(),
+            output: "42 lines".into(),
+        }],
+        status: "ok".into(),
+        exit_code: Some(0),
+        duration_ms: 1234,
+        cost: Some(0.001),
+    };
+
+    let json = serde_json::to_value(&turn).unwrap();
+    for key in [
+        "decisionId",
+        "sessionId",
+        "timestamp",
+        "user",
+        "reply",
+        "toolCalls",
+        "status",
+        "exitCode",
+        "durationMs",
+        "cost",
+    ] {
+        assert!(json.get(key).is_some(), "missing {key} in {json}");
+    }
+    for key in ["tool", "status", "input", "output"] {
+        assert!(json["toolCalls"][0].get(key).is_some(), "missing tool call {key}");
     }
 }
