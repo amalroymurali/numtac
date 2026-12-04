@@ -104,8 +104,9 @@ drafting run is logged as `### Agent … [draft surprise|decision ok]`.
 
 A plain `opencode run` **rejects every tool call** in a non-interactive session
 ("cannot ask the user for permission"). Without `--auto` the agent can only
-talk. The bridge therefore always passes `--auto`, which is why the decision
-gate and the audit log matter: the agent acts without a per-call prompt.
+talk. The chapter-wide run therefore always passes `--auto`, which is why the
+decision gate and the audit log matter: the agent acts without a per-call
+prompt. Insertion and drafting are text-only and run without `--auto`.
 
 ## Guard rails
 
