@@ -133,7 +133,7 @@ numtacstudio/
 8. **Instruct is edited in place** — the live Markdown view styles headings,
    emphasis and lists where they are written, and reveals the raw syntax on the
    caret's line. Maths is always rendered; clicking an equation opens a live
-   KaTeX editor with a symbol palette and an inline/display toggle. The buffer
+   KaTeX editor with an inline/display toggle. The buffer
    is still the file; **✦ Agent at cursor** drafts a snippet into the buffer
    without touching disk until ⌘S.
 9. **The agent is a subprocess behind the same gate** — **Agent…** builds one

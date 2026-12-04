@@ -87,7 +87,6 @@ if (process.env.QA_MATH === '1') {
     title: document.querySelector('.math-pop .title')?.innerText,
     badge: document.querySelector('.math-pop .badge')?.innerText,
     tex: document.querySelector('.math-pop textarea')?.value,
-    palette: document.querySelectorAll('.math-pop .palette button').length,
     preview: document.querySelectorAll('.math-pop .preview .katex').length,
   })`)
 

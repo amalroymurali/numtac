@@ -29,9 +29,6 @@ shows an equation — and clicking it opens an equation editor anchored at the
 equation:
 
 - a LaTeX field with a **live rendered preview** that updates as you type;
-- a 33-symbol palette (fractions, roots, scripts, sums, integrals, Greek,
-  relations, arrows) that inserts at the caret and places it inside the first
-  `{}` of a template;
 - an **inline / display** toggle; converting an inline equation to display gives
   it its own `$$` block;
 - **Remove** deletes the whole equation.

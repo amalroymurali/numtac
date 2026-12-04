@@ -15,47 +15,6 @@
     onclose: () => void
   } = $props()
 
-  interface Symbol {
-    label: string
-    tex: string
-  }
-
-  const PALETTE: Symbol[] = [
-    { label: 'a/b', tex: '\\frac{}{}' },
-    { label: '√', tex: '\\sqrt{}' },
-    { label: 'x²', tex: '^{}' },
-    { label: 'xₙ', tex: '_{}' },
-    { label: '∑', tex: '\\sum_{}^{}' },
-    { label: '∫', tex: '\\int_{}^{}' },
-    { label: '∂', tex: '\\partial' },
-    { label: '∇', tex: '\\nabla' },
-    { label: 'α', tex: '\\alpha' },
-    { label: 'β', tex: '\\beta' },
-    { label: 'γ', tex: '\\gamma' },
-    { label: 'δ', tex: '\\delta' },
-    { label: 'ε', tex: '\\epsilon' },
-    { label: 'θ', tex: '\\theta' },
-    { label: 'λ', tex: '\\lambda' },
-    { label: 'μ', tex: '\\mu' },
-    { label: 'ν', tex: '\\nu' },
-    { label: 'ρ', tex: '\\rho' },
-    { label: 'σ', tex: '\\sigma' },
-    { label: 'τ', tex: '\\tau' },
-    { label: 'φ', tex: '\\phi' },
-    { label: 'ω', tex: '\\omega' },
-    { label: 'Δ', tex: '\\Delta' },
-    { label: 'Ω', tex: '\\Omega' },
-    { label: '≤', tex: '\\le' },
-    { label: '≥', tex: '\\ge' },
-    { label: '≠', tex: '\\ne' },
-    { label: '≈', tex: '\\approx' },
-    { label: '±', tex: '\\pm' },
-    { label: '×', tex: '\\times' },
-    { label: '·', tex: '\\cdot' },
-    { label: '→', tex: '\\to' },
-    { label: '∞', tex: '\\infty' },
-  ]
-
   let tex = $state('')
   let display = $state(false)
   let input = $state<HTMLTextAreaElement>()
@@ -83,23 +42,6 @@
       trust: false,
       output: 'htmlAndMathml',
       errorColor: '#cf3b3b',
-    })
-  }
-
-  function insert(snippet: string): void {
-    const element = input
-    if (!element) return
-
-    const start = element.selectionStart
-    const end = element.selectionEnd
-    tex = tex.slice(0, start) + snippet + tex.slice(end)
-
-    // Put the caret inside the first `{}` of a template, or after the symbol.
-    const placeholder = snippet.indexOf('{}')
-    const caret = placeholder >= 0 ? start + placeholder + 1 : start + snippet.length
-    void tick().then(() => {
-      element.focus()
-      element.setSelectionRange(caret, caret)
     })
   }
 
@@ -148,17 +90,7 @@
     aria-label="LaTeX"
   ></textarea>
 
-  <div class="palette">
-    {#each PALETTE as symbol (symbol.label)}
-      <button
-        type="button"
-        title={symbol.tex}
-        onclick={() => insert(symbol.tex)}
-      >{symbol.label}</button>
-    {/each}
-  </div>
-
-  <div class="preview" class:display={target.display}>
+  <div class="preview" class:display>
     {#if tex.trim()}
       <div class="rendered">{@html preview}</div>
     {:else}
@@ -167,7 +99,7 @@
   </div>
 
   <div class="actions">
-    <span class="hint">⌘⏎ apply · Esc cancel</span>
+    <span class="hint">⌘⏎ apply · esc</span>
     {#if removable}
       <button type="button" class="remove" onclick={() => onapply('', display)}>Remove</button>
     {/if}
@@ -180,7 +112,7 @@
   .math-pop {
     position: fixed;
     z-index: 55;
-    width: 27rem;
+    width: 24rem;
     display: flex;
     flex-direction: column;
     gap: 0.45rem;
@@ -211,7 +143,6 @@
   .badge {
     font: inherit;
     font-size: 0.62rem;
-    cursor: pointer;
     letter-spacing: 0.05em;
     text-transform: uppercase;
     color: var(--muted);
@@ -219,6 +150,7 @@
     border-radius: 999px;
     padding: 0.05rem 0.35rem;
     background: var(--panel-alt);
+    cursor: pointer;
   }
 
   .badge:hover {
@@ -253,7 +185,7 @@
     border-radius: 6px;
     padding: 0.4rem 0.5rem;
     resize: vertical;
-    min-height: 3.2rem;
+    min-height: 3.6rem;
     max-height: 9rem;
   }
 
@@ -262,46 +194,21 @@
     outline-offset: 0;
   }
 
-  .palette {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.22rem;
-  }
-
-  .palette button {
-    font: inherit;
-    font-size: 0.72rem;
-    line-height: 1;
-    min-width: 1.6rem;
-    height: 1.55rem;
-    padding: 0 0.28rem;
-    color: var(--text);
-    background: var(--panel-alt);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    cursor: pointer;
-  }
-
-  .palette button:hover {
-    background: var(--hover);
-    border-color: var(--border-strong);
-  }
-
   .preview {
-    min-height: 2.9rem;
-    max-height: 9rem;
+    min-height: 3.4rem;
+    max-height: 10rem;
     overflow: auto;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 0.45rem 0.5rem;
+    padding: 0.5rem;
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: 6px;
   }
 
   .rendered {
-    font-size: 0.95rem;
+    font-size: 0.98rem;
   }
 
   .preview.display .rendered {
@@ -321,8 +228,9 @@
 
   .hint {
     flex: 1;
-    font-size: 0.66rem;
+    font-size: 0.64rem;
     color: var(--muted);
+    white-space: nowrap;
   }
 
   .ghost,
