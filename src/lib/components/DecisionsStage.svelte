@@ -94,7 +94,8 @@
       return false
     }
     if ('command' in params || 'host' in params || 'script' in params) return false
-    return true
+    const task = typeof params.task === 'string' ? params.task : (item.action ?? '')
+    return task.trim().length > 0
   }
 
   function executionsFor(id: string | null): ExecutionEntry[] {
