@@ -1,0 +1,72 @@
+//! The frontend reads these payloads by exact key name, so the serde shape is
+//! part of the contract. `src/lib/api.ts` mirrors it.
+
+use numtacstudio_lib::fs_guard::StageFile;
+use numtacstudio_lib::workbench_log::{AppendResult, Decision};
+
+#[test]
+fn stage_file_uses_camel_case_keys() {
+    let file = StageFile {
+        path: "/study/chapter-01/draft.qmd".into(),
+        stage: "draft".into(),
+        text: "hello".into(),
+        bytes: 5,
+        modified_at_ms: 1_700_000_000_000,
+        fingerprint: "0123456789abcdef".into(),
+    };
+
+    let json = serde_json::to_value(&file).unwrap();
+    for key in ["path", "stage", "text", "bytes", "modifiedAtMs", "fingerprint"] {
+        assert!(json.get(key).is_some(), "missing {key} in {json}");
+    }
+    assert!(json.get("modified_at_ms").is_none());
+}
+
+#[test]
+fn decision_uses_camel_case_keys() {
+    let decision = Decision {
+        id: Some("4f6c".into()),
+        heading: "## Decision 2026-12-03T10:15:00Z [SIGNED]".into(),
+        timestamp: Some("2026-12-03T10:15:00Z".into()),
+        status: "SIGNED".into(),
+        action: Some("run".into()),
+        parameters: None,
+        signature: Some("9f2a".into()),
+        signed_by: Some("roymurali".into()),
+        signed_at: Some("2026-12-03T10:16:12Z".into()),
+        line: 3,
+        raw: "…".into(),
+    };
+
+    let json = serde_json::to_value(&decision).unwrap();
+    for key in [
+        "id",
+        "heading",
+        "timestamp",
+        "status",
+        "action",
+        "signature",
+        "signedBy",
+        "signedAt",
+        "line",
+        "raw",
+    ] {
+        assert!(json.get(key).is_some(), "missing {key} in {json}");
+    }
+    assert!(json.get("signed_by").is_none());
+}
+
+#[test]
+fn append_result_uses_camel_case_keys() {
+    let result = AppendResult {
+        bytes_appended: 12,
+        total_bytes: 400,
+        fingerprint: "ab".into(),
+        modified_at_ms: 1_700_000_000_000,
+    };
+
+    let json = serde_json::to_value(&result).unwrap();
+    for key in ["bytesAppended", "totalBytes", "fingerprint", "modifiedAtMs"] {
+        assert!(json.get(key).is_some(), "missing {key} in {json}");
+    }
+}

@@ -1,18 +1,34 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { EditorState } from '@codemirror/state'
   import { EditorView } from '@codemirror/view'
   import { basicSetup } from 'codemirror'
   import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
+  import { editorBridge } from '../editor/bridge'
+  import { editorCache } from '../editor/cache'
   import { quartoDecorations, studioTheme } from '../editor/quarto'
 
-  let { text, docKey }: { text: string; docKey: string } = $props()
+  let {
+    text,
+    docKey,
+    revision,
+    onChange,
+  }: {
+    text: string
+    docKey: string
+    /** Bumped when the buffer is replaced from disk; not on user edits. */
+    revision: number
+    onChange?: (text: string) => void
+  } = $props()
 
   let host = $state<HTMLDivElement>()
   let view: EditorView | null = null
-  let currentKey = ''
-  const scrollPositions = new Map<string, number>()
-  const stateCache = new Map<string, EditorState>()
+  let appliedKey = ''
+  let appliedRevision = -1
+
+  $effect(() => {
+    editorBridge.setHandler(onChange)
+  })
 
   function extensions() {
     return [
@@ -20,48 +36,67 @@
       markdown({ base: markdownLanguage }),
       quartoDecorations,
       studioTheme,
-      // Phase 1: strictly read-only.
-      EditorState.readOnly.of(true),
-      EditorView.editable.of(false),
       EditorView.lineWrapping,
+      EditorView.updateListener.of((update) => {
+        if (update.docChanged) editorBridge.notify(update.state.doc.toString())
+      }),
     ]
   }
 
   function onScroll() {
-    if (view) scrollPositions.set(currentKey, view.scrollDOM.scrollTop)
+    if (view) editorCache.rememberScrollTop(appliedKey, view.scrollDOM.scrollTop)
   }
 
   onMount(() => {
     if (!host) return
-    currentKey = docKey
-    view = new EditorView({ doc: text, extensions: extensions(), parent: host })
+
+    const initial = untrack(() => ({ text, docKey, revision }))
+    appliedKey = initial.docKey
+    appliedRevision = initial.revision
+
+    const cached = editorCache.state(initial.docKey)
+    view = new EditorView({
+      state:
+        cached ??
+        EditorState.create({ doc: initial.text, extensions: extensions() }),
+      parent: host,
+    })
+    view.scrollDOM.scrollTop = editorCache.scrollTop(initial.docKey)
     view.scrollDOM.addEventListener('scroll', onScroll, { passive: true })
 
     return () => {
+      if (view) editorCache.rememberState(appliedKey, view.state)
       view?.scrollDOM.removeEventListener('scroll', onScroll)
       view?.destroy()
       view = null
+      editorBridge.setHandler(undefined)
     }
   })
 
   // Swapping documents reuses the single EditorView, so the DOM is never
-  // rebuilt and each document keeps its own scroll position.
+  // rebuilt and each document keeps its own state and scroll position.
   $effect(() => {
-    const nextText = text
-    const nextKey = docKey
+    const key = docKey
+    const rev = revision
     if (!view) return
-    if (nextKey === currentKey && view.state.doc.toString() === nextText) return
+    if (key === appliedKey && rev === appliedRevision) return
 
-    stateCache.set(currentKey, view.state)
-    currentKey = nextKey
+    const nextText = untrack(() => text)
+    editorCache.rememberState(appliedKey, view.state)
 
-    const cached = stateCache.get(nextKey)
+    appliedKey = key
+    appliedRevision = rev
+
+    const cached = editorCache.state(key)
+    editorBridge.beginSwap()
     if (cached && cached.doc.toString() === nextText) {
       view.setState(cached)
     } else {
       view.setState(EditorState.create({ doc: nextText, extensions: extensions() }))
     }
-    view.scrollDOM.scrollTop = scrollPositions.get(nextKey) ?? 0
+    editorBridge.endSwap()
+
+    view.scrollDOM.scrollTop = editorCache.scrollTop(key)
   })
 </script>
 

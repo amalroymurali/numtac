@@ -12,6 +12,7 @@ use crate::chapter_index::{self, StudyIndex};
 use crate::error::AppResult;
 use crate::fs_guard::{self, StageFile};
 use crate::preview_server::{self, PlotEntry, PreviewInfo, PreviewServer};
+use crate::workbench_log::{self, AppendResult, Decision};
 
 /// Validates a study root and returns its chapter index.
 ///
@@ -25,6 +26,40 @@ pub fn open_study(path: String) -> AppResult<StudyIndex> {
 #[tauri::command]
 pub fn read_stage_file(chapter_path: String, stage: String) -> AppResult<StageFile> {
     fs_guard::read_stage_file(Path::new(&chapter_path), &stage)
+}
+
+/// Writes one of the six stage files byte for byte.
+///
+/// Refuses `workbench.qmd` (append-only), a chapter that violates the closed
+/// schema, and a stale `expected_fingerprint` (the file changed on disk).
+#[tauri::command]
+pub fn save_stage_file(
+    chapter_path: String,
+    stage: String,
+    text: String,
+    expected_fingerprint: String,
+) -> AppResult<StageFile> {
+    fs_guard::save_stage_file(
+        Path::new(&chapter_path),
+        &stage,
+        &text,
+        &expected_fingerprint,
+    )
+}
+
+/// Parses the decision blocks of a chapter's workbench log.
+#[tauri::command]
+pub fn list_decisions(chapter_path: String) -> AppResult<Vec<Decision>> {
+    workbench_log::list_decisions(Path::new(&chapter_path))
+}
+
+/// Appends one entry at the end of `workbench.qmd`; never rewrites history.
+#[tauri::command]
+pub fn append_workbench_entry(
+    chapter_path: String,
+    markdown: String,
+) -> AppResult<AppendResult> {
+    workbench_log::append(Path::new(&chapter_path), &markdown)
 }
 
 /// Starts the loopback plot server for a study root. Idempotent per root.

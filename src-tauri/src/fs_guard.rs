@@ -30,6 +30,9 @@ pub const CHAPTER_DIRS: [&str; 3] = ["code", "data", "plots"];
 /// Generated study-level output directory; never hand-edited.
 pub const SITE_DIR: &str = "_site";
 
+/// The append-only audit log; only [`crate::workbench_log`] may write it.
+pub const WORKBENCH_FILE: &str = "workbench.qmd";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ViolationKind {
@@ -198,6 +201,8 @@ pub struct StageFile {
     /// Size in bytes on disk (equal to `text.len()` for valid UTF-8).
     pub bytes: usize,
     pub modified_at_ms: u64,
+    /// Change-detection token for optimistic locking (not a security hash).
+    pub fingerprint: String,
 }
 
 /// Reads one of the six stage files of a chapter. Read-only.
@@ -241,6 +246,7 @@ pub fn read_stage_file(chapter: &Path, stage: &str) -> AppResult<StageFile> {
         stage: stage.to_string(),
         path: path.display().to_string(),
         bytes: text.len(),
+        fingerprint: fingerprint(text.as_bytes()),
         modified_at_ms: metadata
             .modified()
             .ok()
@@ -249,6 +255,150 @@ pub fn read_stage_file(chapter: &Path, stage: &str) -> AppResult<StageFile> {
             .unwrap_or(0),
         text,
     })
+}
+
+/// FNV-1a 64-bit over the file bytes, as hex.
+///
+/// This is an optimistic-lock token, **not** a security primitive: it lets the
+/// backend refuse a save when the file changed on disk since it was read. The
+/// cryptographic hash arrives with decision signing in phase 4.
+pub fn fingerprint(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// Writes one of the six stage files, byte for byte.
+///
+/// Rules enforced here (Instruction Set §1, §7):
+///   * only the six schema file names can be written — no new entries, ever;
+///   * `workbench.qmd` is refused: it is append-only and owned by
+///     [`crate::workbench_log`];
+///   * the chapter must still match the closed schema;
+///   * the caller must present the fingerprint it read, otherwise the save is
+///     refused as a conflict (someone else edited the file);
+///   * the bytes are written to a scratch file inside `code/`, renamed over the
+///     target, then read back and compared — so the chapter root never contains
+///     an entry outside the schema, even transiently, and a partial write can
+///     never be observed.
+pub fn save_stage_file(
+    chapter: &Path,
+    stage: &str,
+    text: &str,
+    expected_fingerprint: &str,
+) -> AppResult<StageFile> {
+    let file_name = stage_file_name(stage)
+        .ok_or_else(|| AppError::new("unknownStage", format!("unknown stage: {stage}")))?;
+
+    if file_name == WORKBENCH_FILE {
+        return Err(AppError::new(
+            "appendOnly",
+            "workbench.qmd is append-only; use append_workbench_entry instead of saving it",
+        ));
+    }
+
+    if !chapter.is_dir() {
+        return Err(AppError::new(
+            "notADirectory",
+            format!("chapter is not a folder: {}", chapter.display()),
+        ));
+    }
+
+    let chapter = chapter.canonicalize().map_err(|err| {
+        AppError::new("io", format!("cannot resolve {}: {err}", chapter.display()))
+    })?;
+
+    if let Err(violations) = validate_chapter_schema(&chapter) {
+        return Err(AppError::new(
+            "invalidChapter",
+            format!(
+                "refusing to write into a chapter that violates the closed schema ({} violation(s))",
+                violations.len()
+            ),
+        ));
+    }
+
+    let path = chapter.join(file_name);
+    let current = fs::read(&path)
+        .map_err(|err| AppError::new("notFound", format!("cannot read {}: {err}", path.display())))?;
+
+    let current_fingerprint = fingerprint(&current);
+    if current_fingerprint != expected_fingerprint {
+        return Err(AppError::new(
+            "conflict",
+            "the file changed on disk since it was opened; reload it before saving",
+        ));
+    }
+
+    write_atomic(&chapter, &path, text.as_bytes())?;
+
+    let written = fs::read(&path)
+        .map_err(|err| AppError::new("io", format!("cannot read back {}: {err}", path.display())))?;
+    if written != text.as_bytes() {
+        return Err(AppError::new(
+            "verifyFailed",
+            "the bytes read back differ from the bytes written; the file was left untouched",
+        ));
+    }
+
+    Ok(StageFile {
+        stage: stage.to_string(),
+        path: path.display().to_string(),
+        bytes: written.len(),
+        modified_at_ms: fs::metadata(&path)
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|elapsed| elapsed.as_millis() as u64)
+            .unwrap_or(0),
+        fingerprint: fingerprint(&written),
+        text: text.to_string(),
+    })
+}
+
+/// Atomic replace: scratch file in `code/`, then `rename` over the target.
+fn write_atomic(chapter: &Path, target: &Path, bytes: &[u8]) -> AppResult<()> {
+    use std::io::Write;
+
+    let name = target
+        .file_name()
+        .ok_or_else(|| AppError::new("io", "target has no file name"))?
+        .to_string_lossy()
+        .into_owned();
+
+    let scratch = chapter.join("code");
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    let temporary = scratch.join(format!(".{name}.tmp-{}-{unique}", std::process::id()));
+
+    let write = (|| -> std::io::Result<()> {
+        let mut handle = fs::File::create(&temporary)?;
+        handle.write_all(bytes)?;
+        handle.sync_all()
+    })();
+
+    if let Err(err) = write {
+        let _ = fs::remove_file(&temporary);
+        return Err(AppError::new(
+            "io",
+            format!("cannot write {}: {err}", temporary.display()),
+        ));
+    }
+
+    if let Err(err) = fs::rename(&temporary, target) {
+        let _ = fs::remove_file(&temporary);
+        return Err(AppError::new(
+            "io",
+            format!("cannot replace {}: {err}", target.display()),
+        ));
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -398,5 +548,91 @@ mod tests {
             read_stage_file(&chapter, "results").unwrap_err().code,
             "notUtf8"
         );
+    }
+
+    #[test]
+    fn fingerprints_detect_change() {
+        assert_eq!(fingerprint(b"abc"), fingerprint(b"abc"));
+        assert_ne!(fingerprint(b"abc"), fingerprint(b"abd"));
+    }
+
+    #[test]
+    fn saves_bytes_exactly() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path(), "chapter-01");
+        let original =
+            "---\r\ntitle: \"Café\"\r\n---\r\n\r\nline with trailing spaces   \r\n\ttabbed\r\nno final newline";
+        fs::write(chapter.join("draft.qmd"), original).unwrap();
+
+        let file = read_stage_file(&chapter, "draft").unwrap();
+        let edited = original.replace("trailing spaces", "trailing   spaces");
+        let saved = save_stage_file(&chapter, "draft", &edited, &file.fingerprint).unwrap();
+
+        assert_eq!(fs::read(chapter.join("draft.qmd")).unwrap(), edited.as_bytes());
+        assert_eq!(saved.text, edited);
+        assert_eq!(saved.bytes, edited.len());
+        assert_eq!(saved.fingerprint, fingerprint(edited.as_bytes()));
+    }
+
+    #[test]
+    fn save_refuses_a_stale_fingerprint() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path(), "chapter-01");
+        let file = read_stage_file(&chapter, "draft").unwrap();
+
+        fs::write(chapter.join("draft.qmd"), "changed elsewhere\n").unwrap();
+        let error = save_stage_file(&chapter, "draft", "mine\n", &file.fingerprint).unwrap_err();
+        assert_eq!(error.code, "conflict");
+        assert_eq!(
+            fs::read_to_string(chapter.join("draft.qmd")).unwrap(),
+            "changed elsewhere\n"
+        );
+    }
+
+    #[test]
+    fn save_refuses_the_append_only_workbench_log() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path(), "chapter-01");
+        let file = read_stage_file(&chapter, "workbench").unwrap();
+
+        let error = save_stage_file(&chapter, "workbench", "rewritten\n", &file.fingerprint).unwrap_err();
+        assert_eq!(error.code, "appendOnly");
+        assert_eq!(
+            fs::read_to_string(chapter.join("workbench.qmd")).unwrap(),
+            "# placeholder\n"
+        );
+    }
+
+    #[test]
+    fn save_never_adds_entries_to_the_chapter_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path(), "chapter-01");
+        let listing = |dir: &Path| -> Vec<String> {
+            let mut names: Vec<String> = fs::read_dir(dir)
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+
+        let before = listing(&chapter);
+        let file = read_stage_file(&chapter, "draft").unwrap();
+        save_stage_file(&chapter, "draft", "# new\n", &file.fingerprint).unwrap();
+
+        assert_eq!(listing(&chapter), before);
+        assert!(listing(&chapter.join("code")).is_empty(), "scratch file left behind");
+    }
+
+    #[test]
+    fn save_refuses_an_invalid_chapter() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path(), "chapter-01");
+        fs::write(chapter.join("stray.txt"), "x").unwrap();
+
+        let file = read_stage_file(&chapter, "draft").unwrap();
+        let error = save_stage_file(&chapter, "draft", "x", &file.fingerprint).unwrap_err();
+        assert_eq!(error.code, "invalidChapter");
     }
 }

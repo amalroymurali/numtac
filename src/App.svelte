@@ -4,15 +4,33 @@
   import ChapterList from './lib/components/ChapterList.svelte'
   import StagePane from './lib/components/StagePane.svelte'
   import StageTabs from './lib/components/StageTabs.svelte'
+  import { docs } from './lib/docs.svelte'
   import { study } from './lib/study.svelte'
 
   async function onKeydown(event: KeyboardEvent) {
     if (!event.metaKey) return
-    if (event.key.toLowerCase() === 'o') {
+    const key = event.key.toLowerCase()
+
+    if (key === 'o') {
       event.preventDefault()
       await study.chooseRoot()
-    } else if (event.key.toLowerCase() === 'r' && study.index) {
+      return
+    }
+
+    if (key === 's') {
+      const chapter = study.selected
+      if (!chapter) return
       event.preventDefault()
+      await docs.save(chapter.id, study.stage)
+      return
+    }
+
+    if (key === 'r' && study.index) {
+      event.preventDefault()
+      if (docs.hasDirty()) {
+        study.error = 'Save or reload the edited document before rescanning the study.'
+        return
+      }
       await study.reload()
     }
   }

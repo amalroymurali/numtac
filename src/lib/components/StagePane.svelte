@@ -2,6 +2,7 @@
   import type { Violation } from '../api'
   import { study } from '../study.svelte'
   import StageWorkspace from './StageWorkspace.svelte'
+  import WorkbenchStage from './WorkbenchStage.svelte'
 
   let chapter = $derived(study.selected)
   let violations = $derived(
@@ -52,6 +53,8 @@
         {/each}
       </ul>
     </div>
+  {:else if study.stage === 'workbench'}
+    <WorkbenchStage {chapter} />
   {:else}
     <StageWorkspace {chapter} stage={study.stage} />
   {/if}

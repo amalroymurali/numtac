@@ -4,7 +4,7 @@
 //!   fs_guard       — closed chapter schema, stage-file reads (implemented)
 //!   chapter_index  — study discovery and validation (implemented)
 //!   preview_server — loopback HTTP server for plots/ (implemented)
-//!   workbench_log  — append-only decision log (phase 2)
+//!   workbench_log  — append-only decision log (implemented)
 //!   provenance     — figure → plot → data validation (phase 3)
 //!   ssh_bridge     — job submission and polling (phase 4)
 //!   agent_runner   — gated agent subprocesses (phase 4)
@@ -14,6 +14,7 @@ pub mod chapter_index;
 pub mod error;
 pub mod fs_guard;
 pub mod preview_server;
+pub mod workbench_log;
 
 mod commands;
 
@@ -26,10 +27,13 @@ pub fn run() {
         .manage(PreviewServer::default())
         .invoke_handler(tauri::generate_handler![
             commands::open_study,
+            commands::save_stage_file,
             commands::read_stage_file,
             commands::start_preview_server,
             commands::stop_preview_server,
             commands::list_plots,
+            commands::list_decisions,
+            commands::append_workbench_entry,
             commands::initial_study,
             commands::app_info
         ])

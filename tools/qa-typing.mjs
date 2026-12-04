@@ -1,0 +1,124 @@
+// QA helper: types into the running demo page through the Chrome DevTools
+// Protocol, then reports what the UI shows and captures a screenshot.
+//
+//   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+//     --headless=new --remote-debugging-port=9222 --window-size=1440,900 \
+//     "http://localhost:5174/demo.html?chapter=chapter-01&stage=draft" &
+//   node tools/qa-typing.mjs /tmp/shot.png " TYPED"
+//
+// Dev tooling only; not part of the app.
+
+import { writeFileSync } from 'node:fs'
+
+const out = process.argv[2] ?? 'qa-typing.png'
+const text = process.argv[3] ?? ' TYPED-BY-QA'
+
+const pages = await (await fetch('http://127.0.0.1:9222/json')).json()
+const page = pages.find((candidate) => candidate.type === 'page')
+if (!page) throw new Error('no page target; is Chrome running with --remote-debugging-port?')
+
+const socket = new WebSocket(page.webSocketDebuggerUrl)
+await new Promise((resolve, reject) => {
+  socket.addEventListener('open', resolve, { once: true })
+  socket.addEventListener('error', reject, { once: true })
+})
+
+let nextId = 1
+const pending = new Map()
+
+socket.addEventListener('message', (event) => {
+  const message = JSON.parse(event.data)
+  if (message.id && pending.has(message.id)) {
+    const { resolve, reject } = pending.get(message.id)
+    pending.delete(message.id)
+    if (message.error) reject(new Error(JSON.stringify(message.error)))
+    else resolve(message.result)
+  }
+})
+
+function send(method, params = {}) {
+  const id = nextId++
+  socket.send(JSON.stringify({ id, method, params }))
+  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }))
+}
+
+const evaluate = async (expression) => {
+  const result = await send('Runtime.evaluate', {
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+  })
+  return result.result?.value
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+await send('Page.enable')
+await send('Runtime.enable')
+await sleep(1500)
+
+if (process.env.QA_APPEND === '1') {
+  const note = process.argv[3] ?? 'QA appended note'
+  const filled = await evaluate(`(() => {
+    const area = document.querySelector('textarea')
+    if (!area) return 'no textarea'
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    setter.call(area, ${JSON.stringify(note)})
+    area.dispatchEvent(new Event('input', { bubbles: true }))
+    return 'filled'
+  })()`)
+  await sleep(300)
+  await evaluate("document.querySelector('.append-actions .primary')?.click()")
+  await sleep(1200)
+
+  const state = await evaluate(`JSON.stringify({
+    filled: ${JSON.stringify(filled)},
+    decisions: document.querySelectorAll('tbody tr').length,
+    logHasNote: (document.querySelector('.log-body')?.innerText ?? '').includes(${JSON.stringify(note)}),
+    appendError: document.querySelector('.error-text')?.innerText ?? null,
+    logBytes: document.querySelector('.log .meta')?.innerText ?? null,
+  })`)
+  console.log(state)
+
+  const shot = await send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(out, Buffer.from(shot.data, 'base64'))
+  console.log(`screenshot: ${out}`)
+  socket.close()
+  process.exit(0)
+}
+
+await evaluate("document.querySelector('.cm-content')?.focus()")
+await sleep(150)
+await evaluate(
+  `document.execCommand('insertText', false, ${JSON.stringify(text)})`,
+)
+await sleep(700)
+
+const state = await evaluate(`JSON.stringify({
+  docbar: document.querySelector('.docbar')?.innerText.replace(/\\s+/g, ' ').trim(),
+  heading: document.querySelector('.qmd-body h2')?.innerText,
+  dirty: Boolean(document.querySelector('.dirty')),
+  saveDisabled: document.querySelector('.save')?.disabled ?? null,
+  editorHasText: (document.querySelector('.cm-content')?.innerText ?? '').includes(${JSON.stringify(text.trim())}),
+})`)
+
+console.log(state)
+
+if (process.env.QA_SAVE === '1') {
+  await evaluate("document.querySelector('.save')?.click()")
+  await sleep(800)
+  const saved = await evaluate(`JSON.stringify({
+    docbar: document.querySelector('.docbar')?.innerText.replace(/\\s+/g, ' ').trim(),
+    dirty: Boolean(document.querySelector('.dirty')),
+    notice: document.querySelector('.ok')?.innerText ?? null,
+    saveDisabled: document.querySelector('.save')?.disabled ?? null,
+    error: document.querySelector('.doc-error')?.innerText ?? null,
+  })`)
+  console.log(saved)
+}
+
+const shot = await send('Page.captureScreenshot', { format: 'png' })
+writeFileSync(out, Buffer.from(shot.data, 'base64'))
+console.log(`screenshot: ${out}`)
+
+socket.close()

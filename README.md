@@ -17,7 +17,7 @@ That document is authoritative; this README only records the state of the build.
 | ----- | ----- | ----- |
 | 0 | Tauri v2 + Svelte 5 skeleton, three-pane shell, study root picker, strict chapter discovery | **complete** |
 | 1 | Read-only studio: CodeMirror 6, live preview, preview server | **complete** |
-| 2 | Lossless editing, `fs_guard` writes, append-only workbench | not started |
+| 2 | Lossless editing, `fs_guard` writes, append-only workbench | **complete** |
 | 3 | Figure provenance validation | not started |
 | 4 | Decisions table, signing, agent gate | not started |
 | 5 | Draft / publish / present stages | not started |
@@ -107,12 +107,17 @@ numtacstudio/
 1. **Closed chapter schema** — `fs_guard::validate_chapter_schema` accepts
    exactly six `.qmd` files and exactly three folders; every deviation is
    reported, and the chapter is marked invalid instead of being opened.
-2. **No hidden state** — the app only reads the study tree; nothing is written
-   anywhere. The preview is a pure function of the buffer.
-3. **Plot server confinement** — the loopback server only serves files that
+2. **Byte-identical save** — the editor buffer is the file content; the backend
+   writes those exact bytes, reads the file back and compares, and refuses a
+   save whose fingerprint no longer matches the file on disk.
+3. **Append-only workbench** — `workbench.qmd` cannot be saved through the
+   normal path; the only writer opens it in append mode and proves the previous
+   bytes are still a prefix.
+4. **No hidden state** — all state is in the `.qmd` files; the preview is a pure
+   function of the buffer.
+5. **Plot server confinement** — the loopback server only serves files that
    canonicalise inside `<chapter>/plots`; traversal, absolute paths and escaping
    symlinks are refused.
 
-Invariants 2–5 of the instruction set (append-only workbench, provenance,
-byte-identical round-trip) are scheduled for phases 2–3 and are not yet
-implemented; nothing in the current build may claim otherwise.
+Invariant 3 of the instruction set (figure provenance) is scheduled for phase 3
+and is not yet implemented; nothing in the current build may claim otherwise.

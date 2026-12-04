@@ -20,22 +20,61 @@
     })
   })
 
+  /** UTF-8 size of the buffer, matching what the backend reports. */
+  function byteLength(text: string): number {
+    return new TextEncoder().encode(text).length
+  }
+
   function formatBytes(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} kB`
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  }
+
+  function save() {
+    void docs.save(chapter.id, stage)
+  }
+
+  function reload() {
+    void docs.reload(chapter.id, stage)
+  }
+
+  function onEdit(text: string) {
+    docs.setText(chapter.id, stage, text)
   }
 </script>
 
 <div class="workspace">
   <div class="docbar">
     <span class="file">{stage}.qmd</span>
-    {#if entry?.file}
-      <span class="meta">{formatBytes(entry.file.bytes)}</span>
+    {#if entry?.dirty}
+      <span class="dirty" title="Unsaved changes">● unsaved</span>
+    {:else if entry?.notice}
+      <span class="ok">{entry.notice}</span>
+    {/if}
+    {#if entry?.saving}
+      <span class="muted">saving…</span>
     {/if}
     <span class="spacer"></span>
-    <span class="badge">source · read-only</span>
+    {#if entry?.status === 'ready'}
+      <span class="meta">{formatBytes(byteLength(entry.buffer))}</span>
+    {/if}
+    <button
+      type="button"
+      class="save"
+      disabled={!entry?.dirty || entry?.saving}
+      onclick={save}
+    >
+      Save <kbd>⌘S</kbd>
+    </button>
   </div>
+
+  {#if entry?.error}
+    <div class="doc-error" role="alert">
+      <span>{entry.error}</span>
+      <button type="button" onclick={reload}>Reload from disk</button>
+    </div>
+  {/if}
 
   {#if !entry || entry.status === 'loading'}
     <div class="state">Loading {stage}.qmd…</div>
@@ -44,10 +83,15 @@
   {:else if entry.file}
     <div class="split">
       <div class="pane editor">
-        <QmdEditor text={entry.file.text} docKey={entry.key} />
+        <QmdEditor
+          text={entry.buffer}
+          docKey={entry.key}
+          revision={entry.revision}
+          onChange={onEdit}
+        />
       </div>
       <div class="pane preview">
-        <PreviewPane {chapter} {stage} text={entry.file.text} />
+        <PreviewPane {chapter} {stage} text={entry.buffer} />
       </div>
     </div>
   {/if}
@@ -86,10 +130,67 @@
     flex: 1;
   }
 
-  .badge {
-    font-size: 0.66rem;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+  .dirty {
+    color: var(--warn);
+    font-weight: 600;
+  }
+
+  .ok {
+    color: var(--ok);
+  }
+
+  .muted {
+    color: var(--muted);
+  }
+
+  .save {
+    font: inherit;
+    font-size: 0.72rem;
+    color: var(--text);
+    background: var(--panel-alt);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 0.16rem 0.5rem;
+    cursor: pointer;
+  }
+
+  .save:hover:not(:disabled) {
+    background: var(--hover);
+  }
+
+  .save:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  kbd {
+    font-family: var(--mono);
+    font-size: 0.9em;
+    color: var(--muted);
+  }
+
+  .doc-error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.4rem 0.8rem;
+    font-size: 0.78rem;
+    color: var(--text);
+    background: color-mix(in srgb, var(--danger) 12%, var(--panel));
+    border-bottom: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
+    flex: none;
+  }
+
+  .doc-error button {
+    font: inherit;
+    font-size: 0.74rem;
+    padding: 0.15rem 0.5rem;
+    border-radius: 5px;
+    border: 1px solid var(--border-strong);
+    background: var(--panel);
+    color: var(--text);
+    cursor: pointer;
   }
 
   .split {

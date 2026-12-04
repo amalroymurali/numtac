@@ -11,6 +11,7 @@ import {
   type StudyIndex,
 } from './api'
 import { docs } from './docs.svelte'
+import { editorCache } from './editor/cache'
 import { describeError } from './errors'
 import { STAGES, STAGE_LABELS, type Stage } from './stages'
 
@@ -58,6 +59,7 @@ class StudyStore {
       const index = await openStudy(root)
       this.index = index
       docs.clear()
+      editorCache.clear()
       const keep = index.chapters.some((c) => c.id === this.selectedId)
       if (!keep) {
         this.selectedId =

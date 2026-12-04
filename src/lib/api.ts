@@ -66,6 +66,8 @@ export interface StageFile {
   text: string
   bytes: number
   modifiedAtMs: number
+  /** Change-detection token for optimistic locking (not a security hash). */
+  fingerprint: string
 }
 
 export interface PreviewInfo {
@@ -124,20 +126,61 @@ export async function stopPreviewServer(): Promise<void> {
 
 /** Lists the files under a chapter's `plots/` folder. */
 export async function listPlots(chapterPath: string): Promise<PlotEntry[]> {
-  if (!hasTauri()) {
-    // Browser harness only: the Vite dev server mirrors the Rust plot routes.
-    const chapter = chapterPath.split('/').filter(Boolean).pop() ?? ''
-    const response = await fetch(`/plots/${encodeURIComponent(chapter)}/_index.json`)
-    if (!response.ok) {
-      throw { code: 'plotIndexUnavailable', message: 'plot index is not being served' }
-    }
-    return (await response.json()) as PlotEntry[]
-  }
   return invoke<PlotEntry[]>('list_plots', { chapterPath })
 }
 
-function hasTauri(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+/** One `## Decision …` block parsed out of `workbench.qmd`. */
+export interface Decision {
+  id: string | null
+  heading: string
+  timestamp: string | null
+  /** `SIGNED`, `REJECTED`, … from the heading brackets; `UNMARKED` when absent. */
+  status: string
+  action: string | null
+  parameters: string | null
+  signature: string | null
+  signedBy: string | null
+  signedAt: string | null
+  line: number
+  raw: string
+}
+
+export interface AppendResult {
+  bytesAppended: number
+  totalBytes: number
+  fingerprint: string
+  modifiedAtMs: number
+}
+
+/**
+ * Writes one stage file byte for byte.
+ *
+ * Rejects a stale `expectedFingerprint` (the file changed on disk) and always
+ * rejects `workbench`, which is append-only.
+ */
+export async function saveStageFile(
+  chapterPath: string,
+  stage: string,
+  text: string,
+  expectedFingerprint: string,
+): Promise<StageFile> {
+  return invoke<StageFile>('save_stage_file', {
+    chapterPath,
+    stage,
+    text,
+    expectedFingerprint,
+  })
+}
+
+export async function listDecisions(chapterPath: string): Promise<Decision[]> {
+  return invoke<Decision[]>('list_decisions', { chapterPath })
+}
+
+export async function appendWorkbenchEntry(
+  chapterPath: string,
+  markdown: string,
+): Promise<AppendResult> {
+  return invoke<AppendResult>('append_workbench_entry', { chapterPath, markdown })
 }
 
 /** Study root given on the command line, if any. */

@@ -42,6 +42,55 @@ Errors: `unknownStage`, `notADirectory`, `notFound`, `wrongType`, `notUtf8`,
 `io`. Non-UTF-8 files are refused rather than lossily converted, so a later
 lossless save can never corrupt bytes.
 
+## `save_stage_file`
+
+Writes one stage file byte for byte. This is the **only** way a `.qmd` file is
+modified.
+
+```ts
+saveStageFile(chapterPath, stage, text, expectedFingerprint): Promise<StageFile>
+```
+
+Enforced in the backend:
+
+| Rule | Error |
+| ---- | ----- |
+| only the six schema file names can be written | `unknownStage` |
+| `workbench.qmd` is append-only | `appendOnly` |
+| the chapter must still match the closed schema | `invalidChapter` |
+| the fingerprint must match what was read | `conflict` |
+| the bytes read back must equal the bytes written | `verifyFailed` |
+
+The write goes to a scratch file inside `code/` and is renamed over the target,
+so the chapter root never holds an entry outside the schema and a partial write
+is never observable.
+
+## `list_decisions`
+
+Parses the `## Decision …` blocks of a chapter's `workbench.qmd`.
+
+```ts
+listDecisions(chapterPath): Promise<Decision[]>
+```
+
+`Decision`: `{ id, heading, timestamp, status, action, parameters, signature,
+signedBy, signedAt, line, raw }`. `status` comes from the heading brackets and
+defaults to `UNMARKED`; unknown keys are ignored, so a malformed block never
+hides its neighbours.
+
+## `append_workbench_entry`
+
+Appends one entry at the very end of `workbench.qmd`; history is never rewritten.
+
+```ts
+appendWorkbenchEntry(chapterPath, markdown): Promise<AppendResult>
+```
+
+`AppendResult`: `{ bytesAppended, totalBytes, fingerprint, modifiedAtMs }`.
+The backend opens the file in append mode, then re-reads it and verifies that
+the previous bytes are still a prefix. Errors: `emptyEntry`, `invalidChapter`,
+`notFound`, `appendOnly`, `io`.
+
 ## `start_preview_server`
 
 Starts (or reuses) the loopback plot server for a study root. Idempotent per
