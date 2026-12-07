@@ -229,6 +229,8 @@ export interface PresentSlideView {
   builtAtMs: number
   /** The slide or the master changed since this render. */
   stale: boolean
+  /** Rendered with embedded resources (an old, very large HTML file). */
+  embedded: boolean
 }
 
 /** One generated slide under `_site/<chapter>/`. */
@@ -333,6 +335,8 @@ export interface PresentSlidePreview {
   /** Path relative to the loopback preview server. */
   url: string
   builtAtMs: number
+  /** Always false: new renders are not self-contained. */
+  embedded: boolean
 }
 
 /** Builds present-master.qmd + present-slides-N.qmd from present.qmd. */

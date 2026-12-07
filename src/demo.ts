@@ -300,7 +300,9 @@ function demoBuildPresent(): PresentDeck {
       title: slideTitle,
       qmd,
       render: old?.render ?? true,
-      preview: old?.preview ? { ...old.preview, stale: true } : null,
+      preview: old?.preview
+        ? { ...old.preview, stale: true, embedded: false }
+        : null,
     }
   }
   const slides: PresentSlide[] = [
@@ -1037,11 +1039,19 @@ function demoStamp(): string {
           ...demoPresent,
           slides: demoPresent.slides.map((item, itemIndex) =>
             itemIndex === index
-              ? { ...item, preview: { url, builtAtMs, stale: false } }
+              ? {
+                  ...item,
+                  preview: {
+                    url,
+                    builtAtMs,
+                    stale: false,
+                    embedded: false,
+                  },
+                }
               : item,
           ),
         }
-        return { url, builtAtMs }
+        return { url, builtAtMs, embedded: false }
       }
 
       case 'set_present_slide_render': {

@@ -68,6 +68,8 @@ pub struct PresentSlideView {
     pub built_at_ms: u64,
     /// The slide or the master changed since this render.
     pub stale: bool,
+    /// Rendered with `embed-resources: true` (an old, very large HTML file).
+    pub embedded: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -121,6 +123,8 @@ pub struct PresentSlidePreview {
     /// Path relative to the loopback preview server.
     pub url: String,
     pub built_at_ms: u64,
+    /// Always false: new renders are not self-contained.
+    pub embedded: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -351,17 +355,23 @@ fn load_slide_preview(
     let manifest = fs::read_to_string(site.join(&manifest_name))
         .ok()
         .and_then(|text| serde_json::from_str::<PreviewManifest>(&text).ok());
+    let stem = preview_stem(slide_file)?;
+    let embedded = !site
+        .join(format!("{PREVIEW_PREFIX}{stem}_files"))
+        .is_dir();
 
     Ok(Some(match manifest {
         Some(manifest) if manifest.slide == slide_file => PresentSlideView {
             url: present_url(chapter, &html_name),
             built_at_ms: manifest.built_at_ms,
             stale: manifest.fingerprint != fingerprint,
+            embedded,
         },
         _ => PresentSlideView {
             url: present_url(chapter, &html_name),
             built_at_ms: file_ms(&html),
             stale: true,
+            embedded,
         },
     }))
 }
@@ -373,6 +383,11 @@ fn full_is_stale(
     deck_built_at_ms: u64,
 ) -> bool {
     if built_at_ms < deck_built_at_ms {
+        return true;
+    }
+    // A deck rendered with embed-resources: true has no support folder and is
+    // far too heavy for the in-app preview; treat it as stale and rebuild it.
+    if !site.join("present-render_files").is_dir() {
         return true;
     }
     let manifest = fs::read_to_string(site.join(FULL_MANIFEST_FILE))
@@ -451,6 +466,7 @@ pub fn render_slide_preview(
                     return Ok(PresentSlidePreview {
                         url: present_url(chapter, &html_name),
                         built_at_ms: manifest.built_at_ms,
+                        embedded: false,
                     });
                 }
             }
@@ -474,6 +490,7 @@ pub fn render_slide_preview(
     Ok(PresentSlidePreview {
         url: present_url(chapter, &html_name),
         built_at_ms,
+        embedded: false,
     })
 }
 
@@ -1228,6 +1245,7 @@ fn run_quarto_file(
     })?;
     let chapter_name = chapter_name(chapter)?;
     let rewritten = rewrite_plot_paths(&html, &chapter_name);
+    let rewritten = lazy_resources(&rewritten);
     let rewritten = if output == MASTER_HTML {
         inject_reveal_bridge(&rewritten)
     } else {
@@ -1244,7 +1262,10 @@ fn run_quarto_file(
 const REVEAL_BRIDGE: &str = r#"<script id="numtac-reveal-bridge">
 (function () {
   function normalise(text) {
-    return String(text || '').replace(/\s+/g, ' ').trim();
+    return String(text || '')
+      .replace(/^\d+[.)]\s*/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
   }
   function goToSlide(index, title) {
     if (typeof Reveal === 'undefined' || !Reveal.getSlides) return;
@@ -1254,7 +1275,13 @@ const REVEAL_BRIDGE: &str = r#"<script id="numtac-reveal-bridge">
     if (wanted) {
       for (var i = 0; i < slides.length; i += 1) {
         var heading = slides[i].querySelector('h1, h2, h3, h4, h5, h6');
-        if (heading && normalise(heading.textContent) === wanted) {
+        var text = heading ? normalise(heading.textContent) : '';
+        if (
+          text &&
+          (text === wanted ||
+            text.indexOf(wanted) >= 0 ||
+            wanted.indexOf(text) >= 0)
+        ) {
           found = i;
           break;
         }
@@ -1283,6 +1310,39 @@ fn inject_reveal_bridge(html: &str) -> String {
     } else {
         format!("{html}{REVEAL_BRIDGE}")
     }
+}
+
+/// A deck with a plot per slide otherwise asks WebKit to build every plot
+/// iframe at once. Lazy loading defers the off-screen ones until their slide
+/// is shown.
+fn lazy_resources(html: &str) -> String {
+    let html = lazy_tag(html, "iframe", "loading=\"lazy\"");
+    lazy_tag(&html, "img", "loading=\"lazy\" decoding=\"async\"")
+}
+
+fn lazy_tag(html: &str, name: &str, attrs: &str) -> String {
+    let open = format!("<{name}");
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(position) = rest.find(&open) {
+        let after = &rest[position..];
+        let Some(end) = after.find('>') else {
+            break;
+        };
+        let tag = &after[..=end];
+        out.push_str(&rest[..position]);
+        if tag.contains("loading=") {
+            out.push_str(tag);
+        } else {
+            out.push_str(&open);
+            out.push(' ');
+            out.push_str(attrs);
+            out.push_str(&tag[open.len()..]);
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The rendered HTML must fetch `plots/…` from the preview server's plot route,
@@ -1515,6 +1575,7 @@ mod tests {
         let preview_master = preview_master_text(&frontmatter, "present-slides-1.qmd");
         let fingerprint = preview_fingerprint(&preview_master, &qmd);
         let (html_name, manifest_name) = preview_names("present-slides-1.qmd").unwrap();
+        fs::create_dir_all(site.join("present-preview-1_files")).unwrap();
         fs::write(site.join(&html_name), "<html></html>").unwrap();
         fs::write(
             site.join(&manifest_name),
@@ -1529,6 +1590,7 @@ mod tests {
 
         let fresh = load(&chapter).unwrap().unwrap();
         assert!(!fresh.slides[0].preview.as_ref().unwrap().stale);
+        assert!(!fresh.slides[0].preview.as_ref().unwrap().embedded);
         assert!(fresh.slides[1].preview.is_none());
 
         fs::write(
@@ -1547,6 +1609,7 @@ mod tests {
         let master = "---\ntitle: My deck\nformat: revealjs\nembed-resources: true\n---\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
         write_deck(&chapter, &deck_json(master)).unwrap();
         let site = site_dir(&chapter).unwrap();
+        fs::create_dir_all(site.join("present-render_files")).unwrap();
         fs::write(site.join(MASTER_HTML), "<html></html>").unwrap();
         let all = vec![
             "present-slides-1.qmd".to_string(),
@@ -1576,6 +1639,36 @@ mod tests {
         assert!(out.starts_with("---\n"));
         assert!(out.contains("embed-resources: false"));
         assert!(!out.contains("embed-resources: true"));
+    }
+
+    #[test]
+    fn lazy_resources_defers_iframes_and_images() {
+        let html = "<html><body><iframe src=\"plots/a.html\"></iframe><img src=\"plots/b.png\"><iframe loading=\"lazy\" src=\"x\"></iframe></body></html>";
+        let out = lazy_resources(html);
+        assert!(out.contains("<iframe loading=\"lazy\" src=\"plots/a.html\">"));
+        assert!(out.contains("<img loading=\"lazy\" decoding=\"async\" src=\"plots/b.png\">"));
+        assert_eq!(out.matches("loading=\"lazy\"").count(), 3);
+    }
+
+    #[test]
+    fn a_deck_without_a_support_folder_is_stale() {
+        let tmp = chapter();
+        let chapter = tmp.path().join("chapter-01");
+        let master = "---\ntitle: My deck\nformat: revealjs\nembed-resources: true\n---\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
+        write_deck(&chapter, &deck_json(master)).unwrap();
+        let site = site_dir(&chapter).unwrap();
+        fs::write(site.join(MASTER_HTML), "<html></html>").unwrap();
+        let all = vec![
+            "present-slides-1.qmd".to_string(),
+            "present-slides-2.qmd".to_string(),
+        ];
+        write_full_manifest(&site, &all, file_ms(&site.join(MASTER_HTML))).unwrap();
+
+        let loaded = load(&chapter).unwrap().unwrap();
+        assert!(
+            loaded.full.as_ref().unwrap().stale,
+            "an embedded deck without present-render_files must be stale"
+        );
     }
 
     #[test]

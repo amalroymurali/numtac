@@ -135,8 +135,9 @@ the slide list as its left pane and the rendered deck beside it.
   or excludes the slide from **Render-Full**, so a scientist can iterate on a
   subset without rendering the whole deck.
 - **Right, main pane — Preview** — the selected slide or the rendered Reveal.js
-  deck in a single iframe. **Full screen** presents it full screen; Esc leaves
-  it.
+  deck in a single iframe. A **stale** full deck is not loaded at all: the pane
+  asks for Render-Full instead, because an old embedded render can be ~100 MB
+  and blocks the window. **Full screen** presents it full screen; Esc leaves it.
 
 `present.qmd` is **not rendered directly**. Saving it (⌘S or the Save button)
 bumps the document's save epoch; the panel then asks the local model to turn
@@ -165,7 +166,9 @@ Renders always force `embed-resources: false`: the deck HTML stays small, the
 Reveal.js libraries live in the support folder, and plots are fetched from the
 loopback `/plots/<chapter>/…` route. The preview server sends `no-cache` plus an
 `ETag`, so an unchanged deck answers `304` and WebKit keeps the parsed document
-and decoded images.
+and decoded images. A deck from an older build has no support folder; it is
+marked stale and never loaded, so the old self-contained HTML cannot block the
+app. Off-screen plot iframes and images are marked `loading="lazy"`.
 
 The chapter root stays closed — the generated files live under `_site`, never
 next to `present.qmd`. The model returns JSON; the backend validates it,

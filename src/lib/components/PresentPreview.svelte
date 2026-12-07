@@ -73,6 +73,7 @@
   let showingFull = $derived(
     !showSource &&
       fullUrl !== null &&
+      !fullStale &&
       (selected === 'full' || typeof selected === 'number'),
   )
 
@@ -173,9 +174,9 @@
       {:else if dirty}
         <span class="badge stale">stale</span>
       {/if}
-      {#if showingFull && fullStale}
-        <span class="badge stale">render stale</span>
-      {:else if typeof selected === 'number' && !fullUrl && slidePreview?.stale}
+      {#if selected === 'full' && fullStale}
+        <span class="badge stale">full deck stale</span>
+      {:else if typeof selected === 'number' && !showingFull && slidePreview?.stale}
         <span class="badge stale">render stale</span>
       {/if}
     </div>
@@ -194,7 +195,7 @@
       title="Show the generated Quarto source"
       onclick={() => (showSource = !showSource)}
     >Source</button>
-    {#if typeof selected === 'number' && !fullUrl}
+    {#if typeof selected === 'number' && !showingFull}
       <button
         type="button"
         class="ghost"
@@ -270,9 +271,11 @@
         <h3>Full deck</h3>
         <p>
           {deck
-            ? canRenderFull
-              ? 'The slide files are ready. Press Render-Full to check the master and render the enabled slides.'
-              : 'Enable at least one slide in the list, then press Render-Full.'
+            ? fullStale
+              ? 'The rendered full deck is stale, so it is not loaded. Press Render-Full to rebuild it without embedding every plot.'
+              : canRenderFull
+                ? 'The slide files are ready. Press Render-Full to check the master and render the enabled slides.'
+                : 'Enable at least one slide in the list, then press Render-Full.'
             : 'Build the deck from present.qmd first.'}
         </p>
         {#if deck}
@@ -305,7 +308,11 @@
           </div>
         {:else}
           <div class="slide-state">
-            <p>This slide has not been rendered yet.</p>
+            <p>
+              {slidePreview?.embedded
+                ? 'The last render embedded its resources and is too large to open. Render it again to refresh.'
+                : 'This slide has not been rendered yet.'}
+            </p>
             {#if slideRenderError}
               <p class="error-text">{slideRenderError}</p>
             {/if}

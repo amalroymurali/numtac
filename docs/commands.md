@@ -353,10 +353,13 @@ slide by a SHA-256 of the preview master and the slide qmd; a cache hit returns
 the existing URL.
 
 Rendering is explicit: selecting a slide never calls this command. The deck
-payload carries each slide's `preview` (`{ url, builtAtMs, stale }`) so the app
-opens the last render, marks it stale when the fingerprint no longer matches
-the slide or master, and shows a **Render slide** button. Rendering a slide is
-not a decision entry.
+payload carries each slide's `preview` (`{ url, builtAtMs, stale, embedded }`)
+so the app opens the last render, marks it stale when the fingerprint no longer
+matches the slide or master, and shows a **Render slide** button. `embedded` is
+true for renders from the old self-contained format (no
+`present-preview-N_files/` support folder); those URLs are not opened because a
+26 MB HTML document would freeze the preview. Rendering a slide is not a
+decision entry.
 
 Errors: `noPresent`, `badSlide`, `presentRender`, `presentPreview`, `io`.
 
@@ -457,7 +460,10 @@ frontend can embed it in an iframe. If the model's master check fails, times out
 or returns an unusable master, the previous master is rendered and `warning`
 explains why. The master check and the Quarto phase both appear in the console
 and can be stopped. `present-full.json` records the selection used, so the Full
-deck entry can show a stale marker when the toggles change afterwards.
+deck entry can show a stale marker when the toggles change afterwards. A full
+deck without a `present-render_files/` support folder is from the old embedded
+format and is always reported stale; the app will not load it, so an old
+100 MB HTML cannot block the window.
 
 Before rendering, the command writes a generated
 `_site/<chapter>/_quarto.yml` that makes the generated folder its own Quarto

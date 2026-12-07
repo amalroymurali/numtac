@@ -60,7 +60,7 @@
   )
   let slidePreview = $derived(slide?.preview ?? null)
   let slidePreviewUrl = $derived(
-    slidePreview && study.previewBaseUrl !== null
+    slidePreview && !slidePreview.embedded && study.previewBaseUrl !== null
       ? `${study.previewBaseUrl}${slidePreview.url}${
           slidePreview.url.includes('?') ? '&' : '?'
         }t=${slidePreview.builtAtMs}`
@@ -375,6 +375,7 @@
                   url: result.url,
                   builtAtMs: result.builtAtMs,
                   stale: false,
+                  embedded: result.embedded,
                 },
               }
             : slideItem,
