@@ -10,9 +10,12 @@
 //!     `opencode.global.dat:server` with the proxy URL and the service password;
 //!   * it forwards every request (assets, JSON API, SSE event stream) to the
 //!     shared `opencode service` with that password;
-//!   * it forces every chat onto the read-only `plan` agent with session
-//!     permissions that deny edits, shell commands and the browser, so the
-//!     ScratchPad chat can read and discuss but never write the chapter.
+//!   * it forces every chat onto the `plan` agent with session permissions
+//!     that deny the built-in edit, shell and browser tools, so the ScratchPad
+//!     chat can read and discuss but cannot write the chapter through a
+//!     built-in tool. The global `shell` MCP server is deliberately allowed as
+//!     an audited escape hatch for cluster inspection; every call is logged
+//!     under `~/.local/state/oc-shell/`.
 //!
 //! The SPA therefore talks to the proxy as if it were its own server, and the
 //! proxy talks to the real service. No third-party cookie is involved.
