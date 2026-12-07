@@ -30,13 +30,30 @@
   import ProvenancePanel from './ProvenancePanel.svelte'
   import QmdEditor from './QmdEditor.svelte'
 
-  let { chapter, stage }: { chapter: ChapterEntry; stage: Stage } = $props()
+  let {
+    chapter,
+    stage,
+    onready,
+  }: {
+    chapter: ChapterEntry
+    stage: Stage
+    /** Lets a host panel reach the editor handle (ScratchPad promotion). */
+    onready?: (handle: EditorHandle | null) => void
+  } = $props()
 
   const MARKER = '<!-- NUMTAC_INSERT -->'
 
   let entry = $derived(docs.peek(chapter.id, stage))
   let handle = $state<EditorHandle | null>(null)
   let splitEl = $state<HTMLDivElement>()
+
+  // Publish the mounted editor so the ScratchPad can insert a promoted reply
+  // without owning the CodeMirror instance itself.
+  $effect(() => {
+    const current = handle
+    untrack(() => onready?.(current))
+    return () => untrack(() => onready?.(null))
+  })
 
   // Results is the only prose panel with a second surface: the provenance
   // report. It shares the editor/preview divider with Draft and Publish.

@@ -13,6 +13,7 @@ use crate::agent_runner::{self, RunRecord};
 use crate::chapter_index::{self, StudyIndex};
 use crate::error::{AppError, AppResult};
 use crate::fs_guard::{self, StageFile};
+use crate::opencode_web::{self, ChatSession, LastReply, OpenCodeWebState};
 use crate::preview_server::{self, PlotEntry, PreviewInfo, PreviewServer};
 use crate::provenance::{self, ProvenanceReport};
 use crate::ssh_bridge::{self, JobSubmission};
@@ -268,6 +269,35 @@ pub fn chat_send(
 #[tauri::command]
 pub fn chat_history(chapter_path: String) -> AppResult<agent_bridge::ChatHistory> {
     agent_bridge::history(Path::new(&chapter_path))
+}
+
+/// Opens the read-only OpenCode web chat for a ScratchPad, creating it on the
+/// first call. `fresh` starts a new conversation instead of reusing the one
+/// whose title matches.
+#[tauri::command]
+pub async fn opencode_chat_url(
+    state: State<'_, OpenCodeWebState>,
+    title: String,
+    directory: Option<String>,
+    fresh: Option<bool>,
+) -> AppResult<ChatSession> {
+    opencode_web::chat_session(
+        &state,
+        &title,
+        directory.as_deref(),
+        fresh.unwrap_or(false),
+    )
+    .await
+}
+
+/// Newest assistant reply in one OpenCode chat session, for the ScratchPad's
+/// "Add to ScratchPad" and "Make decision" actions.
+#[tauri::command]
+pub async fn opencode_last_reply(
+    state: State<'_, OpenCodeWebState>,
+    session_id: String,
+) -> AppResult<Option<LastReply>> {
+    opencode_web::last_reply(&state, &session_id).await
 }
 
 /// Asks the agent for a snippet at the cursor, without touching any file.

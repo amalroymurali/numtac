@@ -92,10 +92,13 @@ call and the final answer. The gate is the same one: the signature is re-verifie
 before the subprocess starts, and the log is snapshotted so an agent rewrite is
 detected.
 
-The ScratchPad has a separate **read-only Chat** tab: it signs a read-only
-decision, runs OpenCode's `plan` agent without `--auto`, and verifies the chapter
-tree is unchanged before logging the turn. It is the only LLM in the ScratchPad;
-the build agent is only reachable from Decisions.
+The ScratchPad is a split: the `scratchpad.qmd` editor on the left and the real
+OpenCode web UI on the right. A loopback proxy seeds the web UI's connection and
+forces the `plan` agent with a read-only session ruleset (no edit, shell or
+browser). The chat is free conversation and is not written to `decisions.qmd`.
+**Add to ScratchPad** inserts the newest reply into the editor buffer, and
+**Make decision** fills the Decisions composer; neither signs anything. The
+build agent is only reachable from Decisions.
 
 The Decisions panel now proposes unsigned entries, signs them through the row's
 Sign/Reject/Postpone buttons, and queues every signed, verified build decision.

@@ -119,10 +119,15 @@ drafting run is logged as `### Agent … [draft surprise|decision ok]`.
 
 ## ScratchPad chat (read-only)
 
-The ScratchPad **Chat** tab is a conversation, not a build run. `chat_send`
-signs a read-only decision, then `agent_bridge::chat` starts OpenCode with
-`--agent plan` and **never** `--auto`. The `plan` agent denies `edit` and
-`browser`, so the model can read and reason but cannot change a chapter file.
+The ScratchPad now embeds the OpenCode web UI in a split next to the editor
+(see `docs/panels.md`); it does not call `chat_send`. The native chat bridge
+described here remains available for tests and a future native surface, and
+keeps its read-only guarantees.
+
+`chat_send` signs a read-only decision, then `agent_bridge::chat` starts
+OpenCode with `--agent plan` and **never** `--auto`. The `plan` agent denies
+`edit` and `browser`, so the model can read and reason but cannot change a
+chapter file.
 
 The bridge does not trust the prompt alone:
 

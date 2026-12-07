@@ -95,6 +95,15 @@ const decisionsState = structuredClone(decisionsFixture) as Decision[]
 // from `### Chat …` blocks in decisions.qmd.
 const chatState = new Map<string, { sessionId: string | null; turns: ChatTurn[] }>()
 
+// The embedded OpenCode web UI is a real backend service, so the demo points
+// the iframe at a static mock and answers the promotion commands with a
+// canned reply. This keeps the split and the two promotion buttons testable
+// in a plain browser.
+const demoChatSessions = new Map<string, string>()
+const demoChatReplies = new Map<string, string>()
+const DEMO_CHAT_REPLY =
+  'The chapter brief describes eight stage files and two plots. The current baseline is the Re_tau = 395 run on the M2 mesh; compare the mean profile before changing the domain length.'
+
 // Post-execute records, in log order. The real backend parses them from
 // `### Agent`, `### Run`, `### Chat` and `### Job` blocks.
 const executionsState: ExecutionEntry[] = []
@@ -759,6 +768,28 @@ function demoStamp(): string {
           },
           sessionId,
         }
+      }
+
+      case 'opencode_chat_url': {
+        const title = String(args.title ?? 'ScratchPad')
+        const fresh = Boolean(args.fresh)
+        let sessionId = fresh ? null : demoChatSessions.get(title)
+        if (!sessionId) {
+          sessionId = `ses_demo_${Math.random().toString(16).slice(2, 12)}`
+          demoChatSessions.set(title, sessionId)
+          demoChatReplies.set(sessionId, DEMO_CHAT_REPLY)
+        }
+        return {
+          url: `/demo-chat.html?session=${encodeURIComponent(sessionId)}&title=${encodeURIComponent(title)}`,
+          sessionId,
+          title,
+        }
+      }
+
+      case 'opencode_last_reply': {
+        const sessionId = String(args.sessionId ?? '')
+        const text = demoChatReplies.get(sessionId)
+        return text ? { sessionId, title: 'ScratchPad demo', text } : null
       }
 
       case 'list_plots': {

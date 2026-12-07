@@ -226,7 +226,10 @@ pub fn run(chapter: &Path, decision: &Decision) -> AppResult<RunRecord> {
 pub(crate) fn tool_path() -> String {
     let inherited =
         std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".to_string());
-    format!("/Applications/quarto/bin:/opt/homebrew/bin:/usr/local/bin:{inherited}")
+    let home = std::env::var("HOME").unwrap_or_default();
+    format!(
+        "/Applications/quarto/bin:{home}/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:{inherited}"
+    )
 }
 
 pub(crate) fn read_capped<R: Read>(source: Option<R>) -> (String, bool) {

@@ -2,6 +2,7 @@
 
 const FONT_KEY = 'numtac.fontSize'
 const SPLIT_KEY = 'numtac.splitRatio'
+const SCRATCH_KEY = 'numtac.scratchRatio'
 const SIDEBAR_KEY = 'numtac.sidebarWidth'
 const EDITOR_WIDTH_KEY = 'numtac.editorWidth'
 const EDITOR_FULL_KEY = 'numtac.editorFull'
@@ -17,6 +18,9 @@ export const SIDEBAR_MAX = 420
 export const SPLIT_DEFAULT = 0.5
 export const SPLIT_MIN = 0.2
 export const SPLIT_MAX = 0.85
+export const SCRATCH_DEFAULT = 0.5
+export const SCRATCH_MIN = 0.25
+export const SCRATCH_MAX = 0.8
 export const EDITOR_WIDTH_DEFAULT = 44
 export const PREVIEW_WIDTH_DEFAULT = 46
 export const WIDTH_MIN = 30
@@ -59,6 +63,8 @@ class UiStore {
   fontSize = $state(FONT_DEFAULT)
   /** Editor share of the split, 0.2 … 0.85. */
   splitRatio = $state(SPLIT_DEFAULT)
+  /** Editor share of the ScratchPad split, 0.25 … 0.8. */
+  scratchRatio = $state(SCRATCH_DEFAULT)
   /** Chapter list width in px. */
   sidebarWidth = $state(SIDEBAR_DEFAULT)
   /** Editor text column in rem; ignored when `editorFull` is set. */
@@ -71,6 +77,7 @@ class UiStore {
   constructor() {
     this.fontSize = read(FONT_KEY, FONT_DEFAULT, FONT_MIN, FONT_MAX)
     this.splitRatio = read(SPLIT_KEY, SPLIT_DEFAULT, SPLIT_MIN, SPLIT_MAX)
+    this.scratchRatio = read(SCRATCH_KEY, SCRATCH_DEFAULT, SCRATCH_MIN, SCRATCH_MAX)
     this.sidebarWidth = read(SIDEBAR_KEY, SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX)
     this.editorWidth = read(EDITOR_WIDTH_KEY, EDITOR_WIDTH_DEFAULT, WIDTH_MIN, WIDTH_MAX)
     this.editorFull = readFlag(EDITOR_FULL_KEY, false)
@@ -101,6 +108,15 @@ class UiStore {
 
   resetSplit(): void {
     this.setSplitRatio(SPLIT_DEFAULT)
+  }
+
+  setScratchRatio(value: number): void {
+    this.scratchRatio = Math.min(SCRATCH_MAX, Math.max(SCRATCH_MIN, value))
+    write(SCRATCH_KEY, this.scratchRatio)
+  }
+
+  resetScratch(): void {
+    this.setScratchRatio(SCRATCH_DEFAULT)
   }
 
   setEditorWidth(value: number): void {
@@ -142,6 +158,7 @@ class UiStore {
   resetLayout(): void {
     this.setSidebarWidth(SIDEBAR_DEFAULT)
     this.resetSplit()
+    this.resetScratch()
   }
 
   setSidebarWidth(value: number): void {

@@ -103,6 +103,7 @@ numtacstudio/
 │       ├── agent_runner.rs    # gated, allow-listed subprocess runs
 │       ├── ssh_bridge.rs      # sbatch submission stub
 │       ├── agent_bridge.rs    # opencode/claude runs with tool-call logging
+│       ├── opencode_web.rs    # read-only OpenCode web UI proxy for the ScratchPad
 │       └── commands.rs        # Tauri command surface
 ├── samples/demo-study/        # fixture study (2 valid chapters + 1 invalid)
 ├── docs/

@@ -15,6 +15,7 @@
   } from '../api'
   import { docs } from '../docs.svelte'
   import { describeError } from '../errors'
+  import { promote } from '../promote.svelte'
   import AgentPanel from './AgentPanel.svelte'
   import ExecutionList from './ExecutionList.svelte'
   import QmdPreview from './QmdPreview.svelte'
@@ -51,6 +52,7 @@
   let drafting = $state(false)
   let composeError = $state<string | null>(null)
   let composeNotice = $state<string | null>(null)
+  let composerEl = $state<HTMLTextAreaElement>()
   let agentOpen = $state(false)
 
   let locked = $derived(busy !== null || executing || composing || drafting)
@@ -197,6 +199,21 @@
     untrack(() => {
       void refresh()
       void tick().then(scrollToEnd)
+    })
+  })
+
+  // A reply promoted from the ScratchPad only fills the composer. The
+  // scientist still presses "Add proposal" and then "Sign".
+  $effect(() => {
+    const draft = promote.decisionDraft
+    if (draft === null) return
+    untrack(() => {
+      composeKind = 'decision'
+      entryText = draft
+      composeError = null
+      composeNotice = 'From the ScratchPad chat — review it, then Add proposal.'
+      promote.takeDecisionDraft()
+      void tick().then(() => composerEl?.focus())
     })
   })
 
@@ -547,6 +564,7 @@
 
     <div class="composer-body">
       <textarea
+        bind:this={composerEl}
         bind:value={entryText}
         placeholder={composeKind === 'surprise'
           ? 'An unexpected observation, e.g. the inlet profile was flipped in the first 395 attempt…'

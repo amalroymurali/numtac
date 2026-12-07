@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>OpenCode — demo chat</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #fafafa;
+        color: #1f2328;
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.55rem 0.8rem;
+        border-bottom: 1px solid #d8dee4;
+        background: #f6f8fa;
+        font-size: 0.78rem;
+      }
+      header strong {
+        font-weight: 600;
+      }
+      header .badge {
+        margin-left: auto;
+        color: #57606a;
+        border: 1px solid #d0d7de;
+        border-radius: 999px;
+        padding: 0 0.45rem;
+        font-size: 0.68rem;
+      }
+      main {
+        flex: 1;
+        overflow: auto;
+        padding: 1rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.9rem;
+      }
+      .msg {
+        width: 100%;
+        max-width: 44rem;
+        margin: 0 auto;
+      }
+      .msg.user {
+        display: flex;
+        justify-content: flex-end;
+      }
+      .msg.user div {
+        max-width: 80%;
+        padding: 0.45rem 0.65rem;
+        border-radius: 9px;
+        background: #0969da;
+        color: #fff;
+      }
+      .msg.assistant {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.5rem;
+      }
+      .avatar {
+        flex: none;
+        width: 1.5rem;
+        height: 1.5rem;
+        display: grid;
+        place-items: center;
+        border-radius: 50%;
+        background: #ddf4ff;
+        color: #0969da;
+        font-size: 0.72rem;
+      }
+      .msg.assistant div {
+        padding: 0.5rem 0.7rem;
+        border: 1px solid #d8dee4;
+        border-radius: 9px;
+        background: #fff;
+      }
+      footer {
+        padding: 0.6rem 0.8rem;
+        border-top: 1px solid #d8dee4;
+        background: #f6f8fa;
+      }
+      .composer {
+        max-width: 44rem;
+        margin: 0 auto;
+        display: flex;
+        align-items: flex-end;
+        gap: 0.5rem;
+      }
+      textarea {
+        flex: 1;
+        min-height: 2.4rem;
+        max-height: 8rem;
+        resize: vertical;
+        padding: 0.45rem 0.55rem;
+        border: 1px solid #d0d7de;
+        border-radius: 6px;
+        background: #fff;
+        color: inherit;
+        font: inherit;
+        font-size: 0.8rem;
+      }
+      button {
+        padding: 0.35rem 0.7rem;
+        border: 1px solid #0969da;
+        border-radius: 5px;
+        background: #0969da;
+        color: #fff;
+        font: inherit;
+        font-size: 0.78rem;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      @media (prefers-color-scheme: dark) {
+        body {
+          background: #0d1117;
+          color: #e6edf3;
+        }
+        header,
+        footer {
+          background: #161b22;
+          border-color: #30363d;
+        }
+        header .badge {
+          color: #8b949e;
+          border-color: #30363d;
+        }
+        .msg.assistant div {
+          background: #161b22;
+          border-color: #30363d;
+        }
+        textarea {
+          background: #0d1117;
+          border-color: #30363d;
+          color: inherit;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <strong>OpenCode</strong>
+      <span>demo chat</span>
+      <span class="badge">read-only · Plan agent</span>
+    </header>
+    <main id="messages">
+      <div class="msg user"><div>What is the current baseline?</div></div>
+      <div class="msg assistant">
+        <div class="avatar">✦</div>
+        <div>
+          The chapter brief describes eight stage files and two plots. The
+          current baseline is the Re_tau = 395 run on the M2 mesh; compare the
+          mean profile before changing the domain length.
+        </div>
+      </div>
+    </main>
+    <footer>
+      <div class="composer">
+        <textarea id="composer" placeholder="Ask anything… (demo only)"></textarea>
+        <button id="send" disabled>Send</button>
+      </div>
+    </footer>
+    <script>
+      const params = new URLSearchParams(location.search)
+      const session = params.get('session') ?? 'ses_demo_chat'
+      const title = params.get('title') ?? 'ScratchPad'
+      document.title = `${title} — OpenCode`
+      parent.postMessage(
+        { type: 'numtac-opencode-session', sessionId: session },
+        '*',
+      )
+
+      const composer = document.getElementById('composer')
+      const send = document.getElementById('send')
+      const messages = document.getElementById('messages')
+
+      composer.addEventListener('input', () => {
+        send.disabled = composer.value.trim().length === 0
+      })
+      composer.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.shiftKey) {
+          event.preventDefault()
+          send.click()
+        }
+      })
+      send.addEventListener('click', () => {
+        const text = composer.value.trim()
+        if (!text) return
+        const user = document.createElement('div')
+        user.className = 'msg user'
+        const bubble = document.createElement('div')
+        bubble.textContent = text
+        user.append(bubble)
+        messages.append(user)
+
+        const reply = document.createElement('div')
+        reply.className = 'msg assistant'
+        const avatar = document.createElement('div')
+        avatar.className = 'avatar'
+        avatar.textContent = '✦'
+        const body = document.createElement('div')
+        body.textContent =
+          'This is the demo chat. The real ScratchPad embeds the OpenCode web UI and answers with the selected model.'
+        reply.append(avatar, body)
+        messages.append(reply)
+
+        composer.value = ''
+        send.disabled = true
+        messages.scrollTop = messages.scrollHeight
+      })
+    </script>
+  </body>
+</html>

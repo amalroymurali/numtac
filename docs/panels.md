@@ -6,7 +6,7 @@ The studio shows one chapter at a time and eight panels, in this order:
 | ----- | ---- | ------- |
 | Instructions | `instruct.qmd` | live Markdown editor |
 | Decisions | `decisions.qmd` | surprise/decision tables, composer, read-only log |
-| ScratchPad | `scratchpad.qmd` | Notes live Markdown editor + read-only Chat |
+| ScratchPad | `scratchpad.qmd` | live Markdown editor + read-only OpenCode web chat |
 | Dashboard | `dashboard.html` | `dashboard.html` in an iframe |
 | Results | `results.qmd` | live Markdown editor + provenance report |
 | Draft | `draft.qmd` | split source editor + preview |
@@ -15,8 +15,7 @@ The studio shows one chapter at a time and eight panels, in this order:
 
 ## Live editor panels
 
-Instructions and Results share `ProseStage`; the ScratchPad uses it for its
-**Notes** tab only.
+Instructions, Results and the ScratchPad share `ProseStage`.
 
 - Markdown is styled in place; the caret's line reveals its source.
 - Maths is rendered with KaTeX. Click an equation to edit its LaTeX in a
@@ -31,14 +30,33 @@ Instructions and Results share `ProseStage`; the ScratchPad uses it for its
 
 ## ScratchPad
 
-Two tabs share the panel:
+A resizable split, not a tab switch:
 
-- **Notes** — the live Markdown editor for `scratchpad.qmd`.
-- **Chat** — an OpenCode-style conversation with the chapter agent. It is
-  **read-only**: the agent runs in OpenCode's `plan` mode, never gets
-  `--auto`, and the chapter tree is verified unchanged before the turn is
-  logged. Every message is signed as a read-only decision and appended to
-  `decisions.qmd`; the transcript is rebuilt from those blocks.
+- **Left — Notes** — the live Markdown editor for `scratchpad.qmd`. The
+  divider is the same pointer-drag separator used by Draft and Publish;
+  double-click it to reset the split.
+- **Right — OpenCode** — the real OpenCode web UI in an iframe. The app runs a
+  loopback proxy that seeds the connection in localStorage and forwards the
+  UI's assets, JSON API and SSE event stream to the shared `opencode service`.
+  The proxy forces every chat onto the read-only `plan` agent with a session
+  permission ruleset that denies edits, shell commands and the browser. The
+  chat can read and discuss the chapter, but it cannot write a file.
+
+Chat is **free conversation**: nothing is appended to `decisions.qmd` when a
+message is sent. Two promotion buttons act on the newest assistant reply in
+the chat that is currently open:
+
+- **Add to ScratchPad** inserts the reply as Markdown at the editor cursor.
+  It is an ordinary unsaved buffer edit; ⌘S writes `scratchpad.qmd`.
+- **Make decision** fills the Decisions composer with a one-line condensation
+  of the reply and switches to the Decisions panel. Nothing is proposed or
+  signed automatically: the scientist reviews the text, presses **Add
+  proposal**, then **Sign**.
+
+**New chat** starts a fresh read-only session. The first open of a chapter
+reuses the session titled `ScratchPad · <study> · <chapter>`, so the
+conversation survives a restart. The build agent is still reachable only from
+the Decisions panel.
 
 ## Decisions
 

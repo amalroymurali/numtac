@@ -225,6 +225,44 @@ chatHistory(chapterPath): Promise<ChatHistory>
 `{ decisionId, sessionId, timestamp, user, reply, toolCalls, status, exitCode,
 durationMs, cost }`. Read-only: it never writes the log.
 
+The native chat panel is no longer mounted in the ScratchPad; the panel now
+embeds the OpenCode web UI. These two commands remain for the read-only bridge
+tests and a future native surface.
+
+## `opencode_chat_url`
+
+Opens (or creates) the read-only OpenCode chat shown in the ScratchPad split.
+
+```ts
+opencodeChatUrl(title, directory?, fresh?): Promise<OpenCodeChat>
+```
+
+`OpenCodeChat`: `{ url, sessionId, title }`. `url` is the proxy URL that opens
+the session directly in the embedded web UI. The backend starts the loopback
+proxy on first use, seeds `opencode.global.dat:server` in the proxied HTML, and
+forces the `plan` agent with a session permission ruleset that denies `edit`,
+`write`, `shell`, `bash`, `execute`, `terminal`, `task`, `subagent` and
+`browser`. A new session is scoped to `directory` (the study root) so the
+agent can read the chapter with ordinary relative paths. With `fresh: true` it
+always creates a new session; otherwise it reuses the session whose title
+matches exactly.
+
+Errors: `opencodeWeb` (service discovery, proxy bind, session creation).
+
+## `opencode_last_reply`
+
+Reads the newest assistant text from one OpenCode chat.
+
+```ts
+opencodeLastReply(sessionId): Promise<OpenCodeReply | null>
+```
+
+`OpenCodeReply`: `{ sessionId, title, text }`; `null` when the session has no
+assistant text yet. Used by **Add to ScratchPad** and **Make decision**. It
+never writes a file and never appends to `decisions.qmd`.
+
+Errors: `opencodeWeb`.
+
 ## `agent_insert`
 
 Asks the agent for a Markdown snippet at the cursor; touches no file.

@@ -249,7 +249,6 @@ export interface ChatReply {
   sessionId: string
 }
 
-/** Runs one chat turn under a signed decision. */
 /** Runs one read-only chat turn under a signed decision. */
 export async function chatSend(
   chapterPath: string,
@@ -263,6 +262,41 @@ export async function chatSend(
 /** Reads the chat turns back out of the chapter's decisions log. */
 export async function chatHistory(chapterPath: string): Promise<ChatHistory> {
   return invoke<ChatHistory>('chat_history', { chapterPath })
+}
+
+/** One read-only OpenCode web chat, opened inside the ScratchPad split. */
+export interface OpenCodeChat {
+  /** URL to load in the ScratchPad's iframe. */
+  url: string
+  sessionId: string
+  title: string
+}
+
+/** The newest assistant text in an OpenCode chat. */
+export interface OpenCodeReply {
+  sessionId: string
+  title: string
+  text: string
+}
+
+/**
+ * Opens the read-only OpenCode web chat whose title matches, or creates it.
+ * `directory` scopes a new chat to the study root; `fresh` starts a new
+ * conversation instead of reusing the matching one.
+ */
+export async function opencodeChatUrl(
+  title: string,
+  directory?: string,
+  fresh = false,
+): Promise<OpenCodeChat> {
+  return invoke<OpenCodeChat>('opencode_chat_url', { title, directory, fresh })
+}
+
+/** Newest assistant reply in a chat, for promotion into the ScratchPad. */
+export async function opencodeLastReply(
+  sessionId: string,
+): Promise<OpenCodeReply | null> {
+  return invoke<OpenCodeReply | null>('opencode_last_reply', { sessionId })
 }
 
 export interface JobSubmission {
