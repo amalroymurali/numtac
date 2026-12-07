@@ -24,6 +24,13 @@ Instructions, Results and the ScratchPad share `ProseStage`.
   `![caption](plots/file.html){#fig-id}`.
 - **✦ Agent at cursor** (⌘⏎) drafts a snippet into the buffer. Nothing reaches
   disk until ⌘S. It is not offered in the ScratchPad.
+- **☰ Outline** shows a collapsible heading tree for the current document. It
+  lists every ATX and setext heading, H1–H6, indented by level and ignoring
+  fenced code blocks and YAML frontmatter. Click a heading to jump to it; use a
+  row's twisty to fold one section, or **Collapse all / Expand all** to fold
+  every section with one click. The pane is resizable and remembers whether it
+  is open. It is available in Instructions, ScratchPad, Results, Draft, Publish
+  and Present.
 - Results adds a provenance report on the right: every figure, its plot file,
   the data dump named in the caption, and the problems found. The divider is
   the same editor/preview split used by Draft and Publish.

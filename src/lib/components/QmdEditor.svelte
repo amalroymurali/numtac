@@ -26,6 +26,7 @@
     docKey,
     revision,
     onChange,
+    onSelection,
     mode = 'source',
     onAgentKey,
     onMathKey,
@@ -36,6 +37,8 @@
     /** Bumped when the buffer is replaced from disk; not on user edits. */
     revision: number
     onChange?: (text: string) => void
+    /** Cursor offset after a move or edit; drives the outline highlight. */
+    onSelection?: (offset: number) => void
     /** `live` hides markdown syntax away from the cursor and styles the result. */
     mode?: 'source' | 'live'
     /** ⌘⏎ inside the editor. */
@@ -112,6 +115,9 @@
       EditorView.lineWrapping,
       EditorView.updateListener.of((update) => {
         if (update.docChanged) editorBridge.notify(update.state.doc.toString())
+        if (update.docChanged || update.selectionSet) {
+          onSelection?.(update.state.selection.main.head)
+        }
       }),
     ]
   }
@@ -136,6 +142,7 @@
     })
     view.scrollDOM.scrollTop = editorCache.scrollTop(initial.docKey)
     view.scrollDOM.addEventListener('scroll', onScroll, { passive: true })
+    onSelection?.(view.state.selection.main.head)
 
     handle = {
       insert(offset: number, insertText: string): number {
@@ -243,6 +250,7 @@
     editorBridge.endSwap()
 
     view.scrollDOM.scrollTop = editorCache.scrollTop(key)
+    onSelection?.(view.state.selection.main.head)
   })
 </script>
 

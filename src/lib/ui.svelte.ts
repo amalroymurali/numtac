@@ -3,6 +3,8 @@
 const FONT_KEY = 'numtac.fontSize'
 const SPLIT_KEY = 'numtac.splitRatio'
 const SCRATCH_KEY = 'numtac.scratchRatio'
+const OUTLINE_OPEN_KEY = 'numtac.outlineOpen'
+const OUTLINE_WIDTH_KEY = 'numtac.outlineWidth'
 const SIDEBAR_KEY = 'numtac.sidebarWidth'
 const EDITOR_WIDTH_KEY = 'numtac.editorWidth'
 const EDITOR_FULL_KEY = 'numtac.editorFull'
@@ -21,6 +23,9 @@ export const SPLIT_MAX = 0.85
 export const SCRATCH_DEFAULT = 0.5
 export const SCRATCH_MIN = 0.25
 export const SCRATCH_MAX = 0.8
+export const OUTLINE_WIDTH_DEFAULT = 220
+export const OUTLINE_WIDTH_MIN = 140
+export const OUTLINE_WIDTH_MAX = 360
 export const EDITOR_WIDTH_DEFAULT = 44
 export const PREVIEW_WIDTH_DEFAULT = 46
 export const WIDTH_MIN = 30
@@ -65,6 +70,10 @@ class UiStore {
   splitRatio = $state(SPLIT_DEFAULT)
   /** Editor share of the ScratchPad split, 0.25 … 0.8. */
   scratchRatio = $state(SCRATCH_DEFAULT)
+  /** Whether the live editor shows its heading outline. */
+  outlineOpen = $state(true)
+  /** Outline pane width in px. */
+  outlineWidth = $state(OUTLINE_WIDTH_DEFAULT)
   /** Chapter list width in px. */
   sidebarWidth = $state(SIDEBAR_DEFAULT)
   /** Editor text column in rem; ignored when `editorFull` is set. */
@@ -78,6 +87,13 @@ class UiStore {
     this.fontSize = read(FONT_KEY, FONT_DEFAULT, FONT_MIN, FONT_MAX)
     this.splitRatio = read(SPLIT_KEY, SPLIT_DEFAULT, SPLIT_MIN, SPLIT_MAX)
     this.scratchRatio = read(SCRATCH_KEY, SCRATCH_DEFAULT, SCRATCH_MIN, SCRATCH_MAX)
+    this.outlineOpen = readFlag(OUTLINE_OPEN_KEY, true)
+    this.outlineWidth = read(
+      OUTLINE_WIDTH_KEY,
+      OUTLINE_WIDTH_DEFAULT,
+      OUTLINE_WIDTH_MIN,
+      OUTLINE_WIDTH_MAX,
+    )
     this.sidebarWidth = read(SIDEBAR_KEY, SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX)
     this.editorWidth = read(EDITOR_WIDTH_KEY, EDITOR_WIDTH_DEFAULT, WIDTH_MIN, WIDTH_MAX)
     this.editorFull = readFlag(EDITOR_FULL_KEY, false)
@@ -117,6 +133,22 @@ class UiStore {
 
   resetScratch(): void {
     this.setScratchRatio(SCRATCH_DEFAULT)
+  }
+
+  setOutlineOpen(value: boolean): void {
+    this.outlineOpen = value
+    write(OUTLINE_OPEN_KEY, value)
+  }
+
+  setOutlineWidth(value: number): void {
+    this.outlineWidth = Math.round(
+      Math.min(OUTLINE_WIDTH_MAX, Math.max(OUTLINE_WIDTH_MIN, value)),
+    )
+    write(OUTLINE_WIDTH_KEY, this.outlineWidth)
+  }
+
+  resetOutlineWidth(): void {
+    this.setOutlineWidth(OUTLINE_WIDTH_DEFAULT)
   }
 
   setEditorWidth(value: number): void {
@@ -159,6 +191,8 @@ class UiStore {
     this.setSidebarWidth(SIDEBAR_DEFAULT)
     this.resetSplit()
     this.resetScratch()
+    this.setOutlineOpen(true)
+    this.resetOutlineWidth()
   }
 
   setSidebarWidth(value: number): void {

@@ -27,6 +27,7 @@
   import { study } from '../study.svelte'
   import { ui } from '../ui.svelte'
   import MathEditor from './MathEditor.svelte'
+  import OutlinePane from './OutlinePane.svelte'
   import ProvenancePanel from './ProvenancePanel.svelte'
   import QmdEditor from './QmdEditor.svelte'
 
@@ -72,6 +73,8 @@
   let offset = $state(0)
   let popover = $state<HTMLDivElement>()
   let input = $state<HTMLTextAreaElement>()
+
+  let activeOffset = $state(0)
 
   let mathTarget = $state<MathTarget | null>(null)
   let mathAnchor = $state({ left: 16, top: 16 })
@@ -474,6 +477,36 @@
     close()
   }
 
+  function setActiveOffset(offset: number): void {
+    activeOffset = offset
+  }
+
+  function jumpToHeading(offset: number): void {
+    handle?.select(offset)
+  }
+
+  function toggleOutline(): void {
+    ui.setOutlineOpen(!ui.outlineOpen)
+  }
+
+  function startOutlineDrag(event: PointerEvent): void {
+    const startX = event.clientX
+    const startWidth = ui.outlineWidth
+    startColumnDrag(event, (clientX) => {
+      ui.setOutlineWidth(startWidth + clientX - startX)
+    })
+  }
+
+  function onOutlineKey(event: KeyboardEvent): void {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      ui.setOutlineWidth(ui.outlineWidth - 10)
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      ui.setOutlineWidth(ui.outlineWidth + 10)
+    }
+  }
+
   function startSplitDrag(event: PointerEvent): void {
     const rect = splitEl?.getBoundingClientRect()
     if (!rect) return
@@ -526,6 +559,54 @@
 
 <svelte:window onkeydown={onKeydown} onclick={onWindowClick} />
 
+{#snippet editorSurface()}
+  <div
+    class="surface"
+    class:with-outline={ui.outlineOpen}
+    style={ui.outlineOpen
+      ? `grid-template-columns: ${ui.outlineWidth}px 6px minmax(0, 1fr)`
+      : undefined}
+  >
+    {#if ui.outlineOpen}
+      <div class="outline-pane">
+        <OutlinePane
+          text={entry?.buffer ?? ''}
+          {activeOffset}
+          onpick={jumpToHeading}
+          onclose={() => ui.setOutlineOpen(false)}
+        />
+      </div>
+      <!-- A splitter is an interactive separator; the ARIA pattern needs both. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div
+        class="gutter"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the outline"
+        tabindex="0"
+        title="Drag to resize · double-click to reset"
+        onpointerdown={startOutlineDrag}
+        ondblclick={() => ui.resetOutlineWidth()}
+        onkeydown={onOutlineKey}
+      ></div>
+    {/if}
+    <div class="editor-pane">
+      <QmdEditor
+        bind:handle
+        text={entry?.buffer ?? ''}
+        docKey={entry?.key ?? ''}
+        revision={entry?.revision ?? 0}
+        mode="live"
+        onAgentKey={openAgent}
+        onMathKey={insertMath}
+        onChange={onEdit}
+        onSelection={setActiveOffset}
+      />
+    </div>
+  </div>
+{/snippet}
+
 <div class="instruct">
   <div class="docbar">
     <span class="file">{stage}.qmd</span>
@@ -553,6 +634,16 @@
         <span class="spark" aria-hidden="true">✦</span> Agent at cursor <kbd>⌘⏎</kbd>
       </button>
     {/if}
+    <button
+      type="button"
+      class="outline-toggle"
+      class:active={ui.outlineOpen}
+      disabled={!entry?.file}
+      aria-label={ui.outlineOpen ? 'Hide the document outline' : 'Show the document outline'}
+      aria-pressed={ui.outlineOpen}
+      title={ui.outlineOpen ? 'Hide the document outline' : 'Show the document outline'}
+      onclick={toggleOutline}
+    >☰</button>
     <button
       type="button"
       class="save"
@@ -688,18 +779,7 @@
         bind:this={splitEl}
         style="grid-template-columns: {ui.splitRatio * 100}% 6px minmax(0, 1fr)"
       >
-        <div class="pane editor">
-          <QmdEditor
-            bind:handle
-            text={entry.buffer}
-            docKey={entry.key}
-            revision={entry.revision}
-            mode="live"
-            onAgentKey={openAgent}
-            onMathKey={insertMath}
-            onChange={onEdit}
-          />
-        </div>
+        <div class="pane editor">{@render editorSurface()}</div>
         <!-- A splitter is an interactive separator; the ARIA pattern needs both. -->
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -719,18 +799,7 @@
         </div>
       </div>
     {:else}
-      <div class="surface">
-        <QmdEditor
-          bind:handle
-          text={entry.buffer}
-          docKey={entry.key}
-          revision={entry.revision}
-          mode="live"
-          onAgentKey={openAgent}
-          onMathKey={insertMath}
-          onChange={onEdit}
-        />
-      </div>
+      {@render editorSurface()}
     {/if}
   {/if}
 </div>
@@ -1246,6 +1315,33 @@
     margin-right: 0.1rem;
   }
 
+  .outline-toggle {
+    font: inherit;
+    font-size: 0.8rem;
+    line-height: 1;
+    color: var(--text);
+    background: none;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 0.16rem 0.4rem;
+    cursor: pointer;
+  }
+
+  .outline-toggle:hover:not(:disabled) {
+    background: var(--hover);
+  }
+
+  .outline-toggle.active {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong));
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+
+  .outline-toggle:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
   .save {
     font: inherit;
     font-size: 0.72rem;
@@ -1311,6 +1407,26 @@
   .surface {
     flex: 1;
     min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .surface.with-outline {
+    display: grid;
+  }
+
+  .editor-pane {
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .outline-pane {
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+    background: var(--panel);
   }
 
   .split {
@@ -1325,6 +1441,8 @@
   }
 
   .pane.editor {
+    display: flex;
+    flex-direction: column;
     background: var(--panel-alt);
     overflow: hidden;
   }

@@ -3,8 +3,10 @@
   import type { ChapterEntry } from '../api'
   import { startColumnDrag } from '../drag'
   import { docs } from '../docs.svelte'
+  import type { EditorHandle } from '../editor/handle'
   import type { Stage } from '../stages'
   import { ui } from '../ui.svelte'
+  import OutlinePane from './OutlinePane.svelte'
   import PreviewPane from './PreviewPane.svelte'
   import QmdEditor from './QmdEditor.svelte'
 
@@ -12,6 +14,8 @@
 
   let entry = $derived(docs.peek(chapter.id, stage))
   let splitEl = $state<HTMLDivElement>()
+  let handle = $state<EditorHandle | null>(null)
+  let activeOffset = $state(0)
 
   $effect(() => {
     const target = chapter
@@ -63,6 +67,36 @@
       ui.setSplitRatio(ui.splitRatio + 0.02)
     }
   }
+
+  function setActiveOffset(offset: number): void {
+    activeOffset = offset
+  }
+
+  function jumpToHeading(offset: number): void {
+    handle?.select(offset)
+  }
+
+  function toggleOutline(): void {
+    ui.setOutlineOpen(!ui.outlineOpen)
+  }
+
+  function startOutlineDrag(event: PointerEvent): void {
+    const startX = event.clientX
+    const startWidth = ui.outlineWidth
+    startColumnDrag(event, (clientX) => {
+      ui.setOutlineWidth(startWidth + clientX - startX)
+    })
+  }
+
+  function onOutlineKey(event: KeyboardEvent): void {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      ui.setOutlineWidth(ui.outlineWidth - 10)
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      ui.setOutlineWidth(ui.outlineWidth + 10)
+    }
+  }
 </script>
 
 <div class="workspace">
@@ -80,6 +114,16 @@
     {#if entry?.status === 'ready'}
       <span class="meta">{formatBytes(byteLength(entry.buffer))}</span>
     {/if}
+    <button
+      type="button"
+      class="outline-toggle"
+      class:active={ui.outlineOpen}
+      disabled={!entry?.file}
+      aria-label={ui.outlineOpen ? 'Hide the document outline' : 'Show the document outline'}
+      aria-pressed={ui.outlineOpen}
+      title={ui.outlineOpen ? 'Hide the document outline' : 'Show the document outline'}
+      onclick={toggleOutline}
+    >☰</button>
     <button
       type="button"
       class="save"
@@ -108,12 +152,48 @@
       style="grid-template-columns: {ui.splitRatio * 100}% 6px minmax(0, 1fr)"
     >
       <div class="pane editor">
-        <QmdEditor
-          text={entry.buffer}
-          docKey={entry.key}
-          revision={entry.revision}
-          onChange={onEdit}
-        />
+        <div
+          class="surface"
+          class:with-outline={ui.outlineOpen}
+          style={ui.outlineOpen
+            ? `grid-template-columns: ${ui.outlineWidth}px 6px minmax(0, 1fr)`
+            : undefined}
+        >
+          {#if ui.outlineOpen}
+            <div class="outline-pane">
+              <OutlinePane
+                text={entry.buffer}
+                {activeOffset}
+                onpick={jumpToHeading}
+                onclose={() => ui.setOutlineOpen(false)}
+              />
+            </div>
+            <!-- A splitter is an interactive separator; the ARIA pattern needs both. -->
+            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+            <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+            <div
+              class="gutter"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize the outline"
+              tabindex="0"
+              title="Drag to resize · double-click to reset"
+              onpointerdown={startOutlineDrag}
+              ondblclick={() => ui.resetOutlineWidth()}
+              onkeydown={onOutlineKey}
+            ></div>
+          {/if}
+          <div class="editor-pane">
+            <QmdEditor
+              bind:handle
+              text={entry.buffer}
+              docKey={entry.key}
+              revision={entry.revision}
+              onChange={onEdit}
+              onSelection={setActiveOffset}
+            />
+          </div>
+        </div>
       </div>
       <!-- A splitter is an interactive separator; the ARIA pattern needs both. -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -182,6 +262,33 @@
     color: var(--muted);
   }
 
+  .outline-toggle {
+    font: inherit;
+    font-size: 0.8rem;
+    line-height: 1;
+    color: var(--text);
+    background: none;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 0.16rem 0.4rem;
+    cursor: pointer;
+  }
+
+  .outline-toggle:hover:not(:disabled) {
+    background: var(--hover);
+  }
+
+  .outline-toggle.active {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong));
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+
+  .outline-toggle:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
   .save {
     font: inherit;
     font-size: 0.72rem;
@@ -244,8 +351,35 @@
   }
 
   .pane.editor {
+    display: flex;
+    flex-direction: column;
     background: var(--panel-alt);
     overflow: hidden;
+  }
+
+  .surface {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .surface.with-outline {
+    display: grid;
+  }
+
+  .editor-pane {
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .outline-pane {
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+    background: var(--panel);
   }
 
   .gutter {
