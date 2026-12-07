@@ -1,0 +1,1120 @@
+//! Live build-agent runs for the Decisions panel.
+//!
+//! The Execute button used to block on `agent_bridge::run`, so the scientist
+//! only learned about a failure after the whole queue finished. This module
+//! drives the same CLI run in a background thread, folds its JSON events into a
+//! snapshot, and exposes it through a polling command. It also lets the
+//! scientist continue the build conversation in the same OpenCode session.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::agent_bridge::{self, StreamObserver, ToolCall};
+use crate::decision_log::Decision;
+use crate::error::{AppError, AppResult};
+
+const MAX_EVENTS: usize = 800;
+const MAX_REASONING_CHARS: usize = 400_000;
+const MAX_TEXT_CHARS: usize = 400_000;
+const MAX_STDERR_CHARS: usize = 120_000;
+const MAX_DETAIL_CHARS: usize = 260;
+const CANCEL_GRACE_MS: u64 = 3_000;
+
+/// One row in the Execute console's activity stream.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentEvent {
+    pub seq: u64,
+    pub at_ms: u64,
+    /// `status`, `phase`, `reasoning`, `text`, `tool`, `stderr` or `error`.
+    pub kind: String,
+    pub label: String,
+    pub detail: String,
+}
+
+/// One user/assistant/system row in the console's conversation.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentTurn {
+    /// `user`, `assistant` or `system`.
+    pub role: String,
+    pub text: String,
+    pub at_ms: u64,
+    /// `queue`, `decision`, `result`, `chat`, `error` or `cancel`.
+    pub kind: String,
+    pub tool_calls: Vec<ToolCall>,
+    pub duration_ms: u64,
+    pub cost: Option<f64>,
+}
+
+/// One signed decision in the Execute queue.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentQueueItem {
+    pub id: String,
+    pub task: String,
+    /// `pending`, `running`, `done`, `failed` or `cancelled`.
+    pub status: String,
+}
+
+/// A snapshot of the live build run for one chapter.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRunView {
+    pub chapter_path: String,
+    /// `idle`, `running`, `done`, `failed` or `cancelled`.
+    pub status: String,
+    pub phase: String,
+    pub session_id: Option<String>,
+    pub started_at_ms: u64,
+    pub elapsed_ms: u64,
+    pub events: Vec<AgentEvent>,
+    pub reasoning: String,
+    pub text: String,
+    pub stderr: String,
+    pub tool_calls: Vec<ToolCall>,
+    pub turns: Vec<AgentTurn>,
+    pub queue: Vec<AgentQueueItem>,
+    pub queue_total: usize,
+    pub queue_done: usize,
+    pub current_decision: Option<String>,
+    pub current_task: Option<String>,
+    pub model: Option<String>,
+    pub cost: Option<f64>,
+    pub error: Option<String>,
+    pub warning: Option<String>,
+    pub can_cancel: bool,
+}
+
+impl AgentRunView {
+    fn idle(chapter_path: String) -> Self {
+        Self {
+            chapter_path,
+            status: "idle".to_string(),
+            phase: String::new(),
+            session_id: None,
+            started_at_ms: 0,
+            elapsed_ms: 0,
+            events: Vec::new(),
+            reasoning: String::new(),
+            text: String::new(),
+            stderr: String::new(),
+            tool_calls: Vec::new(),
+            turns: Vec::new(),
+            queue: Vec::new(),
+            queue_total: 0,
+            queue_done: 0,
+            current_decision: None,
+            current_task: None,
+            model: None,
+            cost: None,
+            error: None,
+            warning: None,
+            can_cancel: false,
+        }
+    }
+}
+
+struct Run {
+    chapter_path: String,
+    status: String,
+    phase: String,
+    session_id: Option<String>,
+    started_at_ms: u64,
+    ended_at_ms: Option<u64>,
+    events: Vec<AgentEvent>,
+    reasoning: String,
+    text: String,
+    stderr: String,
+    tool_calls: Vec<ToolCall>,
+    tool_ids: HashMap<String, usize>,
+    turns: Vec<AgentTurn>,
+    queue: Vec<AgentQueueItem>,
+    queue_total: usize,
+    queue_done: usize,
+    current_decision: Option<String>,
+    current_task: Option<String>,
+    model: Option<String>,
+    cost: Option<f64>,
+    error: Option<String>,
+    warning: Option<String>,
+    cancel_requested: bool,
+    cancel: Arc<AtomicBool>,
+    seq: u64,
+}
+
+impl Run {
+    fn new(chapter_path: String) -> Self {
+        Self {
+            chapter_path,
+            status: "idle".to_string(),
+            phase: String::new(),
+            session_id: None,
+            started_at_ms: 0,
+            ended_at_ms: None,
+            events: Vec::new(),
+            reasoning: String::new(),
+            text: String::new(),
+            stderr: String::new(),
+            tool_calls: Vec::new(),
+            tool_ids: HashMap::new(),
+            turns: Vec::new(),
+            queue: Vec::new(),
+            queue_total: 0,
+            queue_done: 0,
+            current_decision: None,
+            current_task: None,
+            model: None,
+            cost: None,
+            error: None,
+            warning: None,
+            cancel_requested: false,
+            cancel: Arc::new(AtomicBool::new(false)),
+            seq: 0,
+        }
+    }
+
+    /// Starts a new turn: the conversation is kept, the activity is cleared.
+    fn begin(&mut self, phase: &str) {
+        self.status = "running".to_string();
+        self.phase = phase.to_string();
+        self.started_at_ms = now_ms();
+        self.ended_at_ms = None;
+        self.events.clear();
+        self.reasoning.clear();
+        self.text.clear();
+        self.stderr.clear();
+        self.tool_calls.clear();
+        self.tool_ids.clear();
+        self.model = None;
+        self.cost = None;
+        self.error = None;
+        self.warning = None;
+        self.cancel_requested = false;
+        self.cancel = Arc::new(AtomicBool::new(false));
+    }
+
+    fn elapsed_ms(&self) -> u64 {
+        if self.started_at_ms == 0 {
+            return 0;
+        }
+        self.ended_at_ms
+            .unwrap_or_else(now_ms)
+            .saturating_sub(self.started_at_ms)
+    }
+
+    fn view(&self) -> AgentRunView {
+        AgentRunView {
+            chapter_path: self.chapter_path.clone(),
+            status: self.status.clone(),
+            phase: self.phase.clone(),
+            session_id: self.session_id.clone(),
+            started_at_ms: self.started_at_ms,
+            elapsed_ms: self.elapsed_ms(),
+            events: self.events.clone(),
+            reasoning: self.reasoning.clone(),
+            text: self.text.clone(),
+            stderr: self.stderr.clone(),
+            tool_calls: self.tool_calls.clone(),
+            turns: self.turns.clone(),
+            queue: self.queue.clone(),
+            queue_total: self.queue_total,
+            queue_done: self.queue_done,
+            current_decision: self.current_decision.clone(),
+            current_task: self.current_task.clone(),
+            model: self.model.clone(),
+            cost: self.cost,
+            error: self.error.clone(),
+            warning: self.warning.clone(),
+            can_cancel: self.status == "running",
+        }
+    }
+
+    fn push(&mut self, kind: &str, label: impl Into<String>, detail: impl Into<String>) {
+        self.seq += 1;
+        self.events.push(AgentEvent {
+            seq: self.seq,
+            at_ms: now_ms(),
+            kind: kind.to_string(),
+            label: label.into(),
+            detail: detail.into(),
+        });
+        if self.events.len() > MAX_EVENTS {
+            self.events.remove(0);
+        }
+    }
+
+    fn turn(&mut self, role: &str, kind: &str, text: impl Into<String>) {
+        self.turns.push(AgentTurn {
+            role: role.to_string(),
+            text: text.into(),
+            at_ms: now_ms(),
+            kind: kind.to_string(),
+            tool_calls: Vec::new(),
+            duration_ms: self.elapsed_ms(),
+            cost: self.cost,
+        });
+    }
+
+    fn finish(&mut self, status: &str, phase: &str) {
+        self.status = status.to_string();
+        self.phase = phase.to_string();
+        self.ended_at_ms = Some(now_ms());
+    }
+}
+
+/// In-memory run state for every chapter the app has executed.
+#[derive(Default, Clone)]
+pub struct AgentLiveState {
+    runs: Arc<Mutex<HashMap<String, Arc<Mutex<Run>>>>>,
+}
+
+impl AgentLiveState {
+    fn key(chapter: &Path) -> String {
+        chapter
+            .canonicalize()
+            .unwrap_or_else(|_| chapter.to_path_buf())
+            .to_string_lossy()
+            .into_owned()
+    }
+
+    fn get(&self, chapter: &Path) -> Option<Arc<Mutex<Run>>> {
+        self.runs.lock().ok()?.get(&Self::key(chapter)).cloned()
+    }
+
+    fn begin_queue(
+        &self,
+        chapter: &Path,
+        decisions: &[Decision],
+    ) -> AppResult<Arc<Mutex<Run>>> {
+        let key = Self::key(chapter);
+        let mut runs = self
+            .runs
+            .lock()
+            .map_err(|_| AppError::new("agentState", "the build run state is poisoned"))?;
+
+        let run = if let Some(existing) = runs.get(&key) {
+            existing.clone()
+        } else {
+            let run = Arc::new(Mutex::new(Run::new(key.clone())));
+            runs.insert(key, run.clone());
+            run
+        };
+
+        let mut guard = run
+            .lock()
+            .map_err(|_| AppError::new("agentState", "the build run is poisoned"))?;
+        if guard.status == "running" {
+            return Err(AppError::new(
+                "agentBusy",
+                "a build run is already active for this chapter",
+            ));
+        }
+        guard.begin("Starting");
+        guard.queue.clear();
+        guard.queue_total = decisions.len();
+        guard.queue_done = 0;
+        guard.current_decision = None;
+        guard.current_task = None;
+        for decision in decisions {
+            guard.queue.push(AgentQueueItem {
+                id: decision.id.clone().unwrap_or_default(),
+                task: task_of(decision),
+                status: "pending".to_string(),
+            });
+        }
+        guard.turn(
+            "system",
+            "queue",
+            format!("Execute {} signed decision(s).", decisions.len()),
+        );
+        drop(guard);
+        Ok(run)
+    }
+
+    fn begin_chat(
+        &self,
+        chapter: &Path,
+        decision: &Decision,
+        message: &str,
+    ) -> AppResult<Arc<Mutex<Run>>> {
+        let key = Self::key(chapter);
+        let run = self
+            .runs
+            .lock()
+            .ok()
+            .and_then(|runs| runs.get(&key).cloned())
+            .ok_or_else(|| {
+                AppError::new(
+                    "noAgentRun",
+                    "run Execute first so the build agent has a session to continue",
+                )
+            })?;
+
+        let mut guard = run
+            .lock()
+            .map_err(|_| AppError::new("agentState", "the build run is poisoned"))?;
+        if guard.status == "running" {
+            return Err(AppError::new(
+                "agentBusy",
+                "a build run is already active for this chapter",
+            ));
+        }
+        if guard.session_id.is_none() {
+            return Err(AppError::new(
+                "noAgentSession",
+                "the build agent has no session to continue; run Execute first",
+            ));
+        }
+        guard.begin("Reading the chapter");
+        guard.current_decision = decision.id.clone();
+        guard.current_task = Some(message.to_string());
+        guard.turn("user", "chat", message);
+        drop(guard);
+        Ok(run)
+    }
+
+    /// The console's polling endpoint. An unknown chapter is simply idle.
+    pub fn view(&self, chapter: &Path) -> AgentRunView {
+        if let Some(run) = self.get(chapter) {
+            if let Ok(run) = run.lock() {
+                return run.view();
+            }
+        }
+        AgentRunView::idle(Self::key(chapter))
+    }
+
+    /// The OpenCode session the build agent is using, if any.
+    pub fn session_id(&self, chapter: &Path) -> Option<String> {
+        self.get(chapter)
+            .and_then(|run| run.lock().ok().and_then(|guard| guard.session_id.clone()))
+    }
+
+    /// Stops the active queue or chat. The CLI process is killed by the
+    /// streaming reader's cancel flag within one polling tick.
+    pub async fn cancel(&self, chapter: &Path) -> AppResult<bool> {
+        let Some(run) = self.get(chapter) else {
+            return Ok(false);
+        };
+        let running = {
+            let mut guard = run
+                .lock()
+                .map_err(|_| AppError::new("agentState", "the build run is poisoned"))?;
+            guard.cancel_requested = true;
+            guard.cancel.store(true, Ordering::SeqCst);
+            guard.status == "running"
+        };
+        if !running {
+            return Ok(false);
+        }
+
+        for _ in 0..(CANCEL_GRACE_MS / 100) {
+            if run
+                .lock()
+                .map(|guard| guard.status != "running")
+                .unwrap_or(true)
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+
+        let mut guard = run
+            .lock()
+            .map_err(|_| AppError::new("agentState", "the build run is poisoned"))?;
+        if guard.status == "running" {
+            guard.push("status", "Cancelled", "the run was stopped");
+            guard.finish("cancelled", "Cancelled");
+        }
+        Ok(true)
+    }
+}
+
+/// Starts the Execute queue in a background thread and returns its first
+/// snapshot immediately, so the console opens while the agent works.
+pub fn start(
+    state: &AgentLiveState,
+    chapter: &Path,
+    decisions: Vec<Decision>,
+) -> AppResult<AgentRunView> {
+    if decisions.is_empty() {
+        return Err(AppError::new(
+            "emptyQueue",
+            "there is no signed decision to execute",
+        ));
+    }
+    let chapter = canonical(chapter)?;
+    let run = state.begin_queue(&chapter, &decisions)?;
+    let initial = run
+        .lock()
+        .map(|guard| guard.view())
+        .map_err(|_| AppError::new("agentState", "the build run is poisoned"))?;
+
+    let run_for_thread = run.clone();
+    let chapter_for_thread = chapter.clone();
+    std::thread::spawn(move || {
+        let outcome = run_queue(&run_for_thread, &chapter_for_thread, &decisions);
+        finish_run(&run_for_thread, outcome);
+    });
+
+    Ok(initial)
+}
+
+/// Starts a follow-up turn in the same build session.
+pub fn start_chat(
+    state: &AgentLiveState,
+    chapter: &Path,
+    decision: &Decision,
+    message: &str,
+) -> AppResult<AgentRunView> {
+    let chapter = canonical(chapter)?;
+    let run = state.begin_chat(&chapter, decision, message)?;
+    let session = run
+        .lock()
+        .map_err(|_| AppError::new("agentState", "the build run is poisoned"))?
+        .session_id
+        .clone()
+        .ok_or_else(|| {
+            AppError::new(
+                "noAgentSession",
+                "the build agent has no session to continue; run Execute first",
+            )
+        })?;
+    let initial = run
+        .lock()
+        .map(|guard| guard.view())
+        .map_err(|_| AppError::new("agentState", "the build run is poisoned"))?;
+
+    let run_for_thread = run.clone();
+    let chapter_for_thread = chapter.clone();
+    let decision = decision.clone();
+    let message = message.to_string();
+    std::thread::spawn(move || {
+        let outcome = chat_run(
+            &run_for_thread,
+            &chapter_for_thread,
+            &decision,
+            &session,
+            &message,
+        );
+        finish_chat(&run_for_thread, outcome);
+    });
+
+    Ok(initial)
+}
+
+fn run_queue(
+    run: &Arc<Mutex<Run>>,
+    chapter: &Path,
+    decisions: &[Decision],
+) -> AppResult<()> {
+    for (index, decision) in decisions.iter().enumerate() {
+        if cancel_requested(run) {
+            return Err(cancelled("the execute queue was stopped"));
+        }
+
+        let id = decision.id.clone().unwrap_or_default();
+        let task = task_of(decision);
+        {
+            let mut guard = lock(run)?;
+            guard.phase = format!("Decision {} of {}", index + 1, decisions.len());
+            guard.current_decision = Some(id.clone());
+            guard.current_task = Some(task.clone());
+            if let Some(item) = guard.queue.get_mut(index) {
+                item.status = "running".to_string();
+            }
+            guard.push(
+                "phase",
+                format!("Decision {} of {}", index + 1, decisions.len()),
+                format!("{id} — {}", one_line(&task, 120)),
+            );
+            guard.turn("system", "decision", format!("{id} — {task}"));
+        }
+
+        let observer = observer(run.clone());
+        let cancel = lock(run)?.cancel.clone();
+        let result = agent_bridge::run_live(chapter, decision, observer, cancel);
+
+        match result {
+            Ok(agent_run) => {
+                let mut guard = lock(run)?;
+                let failed = agent_run.timed_out
+                    || agent_run.exit_code != Some(0)
+                    || guard.error.is_some();
+                guard.queue_done += 1;
+                if let Some(item) = guard.queue.get_mut(index) {
+                    item.status = if failed {
+                        "failed".to_string()
+                    } else {
+                        "done".to_string()
+                    };
+                }
+                if let Some(model) = agent_run.model.clone() {
+                    guard.model = Some(model);
+                }
+                if let Some(cost) = agent_run.cost {
+                    guard.cost = Some(guard.cost.unwrap_or(0.0) + cost);
+                }
+                guard.push(
+                    "status",
+                    if failed {
+                        "Decision failed"
+                    } else {
+                        "Decision executed"
+                    },
+                    id.clone(),
+                );
+
+                if failed {
+                    let reason = if agent_run.timed_out {
+                        "timed out".to_string()
+                    } else {
+                        format!(
+                            "exit {}",
+                            agent_run
+                                .exit_code
+                                .map(|code| code.to_string())
+                                .unwrap_or_else(|| "none".to_string())
+                        )
+                    };
+                    let detail = guard
+                        .error
+                        .clone()
+                        .map(|error| format!(": {error}"))
+                        .unwrap_or_default();
+                    let message = format!(
+                        "Decision {id} failed ({reason}){detail}; the remaining signed decisions stay queued."
+                    );
+                    guard.error = Some(message.clone());
+                    guard.push("error", "Execution failed", message.clone());
+                    return Err(AppError::new("agentFailed", message));
+                }
+
+                let summary = if agent_run.output.trim().is_empty() {
+                    format!("Decision {id} finished cleanly.")
+                } else {
+                    agent_run.output.clone()
+                };
+                guard.turn("assistant", "result", summary);
+            }
+            Err(err) => {
+                let mut guard = lock(run)?;
+                if let Some(item) = guard.queue.get_mut(index) {
+                    item.status = if err.code == "cancelled" {
+                        "cancelled".to_string()
+                    } else {
+                        "failed".to_string()
+                    };
+                }
+                if err.code == "cancelled" {
+                    return Err(err);
+                }
+                let message = format!("Decision {id} failed: {}", err.message);
+                guard.error = Some(message.clone());
+                guard.push("error", "Execution failed", message.clone());
+                return Err(AppError::new(err.code, message));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn chat_run(
+    run: &Arc<Mutex<Run>>,
+    chapter: &Path,
+    decision: &Decision,
+    session: &str,
+    message: &str,
+) -> AppResult<()> {
+    let observer = observer(run.clone());
+    let cancel = lock(run)?.cancel.clone();
+    let result = agent_bridge::chat_live(chapter, decision, session, message, observer, cancel);
+
+    match result {
+        Ok(agent_run) => {
+            let mut guard = lock(run)?;
+            let failed = agent_run.timed_out
+                || agent_run.exit_code != Some(0)
+                || guard.error.is_some();
+            if let Some(model) = agent_run.model.clone() {
+                guard.model = Some(model);
+            }
+            if let Some(cost) = agent_run.cost {
+                guard.cost = Some(cost);
+            }
+            if failed {
+                let reason = if agent_run.timed_out {
+                    "timed out".to_string()
+                } else {
+                    format!(
+                        "exit {}",
+                        agent_run
+                            .exit_code
+                            .map(|code| code.to_string())
+                            .unwrap_or_else(|| "none".to_string())
+                    )
+                };
+                let detail = guard
+                    .error
+                    .clone()
+                    .map(|error| format!(": {error}"))
+                    .unwrap_or_default();
+                let message = format!("The build chat failed ({reason}){detail}.");
+                guard.error = Some(message.clone());
+                guard.push("error", "Chat failed", message.clone());
+                return Err(AppError::new("agentFailed", message));
+            }
+
+            let reply = if agent_run.output.trim().is_empty() {
+                guard.text.trim().to_string()
+            } else {
+                agent_run.output.clone()
+            };
+            guard.push("status", "Reply ready", "");
+            guard.turn("assistant", "chat", reply);
+            Ok(())
+        }
+        Err(err) => {
+            let mut guard = lock(run)?;
+            if err.code == "cancelled" {
+                return Err(err);
+            }
+            let message = format!("The build chat failed: {}", err.message);
+            guard.error = Some(message.clone());
+            guard.push("error", "Chat failed", message.clone());
+            Err(AppError::new(err.code, message))
+        }
+    }
+}
+
+fn finish_run(run: &Arc<Mutex<Run>>, outcome: AppResult<()>) {
+    let Ok(mut guard) = run.lock() else {
+        return;
+    };
+    match outcome {
+        Ok(()) => {
+            let done = guard.queue_done;
+            guard.push("status", "Done", format!("{done} decision(s) executed"));
+            guard.turn(
+                "assistant",
+                "result",
+                format!("Executed {done} decision(s)."),
+            );
+            guard.finish("done", "Done");
+        }
+        Err(err) if err.code == "cancelled" => {
+            guard.push("status", "Cancelled", err.message.clone());
+            guard.turn("assistant", "cancel", err.message);
+            guard.finish("cancelled", "Cancelled");
+        }
+        Err(err) => {
+            if guard.error.is_none() {
+                guard.error = Some(err.message.clone());
+            }
+            guard.push("error", "Execution failed", err.message.clone());
+            guard.turn("assistant", "error", err.message);
+            guard.finish("failed", "Failed");
+        }
+    }
+}
+
+fn finish_chat(run: &Arc<Mutex<Run>>, outcome: AppResult<()>) {
+    let Ok(mut guard) = run.lock() else {
+        return;
+    };
+    match outcome {
+        Ok(()) => guard.finish("done", "Done"),
+        Err(err) if err.code == "cancelled" => {
+            guard.push("status", "Cancelled", err.message.clone());
+            guard.turn("assistant", "cancel", err.message);
+            guard.finish("cancelled", "Cancelled");
+        }
+        Err(err) => {
+            if guard.error.is_none() {
+                guard.error = Some(err.message.clone());
+            }
+            guard.push("error", "Chat failed", err.message.clone());
+            guard.turn("assistant", "error", err.message);
+            guard.finish("failed", "Failed");
+        }
+    }
+}
+
+fn observer(run: Arc<Mutex<Run>>) -> StreamObserver {
+    Arc::new(move |is_stderr, line| handle_stream_line(line, is_stderr, &run))
+}
+
+fn handle_stream_line(line: &str, is_stderr: bool, run: &Arc<Mutex<Run>>) {
+    let line = line.trim();
+    if line.is_empty() {
+        return;
+    }
+    let Ok(mut guard) = run.lock() else {
+        return;
+    };
+
+    if is_stderr {
+        if guard.stderr.len() < MAX_STDERR_CHARS {
+            guard.stderr.push_str(line);
+            guard.stderr.push('\n');
+        }
+        guard.push("stderr", "stderr", one_line(line, MAX_DETAIL_CHARS));
+        return;
+    }
+
+    let Ok(event) = serde_json::from_str::<Value>(line) else {
+        // `--format json` normally prints one object per line. Anything else
+        // is still worth showing: it is often the only clue when the CLI
+        // fails before it can emit a structured error.
+        guard.push("stdout", "stdout", one_line(line, MAX_DETAIL_CHARS));
+        return;
+    };
+    if let Some(id) = event
+        .get("sessionID")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+    {
+        guard.session_id = Some(id.to_string());
+    }
+
+    let kind = event.get("type").and_then(Value::as_str).unwrap_or_default();
+    let part = event.get("part").unwrap_or(&Value::Null);
+
+    match kind {
+        "step_start" => {
+            guard.phase = "Thinking".to_string();
+            guard.push("phase", "Step started", "");
+        }
+        "reasoning" => {
+            if let Some(text) = part
+                .get("text")
+                .and_then(Value::as_str)
+                .filter(|text| !text.trim().is_empty())
+            {
+                if !guard.reasoning.is_empty() {
+                    guard.reasoning.push_str("\n\n");
+                }
+                guard.reasoning.push_str(text);
+                cap(&mut guard.reasoning, MAX_REASONING_CHARS);
+                guard.push("reasoning", "Thinking", one_line(text, MAX_DETAIL_CHARS));
+            }
+            guard.phase = "Thinking".to_string();
+        }
+        "text" => {
+            if let Some(text) = part
+                .get("text")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+            {
+                if !guard.text.is_empty() {
+                    guard.text.push('\n');
+                }
+                guard.text.push_str(text);
+                cap(&mut guard.text, MAX_TEXT_CHARS);
+                guard.push("text", "Writing", one_line(text, MAX_DETAIL_CHARS));
+            }
+            guard.phase = "Writing".to_string();
+        }
+        "tool_use" => {
+            let tool = part
+                .get("tool")
+                .and_then(Value::as_str)
+                .unwrap_or("tool")
+                .to_string();
+            let state = part.get("state").unwrap_or(&Value::Null);
+            let status = state
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown")
+                .to_string();
+            let input = summarise_input(state.get("input").unwrap_or(&Value::Null));
+            let output = if let Some(error) = state.get("error").and_then(Value::as_str) {
+                one_line(error, MAX_DETAIL_CHARS)
+            } else if let Some(output) = state.get("output").and_then(Value::as_str) {
+                one_line(output, MAX_DETAIL_CHARS)
+            } else {
+                String::new()
+            };
+            let call = ToolCall {
+                tool: tool.clone(),
+                status: status.clone(),
+                input: input.clone(),
+                output: output.clone(),
+            };
+            let id = part
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            if let Some(index) = guard.tool_ids.get(&id).copied() {
+                if let Some(existing) = guard.tool_calls.get_mut(index) {
+                    *existing = call;
+                }
+            } else {
+                guard.tool_calls.push(call);
+                if !id.is_empty() {
+                    let index = guard.tool_calls.len() - 1;
+                    guard.tool_ids.insert(id, index);
+                }
+            }
+            guard.phase = format!("Calling {tool}");
+            let kind = if status == "error" || status == "failed" {
+                "error"
+            } else {
+                "tool"
+            };
+            let detail = if output.is_empty() {
+                input
+            } else {
+                format!("{input} → {output}")
+            };
+            guard.push(kind, format!("{tool} [{status}]"), detail);
+        }
+        "step_finish" => {
+            if let Some(cost) = part.get("cost").and_then(Value::as_f64) {
+                guard.cost = Some(guard.cost.unwrap_or(0.0) + cost);
+            }
+            let reason = part
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("stop");
+            guard.push("phase", format!("Step finished ({reason})"), "");
+        }
+        "error" => {
+            let message = event
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .or_else(|| event.get("message").and_then(Value::as_str))
+                .unwrap_or("the agent reported an error");
+            guard.error = Some(message.to_string());
+            guard.push("error", "Agent error", message);
+        }
+        _ => {}
+    }
+}
+
+fn summarise_input(value: &Value) -> String {
+    if let Some(command) = value.get("command").and_then(Value::as_str) {
+        return one_line(command, 180);
+    }
+    for key in ["filePath", "path", "pattern", "query", "url", "description"] {
+        if let Some(text) = value.get(key).and_then(Value::as_str) {
+            return one_line(text, 180);
+        }
+    }
+    let text = value.to_string();
+    if text == "null" || text == "{}" {
+        String::new()
+    } else {
+        one_line(&text, 180)
+    }
+}
+
+fn task_of(decision: &Decision) -> String {
+    decision
+        .parameters
+        .as_deref()
+        .and_then(|parameters| serde_json::from_str::<Value>(parameters).ok())
+        .and_then(|value| value.get("task").and_then(Value::as_str).map(str::to_string))
+        .or_else(|| decision.action.clone())
+        .unwrap_or_default()
+}
+
+fn one_line(value: &str, max: usize) -> String {
+    let flat = value.replace(['\n', '\r'], " ");
+    let flat = flat.trim();
+    if flat.chars().count() > max {
+        let mut short: String = flat.chars().take(max).collect();
+        short.push('…');
+        short
+    } else {
+        flat.to_string()
+    }
+}
+
+fn cap(text: &mut String, max: usize) {
+    // A cheap byte check avoids counting a large string on every chunk.
+    if text.len() > max * 4 || text.chars().count() > max {
+        let mut short: String = text.chars().take(max).collect();
+        short.push_str("\n… (truncated)");
+        *text = short;
+    }
+}
+
+fn lock(run: &Arc<Mutex<Run>>) -> AppResult<std::sync::MutexGuard<'_, Run>> {
+    run.lock()
+        .map_err(|_| AppError::new("agentState", "the build run is poisoned"))
+}
+
+fn cancel_requested(run: &Arc<Mutex<Run>>) -> bool {
+    run.lock()
+        .map(|guard| guard.cancel_requested || guard.cancel.load(Ordering::SeqCst))
+        .unwrap_or(true)
+}
+
+fn cancelled(message: &str) -> AppError {
+    AppError::new("cancelled", message)
+}
+
+fn canonical(chapter: &Path) -> AppResult<std::path::PathBuf> {
+    chapter.canonicalize().map_err(|err| {
+        AppError::new(
+            "io",
+            format!("cannot resolve {}: {err}", chapter.display()),
+        )
+    })
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn run() -> Arc<Mutex<Run>> {
+        Arc::new(Mutex::new(Run::new("/tmp/chapter-01".to_string())))
+    }
+
+    #[test]
+    fn folds_reasoning_text_tools_and_session_into_the_view() {
+        let run = run();
+        handle_stream_line(
+            &json!({
+                "type": "step_start",
+                "sessionID": "ses_test",
+                "part": { "type": "step-start" }
+            })
+            .to_string(),
+            false,
+            &run,
+        );
+        handle_stream_line(
+            &json!({
+                "type": "reasoning",
+                "sessionID": "ses_test",
+                "part": { "text": "I should read results.qmd first." }
+            })
+            .to_string(),
+            false,
+            &run,
+        );
+        handle_stream_line(
+            &json!({
+                "type": "tool_use",
+                "sessionID": "ses_test",
+                "part": {
+                    "id": "call-1",
+                    "tool": "read",
+                    "state": {
+                        "status": "completed",
+                        "input": { "filePath": "results.qmd" },
+                        "output": "42 lines"
+                    }
+                }
+            })
+            .to_string(),
+            false,
+            &run,
+        );
+        handle_stream_line(
+            &json!({
+                "type": "text",
+                "sessionID": "ses_test",
+                "part": { "text": "I updated the draft." }
+            })
+            .to_string(),
+            false,
+            &run,
+        );
+        handle_stream_line(
+            &json!({
+                "type": "step_finish",
+                "sessionID": "ses_test",
+                "part": { "reason": "stop", "cost": 0.0125 }
+            })
+            .to_string(),
+            false,
+            &run,
+        );
+
+        let view = run.lock().unwrap().view();
+        assert_eq!(view.session_id.as_deref(), Some("ses_test"));
+        assert!(view.reasoning.contains("results.qmd"));
+        assert!(view.text.contains("updated the draft"));
+        assert_eq!(view.tool_calls.len(), 1);
+        assert_eq!(view.tool_calls[0].tool, "read");
+        assert_eq!(view.tool_calls[0].input, "results.qmd");
+        assert_eq!(view.tool_calls[0].output, "42 lines");
+        assert_eq!(view.cost, Some(0.0125));
+        assert!(view.events.iter().any(|event| event.kind == "reasoning"));
+        assert!(view.events.iter().any(|event| event.kind == "tool"));
+    }
+
+    #[test]
+    fn a_repeated_tool_id_updates_the_same_row() {
+        let run = run();
+        for status in ["running", "completed"] {
+            handle_stream_line(
+                &json!({
+                    "type": "tool_use",
+                    "part": {
+                        "id": "call-7",
+                        "tool": "shell",
+                        "state": {
+                            "status": status,
+                            "input": { "command": "ls" },
+                            "output": "a.txt"
+                        }
+                    }
+                })
+                .to_string(),
+                false,
+                &run,
+            );
+        }
+        let view = run.lock().unwrap().view();
+        assert_eq!(view.tool_calls.len(), 1);
+        assert_eq!(view.tool_calls[0].status, "completed");
+    }
+
+    #[test]
+    fn plain_stdout_is_shown_as_an_event() {
+        let run = run();
+        handle_stream_line("warning: no model configured", false, &run);
+        let view = run.lock().unwrap().view();
+        assert!(view
+            .events
+            .iter()
+            .any(|event| event.kind == "stdout" && event.detail.contains("no model")));
+    }
+
+    #[test]
+    fn stderr_is_kept_and_shown_as_an_event() {
+        let run = run();
+        handle_stream_line("permission denied", true, &run);
+        let view = run.lock().unwrap().view();
+        assert!(view.stderr.contains("permission denied"));
+        assert!(view.events.iter().any(|event| event.kind == "stderr"));
+    }
+
+    #[test]
+    fn the_view_is_idle_before_any_run() {
+        let state = AgentLiveState::default();
+        let view = state.view(Path::new("/tmp/does-not-exist"));
+        assert_eq!(view.status, "idle");
+        assert!(view.queue.is_empty());
+        assert!(!view.can_cancel);
+    }
+}

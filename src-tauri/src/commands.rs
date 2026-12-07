@@ -9,6 +9,7 @@ use serde::Serialize;
 use tauri::State;
 
 use crate::agent_bridge::{self, AgentRun};
+use crate::agent_live::{self, AgentLiveState, AgentRunView};
 use crate::agent_runner::{self, RunRecord};
 use crate::chapter_index::{self, StudyIndex};
 use crate::error::{AppError, AppResult};
@@ -115,6 +116,104 @@ pub fn run_agent(
     let chapter = Path::new(&chapter_path);
     let decision = find_decision(chapter, &decision_id)?;
     agent_bridge::run(chapter, &decision, task)
+}
+
+/// Starts the Execute queue in the live console. The command returns the first
+/// snapshot immediately; the frontend polls `agent_run_view` while it works.
+#[tauri::command(async)]
+pub async fn start_agent_queue(
+    state: State<'_, AgentLiveState>,
+    chapter_path: String,
+    decision_ids: Vec<String>,
+) -> AppResult<AgentRunView> {
+    let chapter = Path::new(&chapter_path);
+    let all = decision_log::list_decisions(chapter)?;
+    let mut decisions = Vec::with_capacity(decision_ids.len());
+    for id in decision_ids {
+        let decision = all
+            .iter()
+            .find(|decision| decision.id.as_deref() == Some(id.as_str()))
+            .cloned()
+            .ok_or_else(|| {
+                AppError::new("unknownDecision", format!("no decision with id {id}"))
+            })?;
+        if decision.status != "SIGNED" || !decision.verified {
+            return Err(AppError::new(
+                "notSigned",
+                format!("decision {id} is not a verified SIGNED decision"),
+            ));
+        }
+        decisions.push(decision);
+    }
+    agent_live::start(&state, chapter, decisions)
+}
+
+/// The Execute console's polling endpoint: phases, reasoning, tool calls,
+/// streamed stderr and the conversation.
+#[tauri::command]
+pub fn agent_run_view(
+    state: State<'_, AgentLiveState>,
+    chapter_path: String,
+) -> AgentRunView {
+    state.view(Path::new(&chapter_path))
+}
+
+/// Stops the active Execute queue or build chat.
+#[tauri::command(async)]
+pub async fn cancel_agent_run(
+    state: State<'_, AgentLiveState>,
+    chapter_path: String,
+) -> AppResult<bool> {
+    state.cancel(Path::new(&chapter_path)).await
+}
+
+/// Signs a follow-up message and sends it to the build agent's session.
+#[tauri::command(async)]
+pub async fn agent_chat(
+    state: State<'_, AgentLiveState>,
+    chapter_path: String,
+    message: String,
+) -> AppResult<AgentRunView> {
+    let chapter = Path::new(&chapter_path);
+    let text = message.trim();
+    if text.is_empty() {
+        return Err(AppError::new("emptyMessage", "write a message first"));
+    }
+    let session = state.session_id(chapter).ok_or_else(|| {
+        AppError::new(
+            "noAgentSession",
+            "the build agent has no session to continue; run Execute first",
+        )
+    })?;
+
+    let parameters = serde_json::json!({
+        "agent": "opencode",
+        "mode": "agent-chat",
+        "session": session,
+        "task": text,
+        "timeout_seconds": 900,
+    })
+    .to_string();
+    let action = format!(
+        "Build chat: {}",
+        text.replace(['\n', '\r'], " ")
+            .chars()
+            .take(120)
+            .collect::<String>()
+    );
+    let decision = decision_log::sign_new(chapter, "decision", &action, &parameters)?;
+    let id = decision.id.clone().unwrap_or_default();
+
+    match agent_live::start_chat(&state, chapter, &decision, text) {
+        Ok(view) => Ok(view),
+        Err(err) => Err(AppError::new(
+            err.code,
+            format!(
+                "decision {id} was signed, but the build chat could not start: {}",
+                err.message
+            ),
+        )),
+    }
 }
 
 /// Signs and appends a user-authored surprise or decision.

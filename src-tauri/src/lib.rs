@@ -12,6 +12,7 @@
 //!   watcher        — debounced filesystem events (phase 1, pending)
 
 pub mod agent_bridge;
+pub mod agent_live;
 pub mod agent_runner;
 pub mod chapter_index;
 pub mod decision_log;
@@ -27,6 +28,7 @@ pub mod ssh_bridge;
 
 mod commands;
 
+use agent_live::AgentLiveState;
 use opencode_web::OpenCodeWebState;
 use present_live::PresentLiveState;
 use preview_server::PreviewServer;
@@ -38,6 +40,7 @@ pub fn run() {
         .manage(PreviewServer::default())
         .manage(OpenCodeWebState::default())
         .manage(PresentLiveState::default())
+        .manage(AgentLiveState::default())
         .invoke_handler(tauri::generate_handler![
             commands::open_study,
             commands::save_stage_file,
@@ -51,6 +54,10 @@ pub fn run() {
             commands::decide,
             commands::run_decision,
             commands::run_agent,
+            commands::start_agent_queue,
+            commands::agent_run_view,
+            commands::cancel_agent_run,
+            commands::agent_chat,
             commands::dispatch_agent,
             commands::agent_insert,
             commands::build_present,

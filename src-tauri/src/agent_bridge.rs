@@ -17,14 +17,17 @@
 //!     decision.
 
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::agent_runner::{read_capped, tool_path};
+use crate::agent_runner::tool_path;
 use crate::error::{AppError, AppResult};
 use crate::fs_guard::{CHAPTER_FILES, DECISIONS_FILE};
 use crate::signing;
@@ -37,6 +40,9 @@ const DEFAULT_TIMEOUT_SECONDS: u64 = 900;
 /// Insertion only drafts text, so it is bounded much tighter.
 const INSERT_TIMEOUT_SECONDS: u64 = 300;
 const MAX_TOOL_LINES: usize = 40;
+/// Raw fallback output kept for the non-streaming callers. The live console
+/// parses every line, so this cap does not truncate its event stream.
+const STREAM_CAP: usize = 64 * 1024;
 const MAX_INSERT_LOG_CHARS: usize = 8000;
 /// A cursor insertion is a paragraph or two, not a chapter.
 const MAX_INSERT_CHARS: usize = 20_000;
@@ -135,20 +141,166 @@ pub fn run(
         &spawned,
     )?;
 
-    Ok(AgentRun {
-        decision_id: id,
+    Ok(agent_run_from(
+        id,
         agent,
-        model: parameters.model,
+        parameters.model,
+        task,
+        &spawned,
+    ))
+}
+
+/// Runs one signed build decision and streams its reasoning, tool calls and
+/// text to the Decisions console as they happen.
+pub fn run_live(
+    chapter: &Path,
+    decision: &Decision,
+    observer: StreamObserver,
+    cancel: Arc<AtomicBool>,
+) -> AppResult<AgentRun> {
+    let (id, parameters) = authorise(decision)?;
+    let agent = allowed_agent(&parameters)?;
+
+    let task = parameters
+        .task
+        .clone()
+        .unwrap_or_else(|| decision.action.clone().unwrap_or_default());
+    if task.trim().is_empty() {
+        return Err(AppError::new(
+            "emptyTask",
+            "the decision has no task; add one in its parameters or in the agent box",
+        ));
+    }
+
+    let chapter = canonical(chapter)?;
+    let prompt = build_prompt(&chapter, &task)?;
+    let spawned = execute_streaming(
+        &chapter,
+        &agent,
+        parameters.model.as_deref(),
+        &prompt,
+        &format!("numtac-agent-{id}.md"),
+        true,
+        parameters.timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS),
+        "Work through the attached NumTacStudio brief and carry out its task.",
+        observer,
+        cancel,
+    )?;
+
+    let label = outcome_label(&spawned);
+    append_log(
+        &chapter,
+        &id,
+        &agent,
+        parameters.model.as_deref(),
+        &task,
+        &label,
+        &spawned,
+    )?;
+
+    if spawned.cancelled {
+        return Err(AppError::new(
+            "cancelled",
+            format!("decision {id} was stopped"),
+        ));
+    }
+
+    Ok(agent_run_from(
+        id,
+        agent,
+        parameters.model,
+        task,
+        &spawned,
+    ))
+}
+
+/// Continues the build conversation in the same OpenCode session.
+pub fn chat_live(
+    chapter: &Path,
+    decision: &Decision,
+    session_id: &str,
+    message: &str,
+    observer: StreamObserver,
+    cancel: Arc<AtomicBool>,
+) -> AppResult<AgentRun> {
+    let (id, parameters) = authorise(decision)?;
+    let agent = allowed_agent(&parameters)?;
+    let chapter = canonical(chapter)?;
+    let prompt = build_followup_prompt(message);
+    let spawned = execute_session_streaming(
+        &chapter,
+        &agent,
+        parameters.model.as_deref(),
+        session_id,
+        &prompt,
+        true,
+        parameters.timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS),
+        observer,
+        cancel,
+    )?;
+
+    let label = outcome_label(&spawned);
+    append_build_chat_log(
+        &chapter,
+        &id,
+        &agent,
+        parameters.model.as_deref(),
+        message,
+        &label,
+        &spawned,
+    )?;
+
+    if spawned.cancelled {
+        return Err(AppError::new(
+            "cancelled",
+            format!("the build chat was stopped (decision {id})"),
+        ));
+    }
+
+    Ok(agent_run_from(
+        id,
+        agent,
+        parameters.model,
+        message.to_string(),
+        &spawned,
+    ))
+}
+
+fn agent_run_from(
+    decision_id: String,
+    agent: String,
+    model: Option<String>,
+    task: String,
+    spawned: &Spawned,
+) -> AgentRun {
+    AgentRun {
+        decision_id,
+        agent,
+        model,
         task,
         exit_code: spawned.exit_code,
         timed_out: spawned.timed_out,
         duration_ms: spawned.duration_ms,
-        tool_calls: spawned.parsed.tool_calls,
-        output: spawned.parsed.text,
-        stderr: spawned.stderr,
+        tool_calls: spawned.parsed.tool_calls.clone(),
+        output: spawned.parsed.text.clone(),
+        stderr: spawned.stderr.clone(),
         cost: spawned.parsed.cost,
         truncated: spawned.truncated,
-    })
+    }
+}
+
+fn build_followup_prompt(message: &str) -> String {
+    format!(
+        "# NumTacStudio build follow-up\n\n\
+         You are continuing the build session for this chapter. The working directory is still the chapter.\n\n\
+         ## Rules\n\n\
+         - You may write inside `code/`, `data/`, `plots/` and to the chapter's `dashboard.html`.\n\
+         - Never edit `decisions.qmd` or the other stage `.qmd` files: the scientist owns them and `decisions.qmd` is append-only.\n\
+         - Do not modify anything outside the chapter directory.\n\
+         - Make the change the scientist asks for, then reply with a short summary of what you changed and why.\n\n\
+         ## The scientist's message\n\n{}",
+        message.trim()
+    )
 }
 
 /// Asks the agent for a snippet to insert at the cursor.
@@ -502,6 +654,12 @@ fn canonical(chapter: &Path) -> AppResult<std::path::PathBuf> {
 }
 
 fn outcome_label(spawned: &Spawned) -> String {
+    if spawned.cancelled {
+        return "cancelled".to_string();
+    }
+    if spawned.parsed.error.is_some() {
+        return "error".to_string();
+    }
     match (spawned.timed_out, spawned.exit_code) {
         (true, _) => "timeout".to_string(),
         (false, Some(0)) => "ok".to_string(),
@@ -514,6 +672,7 @@ struct Spawned {
     parsed: Parsed,
     exit_code: Option<i32>,
     timed_out: bool,
+    cancelled: bool,
     duration_ms: u64,
     stderr: String,
     truncated: bool,
@@ -572,6 +731,93 @@ fn execute(
     result
 }
 
+/// The live-console variant of `execute`: it adds `--thinking` so the model's
+/// reasoning is part of the JSON stream, and it hands every line to the
+/// observer as soon as it arrives.
+fn execute_streaming(
+    chapter: &Path,
+    agent: &str,
+    model: Option<&str>,
+    prompt: &str,
+    prompt_name: &str,
+    auto_tools: bool,
+    timeout_seconds: u64,
+    final_message: &str,
+    observer: StreamObserver,
+    cancel: Arc<AtomicBool>,
+) -> AppResult<Spawned> {
+    let prompt_path = std::env::temp_dir().join(prompt_name);
+    std::fs::write(&prompt_path, prompt)
+        .map_err(|err| AppError::new("io", format!("cannot write the prompt file: {err}")))?;
+
+    let mut command = base_command(agent, chapter);
+    command
+        .arg("run")
+        .arg("--archived")
+        .arg("--format")
+        .arg("json")
+        .arg("--thinking")
+        .arg("--file")
+        .arg(&prompt_path);
+    if auto_tools {
+        command.arg("--auto");
+    }
+    if let Some(model) = model {
+        command.arg("--model").arg(model);
+    }
+    command.arg(final_message);
+
+    let result = spawn_agent_streaming(
+        command,
+        chapter,
+        agent,
+        timeout_seconds,
+        Some(observer),
+        cancel,
+    );
+    let _ = std::fs::remove_file(&prompt_path);
+    result
+}
+
+/// Runs a follow-up turn in an existing build session, streaming it live.
+fn execute_session_streaming(
+    chapter: &Path,
+    agent: &str,
+    model: Option<&str>,
+    session_id: &str,
+    prompt: &str,
+    auto_tools: bool,
+    timeout_seconds: u64,
+    observer: StreamObserver,
+    cancel: Arc<AtomicBool>,
+) -> AppResult<Spawned> {
+    let mut command = base_command(agent, chapter);
+    command
+        .arg("run")
+        .arg("--archived")
+        .arg("--format")
+        .arg("json")
+        .arg("--thinking")
+        .arg("--session")
+        .arg(session_id);
+    if auto_tools {
+        command.arg("--auto");
+    }
+    if let Some(model) = model {
+        command.arg("--model").arg(model);
+    }
+    command.arg("--").arg(prompt);
+
+    spawn_agent_streaming(
+        command,
+        chapter,
+        agent,
+        timeout_seconds,
+        Some(observer),
+        cancel,
+    )
+}
+
 /// Runs one read-only chat turn. The first turn creates a session with the
 /// chapter context; later turns continue it by id.
 ///
@@ -621,10 +867,33 @@ fn execute_chat(
 /// Spawns a configured command and waits for it, refusing to continue if the
 /// agent changed the audit log.
 fn spawn_agent(
+    command: Command,
+    chapter: &Path,
+    agent: &str,
+    timeout_seconds: u64,
+) -> AppResult<Spawned> {
+    spawn_agent_streaming(
+        command,
+        chapter,
+        agent,
+        timeout_seconds,
+        None,
+        Arc::new(AtomicBool::new(false)),
+    )
+}
+
+/// Streams one agent process line by line to `observer` while it runs.
+///
+/// The raw stdout is still capped for the fallback `Spawned.stdout`, but the
+/// parsed events are folded from every line, so a long run does not lose its
+/// tool calls when the raw buffer fills up.
+fn spawn_agent_streaming(
     mut command: Command,
     chapter: &Path,
     agent: &str,
     timeout_seconds: u64,
+    observer: Option<StreamObserver>,
+    cancel: Arc<AtomicBool>,
 ) -> AppResult<Spawned> {
     // The agent must never touch the audit log. Snapshot it before the run so a
     // rewrite cannot hide behind our own append: `decision_log::append` would
@@ -644,16 +913,25 @@ fn spawn_agent(
 
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
-    let out_handle = std::thread::spawn(move || read_capped(stdout_pipe));
-    let err_handle = std::thread::spawn(move || read_capped(stderr_pipe));
+    let out_observer = observer.clone();
+    let err_observer = observer.clone();
+    let out_handle = std::thread::spawn(move || read_lines(stdout_pipe, false, out_observer));
+    let err_handle = std::thread::spawn(move || read_lines(stderr_pipe, true, err_observer));
 
     let timeout = Duration::from_secs(timeout_seconds);
     let mut timed_out = false;
+    let mut cancelled = false;
 
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) => {
+                if cancel.load(Ordering::SeqCst) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    cancelled = true;
+                    break None;
+                }
                 if started.elapsed() > timeout {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -668,8 +946,8 @@ fn spawn_agent(
         }
     };
 
-    let (stdout, out_truncated) = out_handle.join().unwrap_or_default();
-    let (stderr, err_truncated) = err_handle.join().unwrap_or_default();
+    let (stdout, out_truncated, parsed) = out_handle.join().unwrap_or_default();
+    let (stderr, err_truncated, _) = err_handle.join().unwrap_or_default();
 
     let log_after = std::fs::read(&log_path).unwrap_or_default();
     if log_after != log_before {
@@ -682,14 +960,75 @@ fn spawn_agent(
         ));
     }
 
+    let _ = stdout;
     Ok(Spawned {
-        parsed: parse_events(&stdout),
+        parsed,
         exit_code: status.and_then(|status| status.code()),
         timed_out,
+        cancelled,
         duration_ms: started.elapsed().as_millis() as u64,
         stderr,
         truncated: out_truncated || err_truncated,
     })
+}
+
+/// Reads a pipe line by line, calls the observer for each complete line, and
+/// folds stdout events into `Parsed` as they arrive.
+fn read_lines<R: Read>(
+    source: Option<R>,
+    stderr: bool,
+    observer: Option<StreamObserver>,
+) -> (String, bool, Parsed) {
+    let Some(mut source) = source else {
+        return (String::new(), false, Parsed::new());
+    };
+
+    let mut raw: Vec<u8> = Vec::new();
+    let mut truncated = false;
+    let mut parsed = Parsed::new();
+    let mut pending: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 8192];
+
+    let emit = |line: &str, parsed: &mut Parsed| {
+        if let Some(observer) = &observer {
+            observer(stderr, line);
+        }
+        if !stderr {
+            parsed.push_line(line);
+        }
+    };
+
+    loop {
+        match source.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => {
+                if raw.len() < STREAM_CAP {
+                    let room = STREAM_CAP - raw.len();
+                    raw.extend_from_slice(&chunk[..read.min(room)]);
+                    if read > room {
+                        truncated = true;
+                    }
+                } else {
+                    truncated = true;
+                }
+
+                pending.extend_from_slice(&chunk[..read]);
+                while let Some(position) = pending.iter().position(|byte| *byte == b'\n') {
+                    let line: Vec<u8> = pending.drain(..=position).collect();
+                    let line = String::from_utf8_lossy(&line);
+                    emit(line.trim_end_matches(['\r', '\n']), &mut parsed);
+                }
+            }
+            Err(_) => break,
+        }
+    }
+
+    if !pending.is_empty() {
+        let line = String::from_utf8_lossy(&pending);
+        emit(line.trim_end_matches(['\r', '\n']), &mut parsed);
+    }
+
+    (String::from_utf8_lossy(&raw).into_owned(), truncated, parsed)
 }
 
 /// The brief handed to the agent: the task, the prose documents, the rules.
@@ -1002,12 +1341,79 @@ fn clean_insertion(text: &str) -> String {
     body.trim().to_string()
 }
 
+#[derive(Default)]
 struct Parsed {
     text: String,
     tool_calls: Vec<ToolCall>,
     cost: Option<f64>,
     session_id: Option<String>,
+    /// The message from a top-level `{"type":"error"}` event, if any.
+    error: Option<String>,
 }
+
+impl Parsed {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    /// Folds one `--format json` event into the parsed run.
+    fn push_line(&mut self, line: &str) {
+        let line = line.trim();
+        if !line.starts_with('{') {
+            return;
+        }
+        let Ok(event) = serde_json::from_str::<Event>(line) else {
+            return;
+        };
+
+        if self.session_id.is_none() {
+            if let Some(id) = event.session_id.as_deref().filter(|id| !id.is_empty()) {
+                self.session_id = Some(id.to_string());
+            }
+        }
+
+        match event.kind.as_str() {
+            "text" => {
+                if let Some(chunk) = event.part.and_then(|part| part.text) {
+                    if !self.text.is_empty() {
+                        self.text.push('\n');
+                    }
+                    self.text.push_str(&chunk);
+                }
+            }
+            "tool_use" => {
+                if let Some(part) = event.part {
+                    let state = part.state.unwrap_or(State {
+                        status: None,
+                        input: None,
+                        output: None,
+                        error: None,
+                    });
+                    self.tool_calls.push(ToolCall {
+                        tool: part.tool.unwrap_or_else(|| "tool".to_string()),
+                        status: state.status.unwrap_or_else(|| "unknown".to_string()),
+                        input: summarise_input(state.input.as_ref()),
+                        output: summarise_output(state.output, state.error),
+                    });
+                }
+            }
+            "step_finish" => {
+                if let Some(value) = event.part.and_then(|part| part.cost) {
+                    self.cost = Some(self.cost.unwrap_or(0.0) + value);
+                }
+            }
+            "error" => {
+                if let Some(message) = event.error.and_then(|error| error.message) {
+                    self.error = Some(message);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Receives each stdout/stderr line as it is read: `(is_stderr, line)`.
+pub type StreamObserver = Arc<dyn Fn(bool, &str) + Send + Sync>;
 
 #[derive(Deserialize)]
 struct Event {
@@ -1017,6 +1423,14 @@ struct Event {
     session_id: Option<String>,
     #[serde(default)]
     part: Option<Part>,
+    #[serde(default)]
+    error: Option<EventError>,
+}
+
+#[derive(Deserialize)]
+struct EventError {
+    #[serde(default)]
+    message: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1044,67 +1458,13 @@ struct State {
 }
 
 /// Parses the `--format json` event stream (one JSON object per line).
+#[cfg(test)]
 fn parse_events(stdout: &str) -> Parsed {
-    let mut text = String::new();
-    let mut tool_calls = Vec::new();
-    let mut cost: Option<f64> = None;
-    let mut session_id: Option<String> = None;
-
+    let mut parsed = Parsed::new();
     for line in stdout.lines() {
-        let line = line.trim();
-        if !line.starts_with('{') {
-            continue;
-        }
-        let Ok(event) = serde_json::from_str::<Event>(line) else {
-            continue;
-        };
-
-        if session_id.is_none() {
-            if let Some(id) = event.session_id.as_deref().filter(|id| !id.is_empty()) {
-                session_id = Some(id.to_string());
-            }
-        }
-
-        match event.kind.as_str() {
-            "text" => {
-                if let Some(chunk) = event.part.and_then(|part| part.text) {
-                    if !text.is_empty() {
-                        text.push('\n');
-                    }
-                    text.push_str(&chunk);
-                }
-            }
-            "tool_use" => {
-                if let Some(part) = event.part {
-                    let state = part.state.unwrap_or(State {
-                        status: None,
-                        input: None,
-                        output: None,
-                        error: None,
-                    });
-                    tool_calls.push(ToolCall {
-                        tool: part.tool.unwrap_or_else(|| "tool".to_string()),
-                        status: state.status.unwrap_or_else(|| "unknown".to_string()),
-                        input: summarise_input(state.input.as_ref()),
-                        output: summarise_output(state.output, state.error),
-                    });
-                }
-            }
-            "step_finish" => {
-                if let Some(value) = event.part.and_then(|part| part.cost) {
-                    cost = Some(cost.unwrap_or(0.0) + value);
-                }
-            }
-            _ => {}
-        }
+        parsed.push_line(line);
     }
-
-    Parsed {
-        text,
-        tool_calls,
-        cost,
-        session_id,
-    }
+    parsed
 }
 
 fn summarise_input(input: Option<&Value>) -> String {
@@ -1166,6 +1526,39 @@ fn append_log(
         spawned.parsed.tool_calls.len(),
     );
 
+    push_spawned_body(&mut block, spawned);
+    decision_log::append(chapter, &block).map(|_| ())
+}
+
+/// Appends a follow-up turn to the build conversation. It is a separate
+/// heading so `list_executions` can show it as a `chat` record.
+fn append_build_chat_log(
+    chapter: &Path,
+    decision_id: &str,
+    agent: &str,
+    model: Option<&str>,
+    message: &str,
+    label: &str,
+    spawned: &Spawned,
+) -> AppResult<()> {
+    let mut block = format!(
+        "### Agent {} [chat {label}]\n- decision: {decision_id}\n- agent: {agent}\n- model: {}\n- user: {}\n- exit-code: {}\n- duration-ms: {}\n- tool-calls: {}\n",
+        signing::now_iso8601(),
+        model.unwrap_or("default"),
+        one_line(message, 300),
+        spawned
+            .exit_code
+            .map(|code| code.to_string())
+            .unwrap_or_else(|| "none".to_string()),
+        spawned.duration_ms,
+        spawned.parsed.tool_calls.len(),
+    );
+
+    push_spawned_body(&mut block, spawned);
+    decision_log::append(chapter, &block).map(|_| ())
+}
+
+fn push_spawned_body(block: &mut String, spawned: &Spawned) {
     if let Some(cost) = spawned.parsed.cost {
         block.push_str(&format!("- cost: {cost:.4}\n"));
     }
@@ -1191,8 +1584,6 @@ fn append_log(
         block.push_str(spawned.parsed.text.trim_end());
         block.push_str("\n~~~\n");
     }
-
-    decision_log::append(chapter, &block).map(|_| ())
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1707,6 +2098,15 @@ mod tests {
     }
 
     #[test]
+    fn a_top_level_error_event_is_parsed() {
+        let parsed = parse_events(
+            r#"{"type":"error","sessionID":"ses_test","error":{"message":"Model unavailable"}}"#,
+        );
+        assert_eq!(parsed.error.as_deref(), Some("Model unavailable"));
+        assert_eq!(parsed.session_id.as_deref(), Some("ses_test"));
+    }
+
+    #[test]
     fn reads_chat_history_from_the_log() {
         let tmp = tempfile::tempdir().unwrap();
         let chapter = tmp.path().join("chapter-01");
@@ -1875,6 +2275,88 @@ mod tests {
         assert!(prompt.contains("### results.qmd"));
         assert!(!prompt.contains("### instruct.qmd"));
         assert!(prompt.contains("Reply with ONLY the Markdown"));
+    }
+
+    #[test]
+    fn streams_each_line_to_the_observer() {
+        use std::sync::Mutex;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = tmp.path().join("chapter-01");
+        std::fs::create_dir_all(&chapter).unwrap();
+        std::fs::write(chapter.join(crate::fs_guard::DECISIONS_FILE), "# Decisions\n").unwrap();
+
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg(concat!(
+                "printf '%s\\n' ",
+                "'{\"type\":\"text\",\"part\":{\"text\":\"hello\"}}' ",
+                "'{\"type\":\"step_finish\",\"part\":{\"cost\":0.5}}'"
+            ))
+            .current_dir(&chapter)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen_for_observer = seen.clone();
+        let observer: StreamObserver = Arc::new(move |is_stderr, line| {
+            seen_for_observer
+                .lock()
+                .unwrap()
+                .push((is_stderr, line.to_string()));
+        });
+
+        let spawned = spawn_agent_streaming(
+            command,
+            &chapter,
+            "sh",
+            5,
+            Some(observer),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+
+        assert_eq!(spawned.parsed.text, "hello");
+        assert_eq!(spawned.parsed.cost, Some(0.5));
+        assert_eq!(spawned.exit_code, Some(0));
+        let seen = seen.lock().unwrap();
+        assert!(seen
+            .iter()
+            .any(|(is_err, line)| !*is_err && line.contains("\"text\":\"hello\"")));
+    }
+
+    #[test]
+    fn cancel_kills_a_long_stream() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = tmp.path().join("chapter-01");
+        std::fs::create_dir_all(&chapter).unwrap();
+        std::fs::write(chapter.join(crate::fs_guard::DECISIONS_FILE), "# Decisions\n").unwrap();
+
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("printf '%s\\n' '{\"type\":\"text\",\"part\":{\"text\":\"started\"}}'; exec sleep 30")
+            .current_dir(&chapter)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_for_thread = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            cancel_for_thread.store(true, Ordering::SeqCst);
+        });
+
+        let started = Instant::now();
+        let spawned =
+            spawn_agent_streaming(command, &chapter, "sh", 20, None, cancel).unwrap();
+        assert!(spawned.cancelled);
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the cancel flag must stop the child within the grace period"
+        );
+        assert!(spawned.parsed.text.contains("started"));
     }
 
     #[test]

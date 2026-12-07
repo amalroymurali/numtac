@@ -330,6 +330,63 @@ export interface PresentChat {
   warning: string | null
 }
 
+/** One row in the Execute console's live activity stream. */
+export interface AgentRunEvent {
+  seq: number
+  atMs: number
+  /** `status`, `phase`, `reasoning`, `text`, `tool`, `stderr` or `error`. */
+  kind: string
+  label: string
+  detail: string
+}
+
+/** One user/assistant/system row in the Execute console's conversation. */
+export interface AgentRunTurn {
+  role: string
+  text: string
+  atMs: number
+  /** `queue`, `decision`, `result`, `chat`, `error` or `cancel`. */
+  kind: string
+  toolCalls: AgentToolCall[]
+  durationMs: number
+  cost: number | null
+}
+
+/** One signed decision in the Execute queue. */
+export interface AgentQueueItem {
+  id: string
+  task: string
+  /** `pending`, `running`, `done`, `failed` or `cancelled`. */
+  status: string
+}
+
+/** A snapshot of the live build run for one chapter. */
+export interface AgentRunView {
+  chapterPath: string
+  /** `idle`, `running`, `done`, `failed` or `cancelled`. */
+  status: string
+  phase: string
+  sessionId: string | null
+  startedAtMs: number
+  elapsedMs: number
+  events: AgentRunEvent[]
+  reasoning: string
+  text: string
+  stderr: string
+  toolCalls: AgentToolCall[]
+  turns: AgentRunTurn[]
+  queue: AgentQueueItem[]
+  queueTotal: number
+  queueDone: number
+  currentDecision: string | null
+  currentTask: string | null
+  model: string | null
+  cost: number | null
+  error: string | null
+  warning: string | null
+  canCancel: boolean
+}
+
 /** One generated slide rendered by Quarto for the real slide preview. */
 export interface PresentSlidePreview {
   /** Path relative to the loopback preview server. */
@@ -576,6 +633,32 @@ export async function runAgent(
   task?: string,
 ): Promise<AgentRun> {
   return invoke<AgentRun>('run_agent', { chapterPath, decisionId, task })
+}
+
+/** Starts the Execute queue in the live console and returns its first snapshot. */
+export async function startAgentQueue(
+  chapterPath: string,
+  decisionIds: string[],
+): Promise<AgentRunView> {
+  return invoke<AgentRunView>('start_agent_queue', { chapterPath, decisionIds })
+}
+
+/** Polls the live Execute run for one chapter. */
+export async function agentRunView(chapterPath: string): Promise<AgentRunView> {
+  return invoke<AgentRunView>('agent_run_view', { chapterPath })
+}
+
+/** Stops the active Execute queue or build chat. */
+export async function cancelAgentRun(chapterPath: string): Promise<boolean> {
+  return invoke<boolean>('cancel_agent_run', { chapterPath })
+}
+
+/** Sends a follow-up to the build agent's session; returns the new snapshot. */
+export async function agentChat(
+  chapterPath: string,
+  message: string,
+): Promise<AgentRunView> {
+  return invoke<AgentRunView>('agent_chat', { chapterPath, message })
 }
 
 /** Signs and appends a user-authored surprise or decision. */

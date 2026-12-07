@@ -87,11 +87,21 @@ append-only `decisions.qmd`:
   signed and its signature verifies.
 - **✦ Ask agent** in the composer drafts one line; the scientist reviews it,
   presses **Add proposal**, then signs the row.
-- **EXECUTE n** runs every signed, verified build decision that has no
-  successful agent execution yet. It calls the build agent sequentially, so
-  each decision gets its own `### Agent …` post-execute entry with the tool
-  calls and the final update. Execution stops on the first failure; the
-  remaining decisions stay queued.
+- **EXECUTE n** opens the **Build agent** console and runs every signed,
+  verified build decision that has no successful agent execution yet. It calls
+  the build agent sequentially, so each decision gets its own `### Agent …`
+  post-execute entry with the tool calls and the final update. Execution stops
+  on the first failure; the remaining decisions stay queued. The console
+  streams the model's reasoning, tool calls, tool outputs and stderr as they
+  happen; a failure is shown in the activity log, in the conversation and in a
+  banner, so the model's own error message reaches the scientist instead of
+  being hidden behind the final exit code.
+- **Console** reopens the last Execute run without starting a new one, so the
+  reasoning and tool calls can be inspected after the run finished. The
+  console's **Ask or refine** box continues the same OpenCode session: the
+  follow-up is signed as an `agent-chat` decision, the agent keeps the chapter
+  context, and its reply is appended to the log. **Stop** kills the running
+  child; the remaining queue items stay queued.
 - **Exec** on each row shows the post-execute entries (`agent`, `run`, `chat`,
   `job`). Click it to expand the update, its tool calls and its output.
 - **Run cmd** runs a decision's allow-listed shell command; **Submit** sends a

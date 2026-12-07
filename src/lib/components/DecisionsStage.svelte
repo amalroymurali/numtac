@@ -1,14 +1,18 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
   import {
+    agentChat,
+    agentRunView,
+    cancelAgentRun,
     decide,
     draftEntry,
     listDecisions,
     listExecutions,
     proposeEntry,
-    runAgent,
     runDecision,
+    startAgentQueue,
     submitJob,
+    type AgentRunView,
     type ChapterEntry,
     type Decision,
     type ExecutionEntry,
@@ -16,6 +20,7 @@
   import { docs } from '../docs.svelte'
   import { describeError } from '../errors'
   import { promote } from '../promote.svelte'
+  import AgentConsole from './AgentConsole.svelte'
   import AgentPanel from './AgentPanel.svelte'
   import ExecutionList from './ExecutionList.svelte'
   import QmdPreview from './QmdPreview.svelte'
@@ -38,10 +43,10 @@
   let selectedId = $state<string | null>(null)
   let expandedId = $state<string | null>(null)
   let busy = $state<string | null>(null)
-  let executing = $state(false)
-  let executionDone = $state(0)
-  let executionTotal = $state(0)
-  let executionCurrent = $state<string | null>(null)
+  let agentOpen = $state(false)
+  let agentRun = $state<AgentRunView | null>(null)
+  let agentStarting = $state(false)
+  let agentSending = $state(false)
   let actionError = $state<string | null>(null)
   let notice = $state<string | null>(null)
   let logBody = $state<HTMLDivElement>()
@@ -53,9 +58,12 @@
   let composeError = $state<string | null>(null)
   let composeNotice = $state<string | null>(null)
   let composerEl = $state<HTMLTextAreaElement>()
-  let agentOpen = $state(false)
+  let buildOpen = $state(false)
 
-  let locked = $derived(busy !== null || executing || composing || drafting)
+  let agentRunning = $derived(agentRun?.status === 'running')
+  let locked = $derived(
+    busy !== null || agentRunning || agentStarting || composing || drafting,
+  )
 
   let entry = $derived(docs.peek(chapter.id, 'decisions'))
 
@@ -101,7 +109,8 @@
       mode === 'present' ||
       mode === 'present-master' ||
       mode === 'present-full' ||
-      mode === 'present-chat'
+      mode === 'present-chat' ||
+      mode === 'agent-chat'
     ) {
       return false
     }
@@ -163,9 +172,15 @@
   })
 
   let queueHint = $derived.by(() => {
-    if (executing) {
-      const current = executionCurrent ? ` · ${short(executionCurrent)}` : ''
-      return `Executing ${Math.min(executionDone + 1, executionTotal)}/${executionTotal}${current}`
+    if (agentRunning) {
+      const done = agentRun?.queueDone ?? 0
+      const total = agentRun?.queueTotal ?? 0
+      const current = agentRun?.currentDecision
+        ? ` · ${short(agentRun.currentDecision)}`
+        : ''
+      return total > 0
+        ? `Executing ${Math.min(done + 1, total)}/${total}${current}`
+        : `Executing${current}`
     }
     if (queue.length === 0) return 'No signed decision waiting'
     return `${queue.length} signed decision${queue.length === 1 ? '' : 's'} queued`
@@ -295,45 +310,115 @@
     }
   }
 
+  async function refreshAgentRun(target: ChapterEntry = chapter): Promise<void> {
+    try {
+      const next = await agentRunView(target.path)
+      if (chapter.path === target.path) agentRun = next
+    } catch {
+      // Best-effort: the console is a convenience, not the source of truth.
+    }
+  }
+
+  function openAgentConsole(): void {
+    agentOpen = true
+    void refreshAgentRun()
+  }
+
   async function executeQueue(): Promise<void> {
-    if (locked) return
+    if (locked || agentStarting) return
 
     const ids = queue
       .map((item) => item.id)
       .filter((id): id is string => Boolean(id))
     if (ids.length === 0) return
 
-    executing = true
-    executionDone = 0
-    executionTotal = ids.length
-    executionCurrent = null
+    agentOpen = true
+    agentStarting = true
     actionError = null
     notice = null
     composeNotice = null
     composeError = null
 
     try {
-      for (const id of ids) {
-        executionCurrent = id
-        const record = await runAgent(chapter.path, id)
-        executionDone += 1
-        await reloadLog()
-
-        if (record.timedOut || record.exitCode !== 0) {
-          const outcome = record.timedOut ? 'timed out' : `exit ${record.exitCode ?? 'none'}`
-          actionError = `Execution of ${id} failed (${outcome}); the remaining signed decisions stay queued.`
-          return
-        }
-      }
-      notice = `Executed ${executionDone} decision${executionDone === 1 ? '' : 's'}; the updates are in the log.`
+      agentRun = await startAgentQueue(chapter.path, ids)
     } catch (cause) {
       actionError = describeError(cause)
-      await reloadLog()
     } finally {
-      executing = false
-      executionCurrent = null
+      agentStarting = false
     }
   }
+
+  async function cancelAgent(): Promise<void> {
+    const target = chapter
+    try {
+      const stopped = await cancelAgentRun(target.path)
+      if (chapter.path !== target.path) return
+      if (stopped) {
+        notice = 'Stopping…'
+        actionError = null
+      }
+    } catch (cause) {
+      if (chapter.path === target.path) actionError = describeError(cause)
+    } finally {
+      void refreshAgentRun(target)
+    }
+  }
+
+  async function sendAgentMessage(text: string): Promise<void> {
+    if (agentSending || agentRunning) return
+    const target = chapter
+    agentSending = true
+    actionError = null
+    notice = null
+
+    try {
+      const next = await agentChat(target.path, text)
+      if (chapter.path === target.path) agentRun = next
+      await reloadLog()
+    } catch (cause) {
+      if (chapter.path === target.path) actionError = describeError(cause)
+      throw cause
+    } finally {
+      agentSending = false
+      void refreshAgentRun(target)
+    }
+  }
+
+  // The backend keeps the live run in memory. Poll it while the console is
+  // open or a run is active, so reasoning and tool calls arrive without a
+  // Tauri event channel.
+  $effect(() => {
+    const target = chapter
+    const active = agentOpen || agentRunning
+    if (!active) return
+    let stopped = false
+    const poll = async () => {
+      try {
+        const next = await agentRunView(target.path)
+        if (stopped || chapter.path !== target.path) return
+        const previous = agentRun?.status ?? 'idle'
+        agentRun = next
+        if (previous === 'running' && next.status !== 'running') {
+          void reloadLog()
+          if (next.status === 'done') {
+            notice = `Executed ${next.queueDone} decision${next.queueDone === 1 ? '' : 's'}; the updates are in the log.`
+          } else if (next.status === 'failed') {
+            actionError = next.error ?? 'The build agent failed.'
+          } else if (next.status === 'cancelled') {
+            notice = 'Execute cancelled.'
+          }
+        }
+      } catch {
+        // Best-effort; the command that started the run reports the real error.
+      }
+    }
+    void poll()
+    const timer = setInterval(poll, 350)
+    return () => {
+      stopped = true
+      clearInterval(timer)
+    }
+  })
 
   function toggleHistory(id: string | null): void {
     if (!id) return
@@ -405,11 +490,17 @@
       <span class="hint">{queueHint}</span>
       <button
         type="button"
+        class="ghost"
+        title="Open the build agent console (reasoning, tool calls, conversation)"
+        onclick={openAgentConsole}
+      >Console</button>
+      <button
+        type="button"
         class="execute"
         disabled={queue.length === 0 || locked}
         title="Run every signed, unexecuted build decision with the LLM"
         onclick={executeQueue}
-      >{executing ? 'EXECUTING' : `EXECUTE ${queue.length}`}</button>
+      >{agentRunning ? 'EXECUTING' : `EXECUTE ${queue.length}`}</button>
       <button
         type="button"
         class="ghost"
@@ -429,7 +520,7 @@
         class="ghost build"
         disabled={locked}
         title="Run the build agent under a signed decision (writes code/, data/, plots/)"
-        onclick={() => (agentOpen = true)}
+        onclick={() => (buildOpen = true)}
       ><span class="spark" aria-hidden="true">✦</span> Build…</button>
     </header>
 
@@ -629,7 +720,17 @@
   </section>
 </div>
 
-<AgentPanel bind:open={agentOpen} />
+<AgentPanel bind:open={buildOpen} />
+
+<AgentConsole
+  bind:open={agentOpen}
+  {chapter}
+  run={agentRun}
+  starting={agentStarting}
+  sending={agentSending}
+  oncancel={() => void cancelAgent()}
+  onsend={sendAgentMessage}
+/>
 
 <style>
   .decisions-stage {

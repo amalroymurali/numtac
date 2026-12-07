@@ -18,6 +18,7 @@ import './app.css'
 import App from './App.svelte'
 import type {
   AgentRun,
+  AgentRunView,
   ChatTurn,
   Decision,
   ExecutionEntry,
@@ -238,6 +239,154 @@ function demoCancelPresent(): boolean {
     message: 'the Present run was cancelled',
   })
   return true
+}
+
+// Execute is a live run too. The harness keeps a canned queue so the
+// reasoning, tool-call and conversation panels can be inspected without a
+// model call.
+let demoAgentRun: AgentRunView | null = null
+let demoAgentCancelled = false
+
+function demoIdleAgentRun(chapterPath: string): AgentRunView {
+  return {
+    chapterPath,
+    status: 'idle',
+    phase: '',
+    sessionId: null,
+    startedAtMs: 0,
+    elapsedMs: 0,
+    events: [],
+    reasoning: '',
+    text: '',
+    stderr: '',
+    toolCalls: [],
+    turns: [],
+    queue: [],
+    queueTotal: 0,
+    queueDone: 0,
+    currentDecision: null,
+    currentTask: null,
+    model: null,
+    cost: null,
+    error: null,
+    warning: null,
+    canCancel: false,
+  }
+}
+
+function demoBeginAgentRun(
+  chapterPath: string,
+  decisions: Decision[],
+  intro: string,
+): void {
+  const now = Date.now()
+  demoAgentRun = {
+    chapterPath,
+    status: 'running',
+    phase: 'Starting',
+    sessionId: `ses_demo_build_${Math.random().toString(16).slice(2, 10)}`,
+    startedAtMs: now,
+    elapsedMs: 0,
+    events: [],
+    reasoning: '',
+    text: '',
+    stderr: '',
+    toolCalls: [],
+    turns: [
+      {
+        role: 'system',
+        text: intro,
+        atMs: now,
+        kind: 'queue',
+        toolCalls: [],
+        durationMs: 0,
+        cost: null,
+      },
+    ],
+    queue: decisions.map((decision) => ({
+      id: decision.id ?? '',
+      task: decision.action ?? 'Run the decision',
+      status: 'pending',
+    })),
+    queueTotal: decisions.length,
+    queueDone: 0,
+    currentDecision: null,
+    currentTask: null,
+    model: 'demo/opencode',
+    cost: null,
+    error: null,
+    warning: null,
+    canCancel: true,
+  }
+  demoAgentCancelled = false
+}
+
+function demoPushAgent(kind: string, label: string, detail = ''): void {
+  if (!demoAgentRun) return
+  demoAgentRun.events.push({
+    seq: demoAgentRun.events.length + 1,
+    atMs: Date.now(),
+    kind,
+    label,
+    detail,
+  })
+  demoAgentRun.elapsedMs = demoAgentRun.startedAtMs
+    ? Date.now() - demoAgentRun.startedAtMs
+    : 0
+}
+
+function demoReasonAgent(delta: string): void {
+  if (!demoAgentRun) return
+  demoAgentRun.reasoning += delta
+  demoAgentRun.phase = 'Thinking'
+  demoAgentRun.elapsedMs = demoAgentRun.startedAtMs
+    ? Date.now() - demoAgentRun.startedAtMs
+    : 0
+}
+
+function demoFinishAgent(status: string, phase: string): void {
+  if (!demoAgentRun) return
+  demoAgentRun.status = status
+  demoAgentRun.phase = phase
+  demoAgentRun.canCancel = false
+  demoAgentRun.elapsedMs = demoAgentRun.startedAtMs
+    ? Date.now() - demoAgentRun.startedAtMs
+    : 0
+}
+
+function demoCancelAgent(): boolean {
+  if (!demoAgentRun || demoAgentRun.status !== 'running') return false
+  demoAgentCancelled = true
+  demoPushAgent('status', 'Cancelled', 'the run was stopped')
+  demoFinishAgent('cancelled', 'Cancelled')
+  return true
+}
+
+function demoAgentDecision(mode: string, action: string, task: string): Decision {
+  const stamp = demoStamp()
+  const id = Math.random().toString(16).slice(2, 10)
+  const parameters = JSON.stringify({
+    agent: 'opencode',
+    mode,
+    task,
+    timeout_seconds: 900,
+  })
+  return {
+    kind: 'decision',
+    id,
+    heading: `## Decision ${stamp} [SIGNED]`,
+    timestamp: stamp,
+    status: 'SIGNED',
+    action,
+    parameters,
+    signature: `demo-${id}`,
+    signedBy: 'demo',
+    signedAt: stamp,
+    line: 0,
+    raw: '',
+    verified: true,
+    historyCount: 1,
+  }
 }
 
 function demoPresentDecision(mode: string, action: string): Decision {
@@ -729,6 +878,245 @@ function demoStamp(): string {
           cost: 0.0009,
           truncated: false,
         }
+      }
+
+      case 'agent_run_view':
+        return structuredClone(
+          demoAgentRun ?? demoIdleAgentRun(String(args.chapterPath)),
+        )
+
+      case 'start_agent_queue': {
+        const chapterPath = String(args.chapterPath)
+        const ids = Array.isArray(args.decisionIds)
+          ? (args.decisionIds as string[])
+          : []
+        const decisions = ids
+          .map((id) => decisionsState.find((entry) => entry.id === id))
+          .filter((entry): entry is Decision => Boolean(entry))
+        if (decisions.length === 0) {
+          fail('emptyQueue', 'there is no signed decision to execute')
+        }
+
+        demoBeginAgentRun(
+          chapterPath,
+          decisions,
+          `Execute ${decisions.length} signed decision(s).`,
+        )
+        if (new URLSearchParams(location.search).get('fail') === '1') {
+          setTimeout(() => {
+            if (!demoAgentRun) return
+            demoAgentRun.error =
+              `Decision ${decisions[0]?.id} failed (exit 1): ` +
+              'Model unavailable: no-such-provider/no-such-model; the remaining signed decisions stay queued.'
+            demoPushAgent('error', 'Execution failed', demoAgentRun.error)
+            demoFinishAgent('failed', 'Failed')
+          }, 500)
+          return structuredClone(demoAgentRun)
+        }
+        const later = (ms: number, fn: () => void) =>
+          setTimeout(() => {
+            if (!demoAgentCancelled) fn()
+          }, ms)
+
+        later(250, () => {
+          if (!demoAgentRun) return
+          const first = demoAgentRun.queue[0]
+          if (first) {
+            first.status = 'running'
+            demoAgentRun.currentDecision = first.id
+            demoAgentRun.currentTask = first.task
+          }
+          demoAgentRun.phase = `Decision 1 of ${decisions.length}`
+          demoPushAgent('phase', demoAgentRun.phase, first?.id ?? '')
+        })
+        later(500, () =>
+          demoReasonAgent(
+            'I should read the chapter documents and the decision parameters before touching code. ',
+          ),
+        )
+        later(800, () =>
+          demoReasonAgent(
+            'The task needs the existing profile table and a new plot. I will reuse the chapter conventions. ',
+          ),
+        )
+        later(1100, () => {
+          demoPushAgent('tool', 'read [completed]', 'instruct.qmd → chapter brief')
+          demoAgentRun?.toolCalls.push({
+            tool: 'read',
+            status: 'completed',
+            input: 'instruct.qmd',
+            output: 'chapter brief',
+          })
+        })
+        later(1400, () => {
+          demoPushAgent('tool', 'shell [completed]', 'python3 code/run.py → exit 0')
+          demoAgentRun?.toolCalls.push({
+            tool: 'shell',
+            status: 'completed',
+            input: 'python3 code/run.py',
+            output: 'exit 0',
+          })
+          demoPushAgent(
+            'text',
+            'Writing',
+            'I updated code/run.py and regenerated the plot.',
+          )
+          if (demoAgentRun) {
+            demoAgentRun.text =
+              'I read the brief and the decision. I updated code/run.py to use the correct column and regenerated plots/velocity-profile.html. The chapter documents were left untouched.'
+          }
+        })
+        later(1750, () => {
+          if (!demoAgentRun) return
+          demoAgentRun.queueDone = decisions.length
+          for (const item of demoAgentRun.queue) item.status = 'done'
+          const stamp = demoStamp()
+          const task = decisions[0]?.action ?? 'Run the decision'
+          const output = demoAgentRun.text
+          const toolCalls = demoAgentRun.toolCalls.map((call) => ({ ...call }))
+          executionsState.push({
+            kind: 'agent',
+            timestamp: stamp,
+            status: 'ok',
+            decisionId: decisions[0]?.id ?? '',
+            line: executionsState.length + 1,
+            agent: 'opencode',
+            model: 'demo/opencode',
+            task,
+            command: null,
+            exitCode: 0,
+            durationMs: demoAgentRun.elapsedMs,
+            cost: 0.0042,
+            toolCalls,
+            output,
+            stderr: '',
+          })
+          appendWorkbenchBlock(
+            `### Agent ${stamp} [ok]\n- decision: ${decisions[0]?.id ?? ''}\n- agent: opencode\n- model: demo/opencode\n- task: ${task}\n- exit-code: 0\n- duration-ms: ${demoAgentRun.elapsedMs}\n- tool-calls: ${toolCalls.length}\n- cost: 0.0042\n\n#### Tool calls\n\n${toolCalls
+              .map(
+                (call) =>
+                  `- \`${call.tool}\` [${call.status}] ${call.input} → ${call.output}`,
+              )
+              .join('\n')}\n\n#### Output\n\n~~~text\n${output}\n~~~`,
+          )
+          demoAgentRun.turns.push({
+            role: 'assistant',
+            text: output,
+            atMs: Date.now(),
+            kind: 'result',
+            toolCalls,
+            durationMs: demoAgentRun.elapsedMs,
+            cost: 0.0042,
+          })
+          demoPushAgent('status', 'Done', `${decisions.length} decision(s) executed`)
+          demoFinishAgent('done', 'Done')
+        })
+
+        return structuredClone(demoAgentRun)
+      }
+
+      case 'cancel_agent_run':
+        return demoCancelAgent()
+
+      case 'agent_chat': {
+        const text = String(args.message ?? '').trim()
+        if (!text) fail('emptyMessage', 'write a message first')
+        if (!demoAgentRun?.sessionId) {
+          fail(
+            'noAgentSession',
+            'the build agent has no session to continue; run Execute first',
+          )
+        }
+        const decision = demoAgentDecision(
+          'agent-chat',
+          `Build chat: ${text.replace(/\s+/g, ' ').slice(0, 120)}`,
+          text,
+        )
+        decisionsState.push(decision)
+        demoAgentRun.status = 'running'
+        demoAgentRun.phase = 'Reading the chapter'
+        demoAgentRun.startedAtMs = Date.now()
+        demoAgentRun.events = []
+        demoAgentRun.reasoning = ''
+        demoAgentRun.text = ''
+        demoAgentRun.stderr = ''
+        demoAgentRun.toolCalls = []
+        demoAgentRun.error = null
+        demoAgentRun.warning = null
+        demoAgentRun.canCancel = true
+        demoAgentRun.currentDecision = decision.id ?? null
+        demoAgentRun.currentTask = text
+        demoAgentRun.turns.push({
+          role: 'user',
+          text,
+          atMs: Date.now(),
+          kind: 'chat',
+          toolCalls: [],
+          durationMs: 0,
+          cost: null,
+        })
+        const later = (ms: number, fn: () => void) =>
+          setTimeout(() => {
+            if (!demoAgentCancelled) fn()
+          }, ms)
+        later(250, () => demoReasonAgent('The scientist wants a refinement. '))
+        later(600, () =>
+          demoReasonAgent('I will inspect the current script and make the change. '),
+        )
+        later(950, () => {
+          demoPushAgent('tool', 'read [completed]', 'code/run.py → 64 lines')
+          demoAgentRun?.toolCalls.push({
+            tool: 'read',
+            status: 'completed',
+            input: 'code/run.py',
+            output: '64 lines',
+          })
+        })
+        later(1250, () => {
+          demoPushAgent('text', 'Writing', 'I changed the column and reran the plot.')
+          if (demoAgentRun) {
+            demoAgentRun.text =
+              'I changed the column in code/run.py, reran the plot, and left the chapter documents untouched. The new plot is plots/velocity-profile.html.'
+          }
+        })
+        later(1600, () => {
+          if (!demoAgentRun) return
+          const reply = demoAgentRun.text
+          const stamp = demoStamp()
+          const toolCalls = demoAgentRun.toolCalls.map((call) => ({ ...call }))
+          demoAgentRun.turns.push({
+            role: 'assistant',
+            text: reply,
+            atMs: Date.now(),
+            kind: 'chat',
+            toolCalls,
+            durationMs: demoAgentRun.elapsedMs,
+            cost: 0.0011,
+          })
+          appendWorkbenchBlock(
+            `### Agent ${stamp} [chat ok]\n- decision: ${decision.id}\n- agent: opencode\n- model: demo/opencode\n- user: ${text}\n- exit-code: 0\n- duration-ms: ${demoAgentRun.elapsedMs}\n- tool-calls: ${toolCalls.length}\n- cost: 0.0011\n\n#### Output\n\n~~~text\n${reply}\n~~~`,
+          )
+          executionsState.push({
+            kind: 'agent',
+            timestamp: stamp,
+            status: 'chat ok',
+            decisionId: decision.id ?? '',
+            line: executionsState.length + 1,
+            agent: 'opencode',
+            model: 'demo/opencode',
+            task: text,
+            command: null,
+            exitCode: 0,
+            durationMs: demoAgentRun.elapsedMs,
+            cost: 0.0011,
+            toolCalls,
+            output: reply,
+            stderr: '',
+          })
+          demoPushAgent('status', 'Reply ready', '')
+          demoFinishAgent('done', 'Done')
+        })
+        return structuredClone(demoAgentRun)
       }
 
       case 'submit_job':

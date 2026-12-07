@@ -172,10 +172,74 @@ optional `parameters.model` is passed as `--model`. `task` overrides
 
 The chapter's prose documents are attached as one brief, the child runs with the
 chapter as cwd, and the run is appended to `decisions.qmd`. The Decisions
-panel's **EXECUTE** queue calls this for each signed, unexecuted build decision.
+panel's **EXECUTE** queue uses `start_agent_queue` below; this blocking command
+remains for callers that only need the final record.
 
 Errors: `notADecision`, `notSigned`, `badSignature`, `agentNotAllowed`,
 `emptyTask`, `spawn`, `logTampered`, `io`.
+
+## `start_agent_queue`
+
+Starts the live Execute console for a list of signed build decisions.
+
+```ts
+startAgentQueue(chapterPath, decisionIds): Promise<AgentRunView>
+```
+
+The command validates every id up front, then starts a background thread and
+returns the first snapshot immediately. Each decision is run with `opencode run
+--format json --thinking --auto`, so the model's reasoning, tool calls, text and
+stderr stream into `AgentRunView` while it works. Execution is sequential and
+stops on the first failure; the remaining decisions stay queued. A run that
+times out, exits non-zero or emits an `error` event sets `error` to the model's
+message (for example `Model unavailable: …`) and adds an `error` activity row, an
+error conversation turn and a visible banner.
+
+Errors: `emptyQueue`, `unknownDecision`, `notSigned`, `agentBusy`, `agentState`,
+`io`.
+
+## `agent_run_view`
+
+Polls the live Execute run for one chapter.
+
+```ts
+agentRunView(chapterPath): Promise<AgentRunView>
+```
+
+`AgentRunView`: `{ chapterPath, status, phase, sessionId, startedAtMs,
+elapsedMs, events, reasoning, text, stderr, toolCalls, turns, queue, queueTotal,
+queueDone, currentDecision, currentTask, model, cost, error, warning,
+canCancel }`. `queue` is the list of signed decisions with `pending`, `running`,
+`done`, `failed` or `cancelled`; `turns` is the conversation. An unknown chapter
+returns `status: "idle"`.
+
+## `cancel_agent_run`
+
+Stops the active Execute queue or build chat.
+
+```ts
+cancelAgentRun(chapterPath): Promise<boolean>
+```
+
+The cancel flag is checked every 100 ms by the streaming reader, which kills the
+`opencode` child. The command waits up to three seconds for the run to reach
+`cancelled`.
+
+## `agent_chat`
+
+Signs a follow-up message and sends it to the build agent's session.
+
+```ts
+agentChat(chapterPath, message): Promise<AgentRunView>
+```
+
+The decision is signed with `mode: "agent-chat"` and appended first; the
+follow-up runs in the same OpenCode session with `--session` and `--auto`, so the
+agent keeps the chapter context and may still write inside `code/`, `data/`,
+`plots/` and `dashboard.html`. The reply is appended as `### Agent … [chat ok]`
+and appears in the console's conversation. `agent-chat` decisions are excluded
+from the Execute queue. Errors: `emptyMessage`, `noAgentSession`, `agentBusy`,
+`notSigned`, `badSignature`, `spawn`, `logTampered`, `io`.
 
 ## `dispatch_agent`
 
