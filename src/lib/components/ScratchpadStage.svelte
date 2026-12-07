@@ -314,6 +314,8 @@
   }
 
   .pane.editor {
+    display: flex;
+    flex-direction: column;
     background: var(--panel-alt);
     overflow: hidden;
   }
