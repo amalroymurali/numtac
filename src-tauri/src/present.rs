@@ -42,8 +42,6 @@ const SITE_PROJECT_FILE: &str = "_quarto.yml";
 const SITE_PROJECT: &str = "project:\n  type: default\n  output-dir: .\n  render:\n    - present-master.qmd\n";
 const PREVIEW_CSS: &str = "<style id=\"numtac-slide-preview\">.reveal .controls,.reveal .progress,.reveal .slide-number{display:none!important}</style>";
 const MAX_SLIDES: usize = 40;
-const MAX_DECK_CHARS: usize = 200_000;
-const MAX_HTML_BYTES: u64 = 64 * 1024 * 1024;
 const RENDER_TIMEOUT_SECONDS: u64 = 180;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -663,7 +661,6 @@ fn parse_deck(raw: &str, chapter: &Path) -> AppResult<(String, String, Vec<Prese
         .unwrap_or_else(|| "Present".to_string());
 
     let mut slides = Vec::with_capacity(deck.slides.len());
-    let mut total = 0usize;
 
     for (index, llm) in deck.slides.into_iter().enumerate() {
         let mut qmd = strip_frontmatter(llm.qmd.trim()).trim().to_string();
@@ -700,14 +697,6 @@ fn parse_deck(raw: &str, chapter: &Path) -> AppResult<(String, String, Vec<Prese
                     "slide {} contains an executable code chunk; the Present deck is static",
                     index + 1
                 ),
-            ));
-        }
-
-        total += qmd.chars().count();
-        if total > MAX_DECK_CHARS {
-            return Err(AppError::new(
-                "presentTooLarge",
-                format!("the deck is larger than {MAX_DECK_CHARS} characters"),
             ));
         }
 
@@ -1204,21 +1193,12 @@ fn run_quarto_file(
     }
 
     let html_path = site.join(output);
-    let meta = fs::metadata(&html_path).map_err(|err| {
+    fs::metadata(&html_path).map_err(|err| {
         AppError::new(
             "presentRender",
             format!("quarto did not write {}: {err}", html_path.display()),
         )
     })?;
-    if meta.len() > MAX_HTML_BYTES {
-        return Err(AppError::new(
-            "presentRender",
-            format!(
-                "the rendered deck is {} bytes; the limit is {MAX_HTML_BYTES}",
-                meta.len()
-            ),
-        ));
-    }
 
     let html = fs::read_to_string(&html_path).map_err(|err| {
         AppError::new(

@@ -43,7 +43,6 @@ const MAX_INSERT_CHARS: usize = 20_000;
 /// A decisions/surprises entry is a line, not a paragraph.
 const MAX_ENTRY_CHARS: usize = 240;
 /// A presentation deck is several slides of Markdown, not a whole book.
-const MAX_PRESENT_CHARS: usize = 200_000;
 /// The presentation build and master check are bounded like an insertion.
 const PRESENT_TIMEOUT_SECONDS: u64 = 300;
 
@@ -354,16 +353,6 @@ pub fn present_build(chapter: &Path, decision: &Decision) -> AppResult<(AgentRun
             ),
         ));
     }
-    if answer.chars().count() > MAX_PRESENT_CHARS {
-        return Err(AppError::new(
-            "presentTooLarge",
-            format!(
-                "the agent returned {} characters; the limit is {MAX_PRESENT_CHARS}",
-                answer.chars().count()
-            ),
-        ));
-    }
-
     let label = outcome_label(&spawned);
     append_present_log(
         &chapter,
@@ -431,16 +420,6 @@ pub fn present_master(
             ),
         ));
     }
-    if answer.chars().count() > MAX_PRESENT_CHARS {
-        return Err(AppError::new(
-            "presentTooLarge",
-            format!(
-                "the agent returned {} characters; the limit is {MAX_PRESENT_CHARS}",
-                answer.chars().count()
-            ),
-        ));
-    }
-
     let label = outcome_label(&spawned);
     append_present_log(
         &chapter,
