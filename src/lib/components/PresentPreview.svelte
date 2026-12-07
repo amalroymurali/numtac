@@ -46,6 +46,48 @@
 
   let showSource = $state(false)
   let running = $derived(run?.status === 'running')
+  let previewEl = $state<HTMLDivElement>()
+  let isFullscreen = $state(false)
+  let maximized = $state(false)
+
+  let canFullscreen = $derived(
+    !showSource && Boolean(fullUrl || slidePreviewUrl),
+  )
+  let fullscreen = $derived(isFullscreen || maximized)
+
+  $effect(() => {
+    const sync = () => {
+      isFullscreen =
+        previewEl !== undefined && document.fullscreenElement === previewEl
+    }
+    document.addEventListener('fullscreenchange', sync)
+    return () => document.removeEventListener('fullscreenchange', sync)
+  })
+
+  function focusDeck(): void {
+    const frame = previewEl?.querySelector('iframe')
+    frame?.focus()
+  }
+
+  async function toggleFullscreen(): Promise<void> {
+    if (fullscreen) {
+      maximized = false
+      isFullscreen = false
+      if (document.fullscreenElement) {
+        await document.exitFullscreen().catch(() => {})
+      }
+      return
+    }
+    if (!previewEl) return
+    try {
+      await previewEl.requestFullscreen()
+      focusDeck()
+    } catch {
+      // Some webviews refuse element fullscreen; fill the window instead.
+      maximized = true
+      focusDeck()
+    }
+  }
 
   let position = $derived(
     selected === 'full'
@@ -66,7 +108,13 @@
   }
 </script>
 
-<div class="preview">
+<svelte:window
+  onkeydown={(event) => {
+    if (event.key === 'Escape' && maximized) maximized = false
+  }}
+/>
+
+<div class="preview" class:maximized bind:this={previewEl}>
   <header class="head">
     <div class="title">
       <span class="name">Present preview</span>
@@ -94,6 +142,15 @@
       title="Show the generated Quarto source"
       onclick={() => (showSource = !showSource)}
     >Source</button>
+    <button
+      type="button"
+      class="ghost"
+      disabled={!canFullscreen}
+      title={fullscreen
+        ? 'Leave full screen (Esc)'
+        : 'Show the preview full screen for presenting'}
+      onclick={() => void toggleFullscreen()}
+    >{fullscreen ? 'Exit full screen' : 'Full screen'}</button>
     <button
       type="button"
       class="ghost"
@@ -211,6 +268,19 @@
     flex-direction: column;
     background: var(--bg);
     overflow: hidden;
+  }
+
+  .preview:fullscreen,
+  .preview.maximized {
+    width: 100vw;
+    height: 100vh;
+    background: #000;
+  }
+
+  .preview.maximized {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
   }
 
   .head {
