@@ -17,10 +17,13 @@ import 'katex/dist/katex.min.css'
 import './app.css'
 import App from './App.svelte'
 import type {
+  AgentRun,
   ChatTurn,
   Decision,
   ExecutionEntry,
   PlotEntry,
+  PresentDeck,
+  PresentSlide,
   ProvenanceReport,
   StageFile,
   StudyIndex,
@@ -107,6 +110,95 @@ const DEMO_CHAT_REPLY =
 // Post-execute records, in log order. The real backend parses them from
 // `### Agent`, `### Run`, `### Chat` and `### Job` blocks.
 const executionsState: ExecutionEntry[] = []
+
+// Present is generated under _site by the real backend. The harness keeps a
+// canned deck so the slide list, fast slide preview and full-deck iframe can
+// be inspected without a model call.
+let demoPresent: PresentDeck | null = null
+let demoPresentFull: { url: string; builtAtMs: number } | null = null
+let demoPresentBuilds = 0
+
+function demoPresentDecision(mode: string, action: string): Decision {
+  const stamp = demoStamp()
+  return {
+    kind: 'decision',
+    id: `demo-present-${mode}`,
+    heading: `Decision ${stamp} [SIGNED]`,
+    timestamp: stamp,
+    status: 'SIGNED',
+    action,
+    parameters: JSON.stringify({
+      mode,
+      agent: 'demo',
+      task: action,
+      timeout_seconds: 300,
+    }),
+    signature: 'demo',
+    signedBy: 'demo',
+    signedAt: stamp,
+    line: 0,
+    raw: '',
+    verified: true,
+    historyCount: 1,
+  }
+}
+
+function demoPresentRun(decisionId: string, task: string): AgentRun {
+  return {
+    decisionId,
+    agent: 'demo',
+    model: 'demo',
+    task,
+    exitCode: 0,
+    timedOut: false,
+    durationMs: 1,
+    toolCalls: [],
+    output: 'demo',
+    stderr: '',
+    cost: null,
+    truncated: false,
+  }
+}
+
+function demoBuildPresent(): PresentDeck {
+  const source = files.get('chapter-01::present')?.text ?? '# Present\n'
+  const lines = source
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const title =
+    lines.find((line) => line.startsWith('#'))?.replace(/^#+\s*/, '') ||
+    'Present'
+  const body = lines.filter((line) => !line.startsWith('#'))
+  const slides: PresentSlide[] = [
+    {
+      file: 'present-slides-1.qmd',
+      title: 'Overview',
+      qmd: `## Overview\n\n${body.slice(0, 4).join('\n\n') || 'A generated deck.'}`,
+    },
+    {
+      file: 'present-slides-2.qmd',
+      title: 'Details',
+      qmd: `## Details\n\n${body.slice(4, 8).join('\n\n') || 'Generated from present.qmd.'}`,
+    },
+    {
+      file: 'present-slides-3.qmd',
+      title: 'Thank you',
+      qmd: '## Thank you\n\nCERFACS',
+    },
+  ]
+  const master = `---\ntitle: "${title}"\nformat: revealjs\nembed-resources: true\n---\n\n${slides
+    .map((slide) => `{{< include ${slide.file} >}}`)
+    .join('\n\n')}\n`
+  return {
+    title,
+    master,
+    masterPath: `${index.root}/_site/chapter-01/present-master.qmd`,
+    slides,
+    builtAtMs: Date.now(),
+    full: demoPresentFull,
+  }
+}
 
 function appendWorkbenchBlock(block: string): void {
   const key = 'chapter-01::decisions'
@@ -799,6 +891,37 @@ function demoStamp(): string {
         return (await response.json()) as PlotEntry[]
       }
 
+      case 'load_present':
+        return demoPresent ? structuredClone(demoPresent) : null
+
+      case 'build_present': {
+        demoPresentBuilds += 1
+        const deck = demoBuildPresent()
+        demoPresent = deck
+        const decision = demoPresentDecision('present', 'Build the Present deck')
+        const run = demoPresentRun(decision.id ?? 'demo', 'Build the Present deck')
+        return { decision, run, deck }
+      }
+
+      case 'render_present_full': {
+        if (!demoPresent) fail('noPresent', 'build the Present deck first')
+        const builtAtMs = Date.now()
+        demoPresentFull = { url: '/demo-present.html', builtAtMs }
+        demoPresent = { ...demoPresent, full: demoPresentFull }
+        const decision = demoPresentDecision(
+          'present-full',
+          'Render the full Present deck',
+        )
+        const run = demoPresentRun(decision.id ?? 'demo', 'Check the Present master')
+        return {
+          decision,
+          run,
+          url: '/demo-present.html',
+          builtAtMs,
+          warning: null,
+        }
+      }
+
       default:
         fail('unknownCommand', `the demo backend does not implement ${command}`)
     }
@@ -841,6 +964,7 @@ if (params.get('edit') === '1') {
 ;(window as unknown as { __NUMTAC_DEMO__: unknown }).__NUMTAC_DEMO__ = {
   doc: (key: string) => files.get(key)?.text ?? null,
   buffer: (chapterId: string, stage: Stage) => docs.peek(chapterId, stage)?.buffer ?? null,
+  presentBuilds: () => demoPresentBuilds,
 }
 
 const target = document.getElementById('app')
