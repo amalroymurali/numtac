@@ -6,6 +6,7 @@ const SCRATCH_KEY = 'numtac.scratchRatio'
 const OUTLINE_OPEN_KEY = 'numtac.outlineOpen'
 const OUTLINE_WIDTH_KEY = 'numtac.outlineWidth'
 const SIDEBAR_KEY = 'numtac.sidebarWidth'
+const SIDEBAR_OPEN_KEY = 'numtac.sidebarOpen'
 const EDITOR_WIDTH_KEY = 'numtac.editorWidth'
 const EDITOR_FULL_KEY = 'numtac.editorFull'
 const PREVIEW_WIDTH_KEY = 'numtac.previewWidth'
@@ -76,6 +77,8 @@ class UiStore {
   outlineWidth = $state(OUTLINE_WIDTH_DEFAULT)
   /** Chapter list width in px. */
   sidebarWidth = $state(SIDEBAR_DEFAULT)
+  /** Whether the chapter list pane is expanded. */
+  sidebarOpen = $state(true)
   /** Editor text column in rem; ignored when `editorFull` is set. */
   editorWidth = $state(EDITOR_WIDTH_DEFAULT)
   editorFull = $state(false)
@@ -95,6 +98,7 @@ class UiStore {
       OUTLINE_WIDTH_MAX,
     )
     this.sidebarWidth = read(SIDEBAR_KEY, SIDEBAR_DEFAULT, SIDEBAR_MIN, SIDEBAR_MAX)
+    this.sidebarOpen = readFlag(SIDEBAR_OPEN_KEY, true)
     this.editorWidth = read(EDITOR_WIDTH_KEY, EDITOR_WIDTH_DEFAULT, WIDTH_MIN, WIDTH_MAX)
     this.editorFull = readFlag(EDITOR_FULL_KEY, false)
     this.previewWidth = read(PREVIEW_WIDTH_KEY, PREVIEW_WIDTH_DEFAULT, WIDTH_MIN, WIDTH_MAX)
@@ -189,6 +193,7 @@ class UiStore {
 
   resetLayout(): void {
     this.setSidebarWidth(SIDEBAR_DEFAULT)
+    this.setSidebarOpen(true)
     this.resetSplit()
     this.resetScratch()
     this.setOutlineOpen(true)
@@ -204,6 +209,15 @@ class UiStore {
 
   resetSidebar(): void {
     this.setSidebarWidth(SIDEBAR_DEFAULT)
+  }
+
+  setSidebarOpen(value: boolean): void {
+    this.sidebarOpen = value
+    write(SIDEBAR_OPEN_KEY, value)
+  }
+
+  toggleSidebar(): void {
+    this.setSidebarOpen(!this.sidebarOpen)
   }
 
   private applyFont(): void {

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ChapterEntry } from '../api'
   import { study } from '../study.svelte'
+  import { ui } from '../ui.svelte'
 
   let chapters = $derived(study.index?.chapters ?? [])
 
@@ -9,12 +10,23 @@
   }
 </script>
 
-<nav class="chapters" aria-label="Chapters">
+<nav id="chapter-list" class="chapters" aria-label="Chapters">
   <header class="pane-head">
     <span>Chapters</span>
-    {#if study.index}
-      <span class="count">{chapters.length}</span>
-    {/if}
+    <div class="head-right">
+      {#if study.index}
+        <span class="count">{chapters.length}</span>
+      {/if}
+      <button
+        type="button"
+        class="collapse"
+        title="Hide the chapter list (⌘\)"
+        aria-label="Hide the chapter list"
+        aria-expanded="true"
+        aria-controls="chapter-list"
+        onclick={() => ui.setSidebarOpen(false)}
+      >«</button>
+    </div>
   </header>
 
   {#if !study.index}
@@ -64,10 +76,34 @@
     color: var(--muted);
   }
 
+  .head-right {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
   .count {
     font-variant-numeric: tabular-nums;
     font-weight: 500;
     letter-spacing: 0;
+  }
+
+  .collapse {
+    font: inherit;
+    font-size: 0.78rem;
+    line-height: 1;
+    color: var(--muted);
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    padding: 0.12rem 0.3rem;
+    cursor: pointer;
+  }
+
+  .collapse:hover {
+    color: var(--text);
+    background: var(--hover);
+    border-color: var(--border);
   }
 
   ul {

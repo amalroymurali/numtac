@@ -11,7 +11,11 @@ The studio shows one chapter at a time and eight panels, in this order:
 | Results | `results.qmd` | live Markdown editor + provenance report |
 | Draft | `draft.qmd` | split source editor + preview |
 | Publish | `publish.qmd` | split source editor + preview |
-| Present | `present.qmd` | split source editor + preview |
+| Present | `present.qmd` | slides list + full live editor + generated slide/full-deck preview |
+
+The chapter list on the left is collapsible: the **«** button in its header (or
+**⌘\\**) hides it, and the narrow rail's **»** button restores it. The open or
+collapsed state is remembered across restarts, like the pane width.
 
 ## Live editor panels
 

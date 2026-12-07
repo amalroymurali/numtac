@@ -36,6 +36,12 @@
         return
       }
       await study.reload()
+      return
+    }
+
+    if (key === '\\') {
+      event.preventDefault()
+      ui.toggleSidebar()
     }
   }
 
@@ -144,24 +150,47 @@
     </div>
   {/if}
 
-  <div class="body" style="grid-template-columns: {ui.sidebarWidth}px 6px minmax(0, 1fr)">
-    <aside class="left">
-      <ChapterList />
-    </aside>
-    <!-- A splitter is an interactive separator; the ARIA pattern needs both. -->
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <div
-      class="gutter"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Resize the chapter list"
-      tabindex="0"
-      title="Drag to resize · double-click to reset"
-      onpointerdown={startSidebarDrag}
-      ondblclick={() => ui.resetSidebar()}
-      onkeydown={onSidebarKey}
-    ></div>
+  <div
+    class="body"
+    style={ui.sidebarOpen
+      ? `grid-template-columns: ${ui.sidebarWidth}px 6px minmax(0, 1fr)`
+      : 'grid-template-columns: 34px minmax(0, 1fr)'}
+  >
+    {#if ui.sidebarOpen}
+      <aside class="left">
+        <ChapterList />
+      </aside>
+      <!-- A splitter is an interactive separator; the ARIA pattern needs both. -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div
+        class="gutter"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the chapter list"
+        tabindex="0"
+        title="Drag to resize · double-click to reset"
+        onpointerdown={startSidebarDrag}
+        ondblclick={() => ui.resetSidebar()}
+        onkeydown={onSidebarKey}
+      ></div>
+    {:else}
+      <aside class="rail" aria-label="Chapter list collapsed">
+        <button
+          type="button"
+          class="rail-toggle"
+          title="Show the chapter list (⌘\)"
+          aria-label="Show the chapter list"
+          aria-expanded="false"
+          aria-controls="chapter-list"
+          onclick={() => ui.setSidebarOpen(true)}
+        >»</button>
+        <span class="rail-label">Chapters</span>
+        {#if study.index}
+          <span class="rail-count">{study.index.chapters.length}</span>
+        {/if}
+      </aside>
+    {/if}
     <main class="center">
       <StageTabs />
       <StagePane />
@@ -350,6 +379,51 @@
     min-height: 0;
     background: var(--panel-alt);
     overflow: hidden;
+  }
+
+  .rail {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.45rem;
+    padding-top: 0.35rem;
+    background: var(--panel-alt);
+    border-right: 1px solid var(--border);
+  }
+
+  .rail-toggle {
+    font: inherit;
+    font-size: 0.8rem;
+    line-height: 1;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 0.15rem 0.32rem;
+    cursor: pointer;
+  }
+
+  .rail-toggle:hover {
+    background: var(--hover);
+  }
+
+  .rail-label {
+    flex: 1;
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    font-size: 0.62rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .rail-count {
+    padding-bottom: 0.4rem;
+    font-size: 0.62rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
 
   .gutter {
