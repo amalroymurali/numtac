@@ -1031,6 +1031,24 @@ fn read_lines<R: Read>(
     (String::from_utf8_lossy(&raw).into_owned(), truncated, parsed)
 }
 
+/// The prose documents the build brief embeds, with their byte sizes.
+///
+/// `dashboard.html` is deliberately absent: it is HTML, not part of the prose
+/// brief. The live console shows this list so the scientist can see that
+/// `instruct.qmd` and the other stage files are really attached.
+pub fn brief_inventory(chapter: &Path) -> Vec<(String, u64)> {
+    CHAPTER_FILES
+        .iter()
+        .filter(|file| **file != "dashboard.html")
+        .map(|file| {
+            let bytes = std::fs::metadata(chapter.join(file))
+                .map(|metadata| metadata.len())
+                .unwrap_or(0);
+            (file.to_string(), bytes)
+        })
+        .collect()
+}
+
 /// The brief handed to the agent: the task, the prose documents, the rules.
 fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
     let mut prompt = String::new();
@@ -2357,6 +2375,23 @@ mod tests {
             "the cancel flag must stop the child within the grace period"
         );
         assert!(spawned.parsed.text.contains("started"));
+    }
+
+    #[test]
+    fn the_brief_inventory_lists_instruct_and_skips_the_dashboard() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = tmp.path().join("chapter-01");
+        std::fs::create_dir_all(&chapter).unwrap();
+        for file in crate::fs_guard::CHAPTER_FILES {
+            std::fs::write(chapter.join(file), "0123456789").unwrap();
+        }
+
+        let inventory = brief_inventory(&chapter);
+        assert_eq!(inventory.len(), 7);
+        assert!(inventory
+            .iter()
+            .any(|(file, bytes)| file == "instruct.qmd" && *bytes == 10));
+        assert!(!inventory.iter().any(|(file, _)| file == "dashboard.html"));
     }
 
     #[test]

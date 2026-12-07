@@ -112,6 +112,12 @@ fn the_live_prompt_carries_instruct_qmd() {
         "the model did not receive instruct.qmd: {:?}",
         view.text
     );
+    assert!(
+        view.brief
+            .iter()
+            .any(|item| item.file == "instruct.qmd" && item.bytes > 0),
+        "the console's brief inventory does not list instruct.qmd"
+    );
 }
 
 #[test]

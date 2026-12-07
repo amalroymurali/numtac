@@ -98,10 +98,13 @@ append-only `decisions.qmd`:
   being hidden behind the final exit code.
 - **Console** reopens the last Execute run without starting a new one, so the
   reasoning and tool calls can be inspected after the run finished. The
-  console's **Ask or refine** box continues the same OpenCode session: the
-  follow-up is signed as an `agent-chat` decision, the agent keeps the chapter
-  context, and its reply is appended to the log. **Stop** kills the running
-  child; the remaining queue items stay queued.
+  console's **Brief** list shows every chapter document embedded in the prompt
+  with its size, including `instruct.qmd`; `dashboard.html` is served
+  separately and is not part of the prose brief. The **Ask or refine** box
+  continues the same OpenCode session: the follow-up is signed as an
+  `agent-chat` decision, the agent keeps the chapter context, and its reply is
+  appended to the log. **Stop** kills the running child; the remaining queue
+  items stay queued.
 - **Exec** on each row shows the post-execute entries (`agent`, `run`, `chat`,
   `job`). Click it to expand the update, its tool calls and its output.
 - **Run cmd** runs a decision's allow-listed shell command; **Submit** sends a

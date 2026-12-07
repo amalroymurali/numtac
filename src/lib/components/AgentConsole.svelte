@@ -35,6 +35,7 @@
   let events = $derived(run?.events ?? [])
   let turns = $derived(run?.turns ?? [])
   let queue = $derived(run?.queue ?? [])
+  let brief = $derived(run?.brief ?? [])
   let reasoning = $derived(run?.reasoning ?? '')
   let output = $derived(run?.text ?? '')
   let stderr = $derived(run?.stderr ?? '')
@@ -112,6 +113,12 @@
     return 'System'
   }
 
+  function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} kB`
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  }
+
 </script>
 
 <svelte:window onkeydown={onKeydown} />
@@ -172,6 +179,31 @@
                   </li>
                 {/each}
               </ul>
+            {/if}
+          </section>
+
+          <section class="field">
+            <div class="field-head">
+              <span class="label">Brief</span>
+              <span class="meta">{brief.length} documents</span>
+            </div>
+            {#if brief.length === 0}
+              <p class="hint">
+                The build brief is assembled when Execute starts.
+              </p>
+            {:else}
+              <ul class="brief-list">
+                {#each brief as item (item.file)}
+                  <li>
+                    <code>{item.file}</code>
+                    <span class="bytes">{formatBytes(item.bytes)}</span>
+                  </li>
+                {/each}
+              </ul>
+              <p class="hint">
+                These documents are embedded in the prompt.
+                <code>dashboard.html</code> is served separately.
+              </p>
             {/if}
           </section>
 
@@ -603,6 +635,40 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .brief-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.05rem;
+  }
+
+  .brief-list li {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.1rem 0.3rem;
+    border-radius: 4px;
+    font-size: 0.7rem;
+  }
+
+  .brief-list li:hover {
+    background: var(--hover);
+  }
+
+  .brief-list code {
+    font-family: var(--mono);
+    font-size: 0.66rem;
+  }
+
+  .brief-list .bytes {
+    color: var(--muted);
+    font-size: 0.64rem;
+    font-variant-numeric: tabular-nums;
   }
 
   .dot {

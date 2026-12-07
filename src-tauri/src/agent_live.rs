@@ -63,6 +63,14 @@ pub struct AgentQueueItem {
     pub status: String,
 }
 
+/// One chapter document embedded in the build prompt.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentBriefItem {
+    pub file: String,
+    pub bytes: u64,
+}
+
 /// A snapshot of the live build run for one chapter.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,6 +89,8 @@ pub struct AgentRunView {
     pub tool_calls: Vec<ToolCall>,
     pub turns: Vec<AgentTurn>,
     pub queue: Vec<AgentQueueItem>,
+    /// The chapter documents embedded in the build prompt.
+    pub brief: Vec<AgentBriefItem>,
     pub queue_total: usize,
     pub queue_done: usize,
     pub current_decision: Option<String>,
@@ -108,6 +118,7 @@ impl AgentRunView {
             tool_calls: Vec::new(),
             turns: Vec::new(),
             queue: Vec::new(),
+            brief: Vec::new(),
             queue_total: 0,
             queue_done: 0,
             current_decision: None,
@@ -136,6 +147,7 @@ struct Run {
     tool_ids: HashMap<String, usize>,
     turns: Vec<AgentTurn>,
     queue: Vec<AgentQueueItem>,
+    brief: Vec<AgentBriefItem>,
     queue_total: usize,
     queue_done: usize,
     current_decision: Option<String>,
@@ -166,6 +178,7 @@ impl Run {
             tool_ids: HashMap::new(),
             turns: Vec::new(),
             queue: Vec::new(),
+            brief: Vec::new(),
             queue_total: 0,
             queue_done: 0,
             current_decision: None,
@@ -224,6 +237,7 @@ impl Run {
             tool_calls: self.tool_calls.clone(),
             turns: self.turns.clone(),
             queue: self.queue.clone(),
+            brief: self.brief.clone(),
             queue_total: self.queue_total,
             queue_done: self.queue_done,
             current_decision: self.current_decision.clone(),
@@ -317,6 +331,10 @@ impl AgentLiveState {
             ));
         }
         guard.begin("Starting");
+        guard.brief = agent_bridge::brief_inventory(chapter)
+            .into_iter()
+            .map(|(file, bytes)| AgentBriefItem { file, bytes })
+            .collect();
         guard.queue.clear();
         guard.queue_total = decisions.len();
         guard.queue_done = 0;

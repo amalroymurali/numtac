@@ -360,6 +360,12 @@ export interface AgentQueueItem {
   status: string
 }
 
+/** One chapter document embedded in the build prompt. */
+export interface AgentBriefItem {
+  file: string
+  bytes: number
+}
+
 /** A snapshot of the live build run for one chapter. */
 export interface AgentRunView {
   chapterPath: string
@@ -376,6 +382,8 @@ export interface AgentRunView {
   toolCalls: AgentToolCall[]
   turns: AgentRunTurn[]
   queue: AgentQueueItem[]
+  /** The chapter documents embedded in the build prompt. */
+  brief: AgentBriefItem[]
   queueTotal: number
   queueDone: number
   currentDecision: string | null

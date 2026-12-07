@@ -207,11 +207,13 @@ agentRunView(chapterPath): Promise<AgentRunView>
 ```
 
 `AgentRunView`: `{ chapterPath, status, phase, sessionId, startedAtMs,
-elapsedMs, events, reasoning, text, stderr, toolCalls, turns, queue, queueTotal,
-queueDone, currentDecision, currentTask, model, cost, error, warning,
-canCancel }`. `queue` is the list of signed decisions with `pending`, `running`,
-`done`, `failed` or `cancelled`; `turns` is the conversation. An unknown chapter
-returns `status: "idle"`.
+elapsedMs, events, reasoning, text, stderr, toolCalls, turns, queue, brief,
+queueTotal, queueDone, currentDecision, currentTask, model, cost, error,
+warning, canCancel }`. `queue` is the list of signed decisions with `pending`,
+`running`, `done`, `failed` or `cancelled`; `turns` is the conversation;
+`brief` is the list of `{ file, bytes }` chapter documents embedded in the
+build prompt (`instruct.qmd`, `decisions.qmd`, … but not `dashboard.html`,
+which is served separately). An unknown chapter returns `status: "idle"`.
 
 ## `cancel_agent_run`
 

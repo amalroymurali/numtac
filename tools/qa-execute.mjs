@@ -140,6 +140,16 @@ const queue = await evaluate(
 )
 assert.ok(queue.some((row) => row.includes('e5c82b5e')), 'the queued decision is missing')
 
+const brief = await evaluate(
+  `[...document.querySelectorAll('.brief-list code')].map((node) => node.textContent.trim())`,
+)
+assert.ok(brief.includes('instruct.qmd'), 'instruct.qmd is missing from the brief list')
+assert.ok(brief.includes('results.qmd'), 'results.qmd is missing from the brief list')
+assert.ok(
+  !brief.includes('dashboard.html'),
+  'dashboard.html should not be in the prose brief',
+)
+
 // Chat: the same session answers and the reply appears in the conversation.
 await evaluate(`(() => {
   const textarea = document.querySelector('#agent-message')
