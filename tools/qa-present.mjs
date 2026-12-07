@@ -58,6 +58,22 @@ const evaluate = async (expression) => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+async function waitFor(expression, timeout = 12_000, label = expression) {
+  const started = Date.now()
+  while (Date.now() - started < timeout) {
+    if (await evaluate(expression)) return
+    await sleep(150)
+  }
+  throw new Error(`timed out waiting for ${label}`)
+}
+
+const clickButton = (label) => `(() => {
+  const button = [...document.querySelectorAll('button')]
+    .find((candidate) => candidate.textContent.trim() === ${JSON.stringify(label)})
+  if (!button) throw new Error('button not found: ' + ${JSON.stringify(label)})
+  button.click()
+})()`
+
 await send('Page.enable')
 await send('Runtime.enable')
 await send('Page.navigate', {
@@ -92,7 +108,13 @@ const initial = await evaluate(`document.querySelector('.side-state')?.innerText
 assert.ok(initial.includes('No deck yet'), 'the panel should start without a deck')
 
 await evaluate(`document.querySelector('.side-foot .build').click()`)
-await sleep(800)
+await waitFor(
+  `document.querySelector('.panel[aria-label="Present build console"] .status')?.textContent.trim() === 'done'`,
+  12_000,
+  'the Present build to finish',
+)
+await evaluate(clickButton('Close'))
+await sleep(250)
 
 const titles = await evaluate(
   `[...document.querySelectorAll('.slide-item')].map((item) => item.innerText.replace(/\\s+/g, ' ').trim())`,
@@ -118,7 +140,16 @@ await evaluate(`(() => {
 })()`)
 await sleep(300)
 await evaluate(`document.querySelector('.save').click()`)
-await sleep(1200)
+await waitFor(
+  `window.__NUMTAC_DEMO__.presentBuilds() === ${buildsBefore + 1}`,
+  5_000,
+  'the save-triggered rebuild to start',
+)
+await waitFor(
+  `!document.querySelector('.run-strip')`,
+  12_000,
+  'the save-triggered rebuild to finish',
+)
 const buildsAfter = await evaluate(`window.__NUMTAC_DEMO__.presentBuilds()`)
 assert.equal(
   buildsAfter,
@@ -166,7 +197,11 @@ await evaluate(`(() => {
   if (!button) throw new Error('Render-Full button is missing')
   button.click()
 })()`)
-await sleep(900)
+await waitFor(
+  `document.querySelector('iframe.deck') ? true : false`,
+  12_000,
+  'the full deck iframe',
+)
 
 const fullSrc = await evaluate(`document.querySelector('iframe.deck')?.src ?? ''`)
 assert.ok(fullSrc.includes('/demo-present.html'), `the full deck iframe did not load: ${fullSrc}`)

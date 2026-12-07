@@ -23,6 +23,7 @@ import type {
   ExecutionEntry,
   PlotEntry,
   PresentDeck,
+  PresentRunView,
   PresentSlide,
   ProvenanceReport,
   StageFile,
@@ -117,6 +118,123 @@ const executionsState: ExecutionEntry[] = []
 let demoPresent: PresentDeck | null = null
 let demoPresentFull: { url: string; builtAtMs: number } | null = null
 let demoPresentBuilds = 0
+let demoPresentRun: PresentRunView | null = null
+let demoPresentCancelled = false
+let demoPresentReject: ((reason: unknown) => void) | null = null
+
+function demoIdlePresentRun(chapterPath: string): PresentRunView {
+  return {
+    chapterPath,
+    status: 'idle',
+    phase: '',
+    sessionId: null,
+    startedAtMs: 0,
+    elapsedMs: 0,
+    events: [],
+    reasoning: '',
+    text: '',
+    toolCalls: [],
+    turns: [],
+    deck: null,
+    error: null,
+    warning: null,
+    canCancel: false,
+  }
+}
+
+function demoBeginPresentRun(chapterPath: string, phase: string, intro: string): void {
+  const now = Date.now()
+  demoPresentRun = {
+    chapterPath,
+    status: 'running',
+    phase,
+    sessionId: `ses_demo_present_${Math.random().toString(16).slice(2, 10)}`,
+    startedAtMs: now,
+    elapsedMs: 0,
+    events: [],
+    reasoning: '',
+    text: '',
+    toolCalls: [],
+    turns: [
+      {
+        role: 'system',
+        text: intro,
+        atMs: now,
+        kind: 'build',
+        toolCalls: [],
+        durationMs: 0,
+        cost: null,
+      },
+    ],
+    deck: demoPresent ? structuredClone(demoPresent) : null,
+    error: null,
+    warning: null,
+    canCancel: true,
+  }
+  demoPresentCancelled = false
+}
+
+function demoPushPresent(
+  kind: string,
+  label: string,
+  detail = '',
+): void {
+  if (!demoPresentRun) return
+  demoPresentRun.events.push({
+    seq: demoPresentRun.events.length + 1,
+    atMs: Date.now(),
+    kind,
+    label,
+    detail,
+  })
+  if (demoPresentRun.startedAtMs) {
+    demoPresentRun.elapsedMs = Date.now() - demoPresentRun.startedAtMs
+  }
+}
+
+function demoReasonPresent(delta: string): void {
+  if (!demoPresentRun) return
+  demoPresentRun.reasoning += delta
+  if (demoPresentRun.startedAtMs) {
+    demoPresentRun.elapsedMs = Date.now() - demoPresentRun.startedAtMs
+  }
+}
+
+function demoFinishPresentRun(status: string, phase: string): void {
+  if (!demoPresentRun) return
+  demoPresentRun.status = status
+  demoPresentRun.phase = phase
+  demoPresentRun.canCancel = false
+  demoPresentRun.elapsedMs = demoPresentRun.startedAtMs
+    ? Date.now() - demoPresentRun.startedAtMs
+    : 0
+}
+
+function demoWaitPresent(ms: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      demoPresentReject = null
+      resolve()
+    }, ms)
+    demoPresentReject = (reason) => {
+      clearTimeout(timer)
+      demoPresentReject = null
+      reject(reason)
+    }
+  })
+}
+
+function demoCancelPresent(): boolean {
+  if (!demoPresentRun || demoPresentRun.status !== 'running') return false
+  demoPresentCancelled = true
+  demoPushPresent('status', 'Cancelled', 'the run was stopped')
+  demoFinishPresentRun('cancelled', 'Cancelled')
+  demoPresentReject?.({
+    code: 'cancelled',
+    message: 'the Present run was cancelled',
+  })
+  return true
+}
 
 function demoPresentDecision(mode: string, action: string): Decision {
   const stamp = demoStamp()
@@ -143,7 +261,7 @@ function demoPresentDecision(mode: string, action: string): Decision {
   }
 }
 
-function demoPresentRun(decisionId: string, task: string): AgentRun {
+function demoPresentAgentRun(decisionId: string, task: string): AgentRun {
   return {
     decisionId,
     agent: 'demo',
@@ -894,25 +1012,159 @@ function demoStamp(): string {
       case 'load_present':
         return demoPresent ? structuredClone(demoPresent) : null
 
+      case 'present_run':
+        return structuredClone(
+          demoPresentRun ?? demoIdlePresentRun(String(args.chapterPath)),
+        )
+
+      case 'cancel_present_run':
+        return demoCancelPresent()
+
       case 'build_present': {
         demoPresentBuilds += 1
+        const chapterPath = String(args.chapterPath)
+        demoBeginPresentRun(
+          chapterPath,
+          'Reading present.qmd',
+          'Build the Present deck from present.qmd',
+        )
+        const later = (ms: number, fn: () => void) =>
+          setTimeout(() => {
+            if (!demoPresentCancelled) fn()
+          }, ms)
+
+        later(250, () => demoPushPresent('phase', 'Reading present.qmd', ''))
+        later(600, () => {
+          demoPushPresent('tool', 'Calling skill', 'numtac-present')
+          demoPresentRun?.toolCalls.push({
+            tool: 'skill',
+            status: 'completed',
+            input: 'numtac-present',
+            output: 'skill loaded',
+          })
+        })
+        later(850, () =>
+          demoReasonPresent(
+            'The scientist wants a short reveal.js deck from these notes. ',
+          ),
+        )
+        later(1050, () =>
+          demoReasonPresent(
+            'I will keep the wording and put the velocity plot on its own slide. ',
+          ),
+        )
+        later(1250, () => {
+          demoPushPresent('phase', 'Thinking', '')
+          demoPushPresent('tool', 'Calling read', 'present.qmd')
+          demoPresentRun?.toolCalls.push({
+            tool: 'read',
+            status: 'completed',
+            input: 'present.qmd',
+            output: 'source notes read',
+          })
+        })
+        later(1650, () => {
+          demoPushPresent('text', 'Writing…', '')
+          if (demoPresentRun) {
+            demoPresentRun.text =
+              '{\n  "title": "Demo deck",\n  "slides": [ … ]\n}'
+          }
+        })
+        later(2050, () => demoPushPresent('phase', 'Step finished (stop)', ''))
+        later(2350, () => demoPushPresent('phase', 'Execution succeeded', ''))
+
+        await demoWaitPresent(2600)
+        if (demoPresentCancelled) {
+          fail('cancelled', 'the Present build was cancelled')
+        }
+
         const deck = demoBuildPresent()
         demoPresent = deck
+        if (demoPresentRun) {
+          demoPresentRun.deck = deck
+          demoPushPresent('status', 'Deck ready', `${deck.slides.length} slide(s)`)
+          demoPresentRun.turns.push({
+            role: 'assistant',
+            text: `Deck built: ${deck.slides.length} slide(s).`,
+            atMs: Date.now(),
+            kind: 'deck',
+            toolCalls: [],
+            durationMs: demoPresentRun.elapsedMs,
+            cost: 0.0042,
+          })
+          demoFinishPresentRun('done', 'Done')
+        }
         const decision = demoPresentDecision('present', 'Build the Present deck')
-        const run = demoPresentRun(decision.id ?? 'demo', 'Build the Present deck')
+        const run = demoPresentRun
+          ? {
+              ...demoPresentAgentRun(decision.id ?? 'demo', 'Build the Present deck'),
+              durationMs: demoPresentRun.elapsedMs,
+              toolCalls: demoPresentRun.toolCalls,
+              output: demoPresentRun.text,
+              cost: 0.0042,
+            }
+          : demoPresentAgentRun(decision.id ?? 'demo', 'Build the Present deck')
         return { decision, run, deck }
       }
 
       case 'render_present_full': {
         if (!demoPresent) fail('noPresent', 'build the Present deck first')
+        const chapterPath = String(args.chapterPath)
+        demoBeginPresentRun(
+          chapterPath,
+          'Checking the master',
+          'Render the full Present deck',
+        )
+        const later = (ms: number, fn: () => void) =>
+          setTimeout(() => {
+            if (!demoPresentCancelled) fn()
+          }, ms)
+        later(250, () => demoPushPresent('phase', 'Checking the master', ''))
+        later(650, () => demoPushPresent('tool', 'Calling read', 'present-master.qmd'))
+        later(950, () =>
+          demoReasonPresent(
+            'The master includes every slide once; the order is already sensible. ',
+          ),
+        )
+        later(1250, () => demoPushPresent('phase', 'Rendering with Quarto', ''))
+        later(1550, () =>
+          demoPushPresent('phase', 'Rendered present-master.html', ''),
+        )
+
+        await demoWaitPresent(1800)
+        if (demoPresentCancelled) {
+          fail('cancelled', 'the Present render was cancelled')
+        }
+
         const builtAtMs = Date.now()
         demoPresentFull = { url: '/demo-present.html', builtAtMs }
         demoPresent = { ...demoPresent, full: demoPresentFull }
+        if (demoPresentRun) {
+          demoPresentRun.deck = demoPresent
+          demoPushPresent('status', 'Full deck ready', 'present-master.html')
+          demoPresentRun.turns.push({
+            role: 'assistant',
+            text: 'Full Reveal.js deck rendered.',
+            atMs: Date.now(),
+            kind: 'deck',
+            toolCalls: [],
+            durationMs: demoPresentRun.elapsedMs,
+            cost: 0.0012,
+          })
+          demoFinishPresentRun('done', 'Done')
+        }
         const decision = demoPresentDecision(
           'present-full',
           'Render the full Present deck',
         )
-        const run = demoPresentRun(decision.id ?? 'demo', 'Check the Present master')
+        const run = demoPresentRun
+          ? {
+              ...demoPresentAgentRun(decision.id ?? 'demo', 'Check the Present master'),
+              durationMs: demoPresentRun.elapsedMs,
+              output: demoPresentRun.text,
+              cost: 0.0012,
+            }
+          : demoPresentAgentRun(decision.id ?? 'demo', 'Check the Present master')
         return {
           decision,
           run,
@@ -920,6 +1172,100 @@ function demoStamp(): string {
           builtAtMs,
           warning: null,
         }
+      }
+
+      case 'present_chat': {
+        if (!demoPresent) fail('noPresent', 'build the Present deck first')
+        const text = String(args.message ?? '').trim()
+        if (!text) fail('emptyMessage', 'write a message first')
+
+        const chapterPath = String(args.chapterPath)
+        demoBeginPresentRun(chapterPath, 'Reading the deck', 'Chat with the Present session')
+        if (demoPresentRun) {
+          demoPresentRun.turns.push({
+            role: 'user',
+            text,
+            atMs: Date.now(),
+            kind: 'chat',
+            toolCalls: [],
+            durationMs: 0,
+            cost: null,
+          })
+        }
+        const later = (ms: number, fn: () => void) =>
+          setTimeout(() => {
+            if (!demoPresentCancelled) fn()
+          }, ms)
+        later(200, () => demoPushPresent('phase', 'Reading the deck', ''))
+        later(500, () =>
+          demoReasonPresent(
+            'The scientist is asking for a change to the generated deck. ',
+          ),
+        )
+        later(800, () =>
+          demoReasonPresent(
+            'I will revise the affected slide and keep the rest untouched. ',
+          ),
+        )
+        later(1100, () => demoPushPresent('text', 'Writing…', ''))
+
+        await demoWaitPresent(1500)
+        if (demoPresentCancelled) {
+          fail('cancelled', 'the Present chat was cancelled')
+        }
+
+        const wantsChange =
+          /(short|slide|move|add|remove|change|make|rewrite|title|plot|reorder|split)/i.test(
+            text,
+          )
+        let deck: PresentDeck | null = null
+        let reply: string
+        if (wantsChange) {
+          deck = structuredClone(demoPresent)
+          const first = deck.slides[0]
+          if (first) {
+            first.title = `${first.title} (revised)`
+            first.qmd = first.qmd.replace(/^## .*$/m, `## ${first.title}`)
+            first.qmd += '\n\nRevised after the chat request.'
+          }
+          deck.builtAtMs = Date.now()
+          demoPresent = deck
+          reply = 'Deck updated from the conversation.'
+        } else {
+          reply =
+            `The deck currently has ${demoPresent.slides.length} slides. ` +
+            'Ask for a concrete change (for example “make slide 2 shorter”) and I will return the revised deck.'
+        }
+
+        if (demoPresentRun) {
+          demoPresentRun.deck = deck ?? demoPresent
+          demoPresentRun.text = reply
+          demoPushPresent('status', deck ? 'Deck updated' : 'Reply ready', '')
+          demoPresentRun.turns.push({
+            role: 'assistant',
+            text: deck ? 'Deck updated from the refinement.' : reply,
+            atMs: Date.now(),
+            kind: deck ? 'deck' : 'chat',
+            toolCalls: [],
+            durationMs: demoPresentRun.elapsedMs,
+            cost: 0.0009,
+          })
+          demoFinishPresentRun('done', 'Done')
+        }
+
+        const decision = demoPresentDecision(
+          'present-chat',
+          `Present chat: ${text.slice(0, 120)}`,
+        )
+        const run = demoPresentRun
+          ? {
+              ...demoPresentAgentRun(decision.id ?? 'demo', text),
+              durationMs: demoPresentRun.elapsedMs,
+              output: reply,
+              cost: 0.0009,
+            }
+          : demoPresentAgentRun(decision.id ?? 'demo', text)
+        return { decision, run, reply, deck, warning: null }
       }
 
       default:

@@ -286,7 +286,7 @@ async fn start(upstream: String, password: String) -> AppResult<ProxyHandle> {
     })
 }
 
-async fn discover() -> AppResult<(String, String)> {
+pub(crate) async fn discover() -> AppResult<(String, String)> {
     let (upstream, password) = tokio::task::spawn_blocking(discover_blocking)
         .await
         .map_err(|err| AppError::new("opencodeWeb", format!("service discovery failed: {err}")))??;

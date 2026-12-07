@@ -288,7 +288,8 @@ Errors: `badStage`, `emptyTask`, `emptyInsertion`, `insertionTooLarge`,
 
 ## `build_present`
 
-Turns `present.qmd` into a generated slide deck.
+Turns `present.qmd` into a generated slide deck and streams the run into the
+Present console.
 
 ```ts
 buildPresent(chapterPath): Promise<PresentBuild>
@@ -296,8 +297,11 @@ buildPresent(chapterPath): Promise<PresentBuild>
 
 `PresentBuild`: `{ decision, run, deck }`, where `deck` is `{ title, master,
 masterPath, slides, builtAtMs, full }` and each slide is `{ file, title, qmd }`.
-The command signs a decision with `mode: "present"`, runs the agent without
-`--auto`, and validates the returned JSON. It writes:
+The command signs a decision with `mode: "present"`, creates a read-only
+OpenCode session at the chapter directory, subscribes to `/api/event` before
+sending the prompt, and validates the returned JSON. The session runs the
+`plan` agent with edit, write, shell, `shell_run`, webfetch and websearch
+denied; the model returns the deck as text and never writes a file. It writes:
 
 ```
 <study>/_site/<chapter>/present-master.qmd
@@ -305,12 +309,15 @@ The command signs a decision with `mode: "present"`, runs the agent without
 <study>/_site/<chapter>/present-manifest.json
 ```
 
-The chapter root is never touched. Executable code chunks and nested
+The session is archived so it stays out of the normal OpenCode session list.
+The live phases, reasoning, tool calls and text are read with `present_run`;
+the run view's `sessionId` is the session that `present_chat` continues. The
+chapter root is never touched. Executable code chunks and nested
 `{{< include >}}` shortcodes in a slide are rejected. A missing, duplicate or
 non-slide include in the master falls back to a deterministic master.
 
-Errors: `emptyPresent`, `badPresent`, `presentTooLarge`, `notSigned`,
-`badSignature`, `agentNotAllowed`, `spawn`, `logTampered`, `io`.
+Errors: `emptyPresent`, `badPresent`, `presentTooLarge`, `presentBusy`,
+`presentTimeout`, `presentApi`, `cancelled`, `logTampered`, `io`.
 
 ## `load_present`
 
@@ -326,6 +333,55 @@ Returns `null` when `_site/<chapter>/present-manifest.json` does not exist.
 
 Errors: `badPresent`, `io`.
 
+## `present_run`
+
+Reads the in-memory Present console state for one chapter.
+
+```ts
+presentRun(chapterPath): Promise<PresentRunView>
+```
+
+`PresentRunView`: `{ chapterPath, status, phase, sessionId, startedAtMs,
+elapsedMs, events, reasoning, text, toolCalls, turns, deck, error, warning,
+canCancel }`. `status` is `idle`, `running`, `done`, `failed` or `cancelled`.
+The frontend polls it every 350 ms while the console is open or a run is
+active. The state is per app process and per chapter; the deck on disk remains
+the source of truth, so `load_present` is still used on a fresh start.
+
+## `cancel_present_run`
+
+Stops the active Present build, master check, chat or Quarto render.
+
+```ts
+cancelPresentRun(chapterPath): Promise<boolean>
+```
+
+Returns `false` when there is no running run. The command sets the cancel flag,
+calls `POST /api/session/<id>/interrupt`, and gives the event stream a short
+grace period to deliver `session.execution.interrupted`. During Render-Full the
+Quarto child is killed. A cancelled build still leaves its signed decision and
+a `[present build cancelled]` block in `decisions.qmd`.
+
+## `present_chat`
+
+Sends a follow-up message to the Present build session.
+
+```ts
+presentChat(chapterPath, message): Promise<PresentChat>
+```
+
+`PresentChat`: `{ decision, run, reply, deck, warning }`. The command signs a
+decision with `mode: "present-chat"` and continues the session created by the
+last build (or creates a new one with the current deck and `present.qmd` when
+the app has restarted). If the model returns a JSON object, the deck is
+validated and rewritten and `deck` is set; otherwise `reply` is prose and
+`deck` is `null`. `warning` explains a JSON answer that was not a usable deck.
+`present-chat` decisions are excluded from the Decisions execute queue.
+
+Errors: `noPresent`, `emptyMessage`, `badPresent`, `presentTooLarge`,
+`presentBusy`, `presentTimeout`, `presentApi`, `cancelled`, `logTampered`,
+`io`.
+
 ## `render_present_full`
 
 Checks the master with the model, then renders the real Reveal.js deck.
@@ -336,7 +392,8 @@ renderPresentFull(chapterPath): Promise<PresentFull>
 
 `PresentFull`: `{ decision, run, url, builtAtMs, warning }`. The command signs a
 decision with `mode: "present-full"`, asks the model to review
-`present-master.qmd`, validates the includes, then runs:
+`present-master.qmd` through the same streaming session, validates the includes,
+then runs:
 
 ```sh
 quarto render present-master.qmd --to revealjs --no-execute --output present-master.html
@@ -344,11 +401,13 @@ quarto render present-master.qmd --to revealjs --no-execute --output present-mas
 
 `--no-execute` is mandatory. The HTML is served at
 `/present/<chapter>/present-master.html` by the loopback preview server, so the
-frontend can embed it in an iframe. If the model's master check fails or returns
-an unusable master, the previous master is rendered and `warning` explains why.
+frontend can embed it in an iframe. If the model's master check fails, times out
+or returns an unusable master, the previous master is rendered and `warning`
+explains why. The master check and the Quarto phase both appear in the console
+and can be stopped.
 
-Errors: `noPresent`, `presentRender`, `notSigned`, `badSignature`,
-`agentNotAllowed`, `spawn`, `logTampered`, `io`.
+Errors: `noPresent`, `presentRender`, `presentTimeout`, `presentApi`,
+`cancelled`, `notSigned`, `badSignature`, `logTampered`, `io`.
 
 ## `submit_job`
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { PresentDeck, PresentSlide } from '../api'
+  import type { PresentDeck, PresentRunView, PresentSlide } from '../api'
   import SlideCanvas from './SlideCanvas.svelte'
 
   let {
@@ -14,8 +14,11 @@
     error,
     fullError,
     notice,
+    run,
     onrebuild,
     onrenderfull,
+    onopenconsole,
+    oncancel,
   }: {
     deck: PresentDeck | null
     slide: PresentSlide | null
@@ -28,8 +31,11 @@
     error: string | null
     fullError: string | null
     notice: string | null
+    run: PresentRunView | null
     onrebuild: () => void
     onrenderfull: () => void
+    onopenconsole: () => void
+    oncancel: () => void
   } = $props()
 
   let showSource = $state(false)
@@ -45,6 +51,12 @@
   let source = $derived(
     selected === 'full' ? (deck?.master ?? '') : (slide?.qmd ?? ''),
   )
+
+  function formatDuration(ms: number): string {
+    if (ms < 1000) return '0.0s'
+    if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`
+    return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`
+  }
 </script>
 
 <div class="preview">
@@ -61,6 +73,12 @@
       {/if}
     </div>
     <span class="spacer"></span>
+    <button
+      type="button"
+      class="ghost"
+      title="Open the live build console"
+      onclick={onopenconsole}
+    >Console</button>
     <button
       type="button"
       class="ghost"
@@ -84,6 +102,19 @@
       onclick={onrenderfull}
     >{fullBuilding ? 'Rendering…' : 'Render-Full'}</button>
   </header>
+
+  {#if run?.status === 'running'}
+    <div class="run-strip">
+      <span class="spinner" aria-hidden="true"></span>
+      <span class="run-phase">{run.phase || 'Working…'}</span>
+      <span class="run-time">{formatDuration(run.elapsedMs)}</span>
+      <span class="spacer"></span>
+      <button type="button" class="tiny" onclick={onopenconsole}>Console</button>
+      {#if run.canCancel}
+        <button type="button" class="tiny danger" onclick={oncancel}>Stop</button>
+      {/if}
+    </div>
+  {/if}
 
   {#if notice}
     <div class="banner ok" role="status">{notice}</div>
@@ -200,6 +231,66 @@
 
   .spacer {
     flex: 1;
+  }
+
+  .run-strip {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.25rem 0.55rem;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+    font-size: 0.7rem;
+    color: var(--muted);
+    flex: none;
+  }
+
+  .run-phase {
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .run-time {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .spinner {
+    width: 10px;
+    height: 10px;
+    border: 1.5px solid var(--border-strong);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    flex: none;
+  }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .tiny {
+    font: inherit;
+    font-size: 0.64rem;
+    color: var(--muted);
+    background: none;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 0.08rem 0.35rem;
+    cursor: pointer;
+  }
+
+  .tiny:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+
+  .tiny.danger {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
   }
 
   .ghost,

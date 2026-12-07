@@ -15,6 +15,7 @@ use crate::error::{AppError, AppResult};
 use crate::fs_guard::{self, StageFile};
 use crate::opencode_web::{self, ChatSession, LastReply, OpenCodeWebState};
 use crate::present::{self, PresentBuild, PresentDeck, PresentFull};
+use crate::present_live::{self, PresentChat, PresentLiveState, PresentRunView};
 use crate::preview_server::{self, PlotEntry, PreviewInfo, PreviewServer};
 use crate::provenance::{self, ProvenanceReport};
 use crate::ssh_bridge::{self, JobSubmission};
@@ -378,13 +379,15 @@ pub struct AgentInsert {
     pub insertion: String,
 }
 
-/// Builds the Present deck from `present.qmd`.
-///
-/// The model returns a JSON deck; `present` validates it and writes
-/// `present-master.qmd` plus `present-slides-N.qmd` under `_site/<chapter>/`.
-/// Nothing in the chapter root is touched.
+/// Builds the Present deck from `present.qmd` and streams the run into the
+/// console state. The model returns a JSON deck; `present` validates it and
+/// writes `present-master.qmd` plus `present-slides-N.qmd` under
+/// `_site/<chapter>/`. Nothing in the chapter root is touched.
 #[tauri::command(async)]
-pub fn build_present(chapter_path: String) -> AppResult<PresentBuild> {
+pub async fn build_present(
+    state: State<'_, PresentLiveState>,
+    chapter_path: String,
+) -> AppResult<PresentBuild> {
     let chapter = Path::new(&chapter_path);
     let parameters = serde_json::json!({
         "agent": "opencode",
@@ -398,7 +401,7 @@ pub fn build_present(chapter_path: String) -> AppResult<PresentBuild> {
         decision_log::sign_new(chapter, "decision", "Build the Present deck", &parameters)?;
     let id = decision.id.clone().unwrap_or_default();
 
-    match present::build(chapter, &decision) {
+    match present_live::build(&state, chapter, &decision).await {
         Ok(result) => Ok(result),
         Err(err) => Err(AppError::new(
             err.code,
@@ -419,7 +422,10 @@ pub fn load_present(chapter_path: String) -> AppResult<Option<PresentDeck>> {
 /// Checks `present-master.qmd` with the model, then renders the real
 /// Reveal.js deck with Quarto (`--no-execute`).
 #[tauri::command(async)]
-pub fn render_present_full(chapter_path: String) -> AppResult<PresentFull> {
+pub async fn render_present_full(
+    state: State<'_, PresentLiveState>,
+    chapter_path: String,
+) -> AppResult<PresentFull> {
     let chapter = Path::new(&chapter_path);
     let parameters = serde_json::json!({
         "agent": "opencode",
@@ -437,12 +443,71 @@ pub fn render_present_full(chapter_path: String) -> AppResult<PresentFull> {
     )?;
     let id = decision.id.clone().unwrap_or_default();
 
-    match present::render_full(chapter, &decision) {
+    match present_live::render_full(&state, chapter, &decision).await {
         Ok(result) => Ok(result),
         Err(err) => Err(AppError::new(
             err.code,
             format!(
                 "decision {id} was signed, but the full Present render failed: {}",
+                err.message
+            ),
+        )),
+    }
+}
+
+/// The Present console's polling endpoint: phases, reasoning, tool calls,
+/// chat turns and the live deck.
+#[tauri::command]
+pub fn present_run(
+    state: State<'_, PresentLiveState>,
+    chapter_path: String,
+) -> PresentRunView {
+    state.view(Path::new(&chapter_path))
+}
+
+/// Stops the active Present build, master check or Quarto render.
+#[tauri::command(async)]
+pub async fn cancel_present_run(
+    state: State<'_, PresentLiveState>,
+    chapter_path: String,
+) -> AppResult<bool> {
+    state.cancel(Path::new(&chapter_path)).await
+}
+
+/// Sends a follow-up message to the Present build session. A JSON answer
+/// replaces the deck; a prose answer is a normal chat reply.
+#[tauri::command(async)]
+pub async fn present_chat(
+    state: State<'_, PresentLiveState>,
+    chapter_path: String,
+    message: String,
+) -> AppResult<PresentChat> {
+    let chapter = Path::new(&chapter_path);
+    let text = message.trim().to_string();
+    let parameters = serde_json::json!({
+        "agent": "opencode",
+        "mode": "present-chat",
+        "task": text,
+        "timeout_seconds": 300,
+    })
+    .to_string();
+    let action = format!(
+        "Present chat: {}",
+        text.replace(['\n', '\r'], " ")
+            .chars()
+            .take(120)
+            .collect::<String>()
+    );
+
+    let decision = decision_log::sign_new(chapter, "decision", &action, &parameters)?;
+    let id = decision.id.clone().unwrap_or_default();
+
+    match present_live::chat(&state, chapter, &decision, &text).await {
+        Ok(result) => Ok(result),
+        Err(err) => Err(AppError::new(
+            err.code,
+            format!(
+                "decision {id} was signed, but the Present chat failed: {}",
                 err.message
             ),
         )),

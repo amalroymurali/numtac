@@ -17,3 +17,8 @@ export function describeError(cause: unknown): string {
   if (cause instanceof Error) return cause.message
   return String(cause)
 }
+
+/** The backend error code, when the rejection came from a Tauri command. */
+export function errorCode(cause: unknown): string | null {
+  return isErrorLike(cause) ? (cause.code ?? null) : null
+}

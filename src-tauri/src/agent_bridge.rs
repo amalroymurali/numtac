@@ -788,7 +788,7 @@ fn build_insert_prompt(
 
 /// The brief for a Present deck: the scientist's raw notes plus the chapter
 /// context and the plot inventory. The model returns one JSON object.
-fn build_present_prompt(chapter: &Path) -> AppResult<String> {
+pub(crate) fn build_present_prompt(chapter: &Path) -> AppResult<String> {
     let present = std::fs::read_to_string(chapter.join("present.qmd"))
         .map_err(|err| AppError::new("io", format!("cannot read present.qmd: {err}")))?;
 
@@ -817,7 +817,7 @@ fn build_present_prompt(chapter: &Path) -> AppResult<String> {
 
     prompt.push_str(
         "## What to return\n\n\
-         Return ONE JSON object and nothing else. No code fence, no commentary.\n\n\
+         Read the `numtac-present` skill first. Then return ONE JSON object and nothing else. No code fence, no commentary.\n\n\
          {\n\
            \"title\": \"deck title\",\n\
            \"master\": \"---\\ntitle: ...\\nformat: revealjs\\nembed-resources: true\\n---\\n\\n{{< include present-slides-1.qmd >}}\\n...\",\n\
@@ -842,7 +842,7 @@ fn build_present_prompt(chapter: &Path) -> AppResult<String> {
 }
 
 /// The brief for the Render-Full master check.
-fn build_master_prompt(master: &str, slides: &[(String, String)]) -> String {
+pub(crate) fn build_master_prompt(master: &str, slides: &[(String, String)]) -> String {
     let mut prompt = String::new();
     prompt.push_str("# NumTacStudio presentation master check\n\n");
     prompt.push_str("## Current present-master.qmd\n\n~~~markdown\n");

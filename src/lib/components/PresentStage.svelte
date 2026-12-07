@@ -2,17 +2,22 @@
   import { untrack } from 'svelte'
   import {
     buildPresent,
+    cancelPresentRun,
     loadPresent,
+    presentChat,
+    presentRun,
     renderPresentFull,
     type ChapterEntry,
     type PresentDeck,
     type PresentFullView,
+    type PresentRunView,
   } from '../api'
   import { docs } from '../docs.svelte'
   import { startColumnDrag } from '../drag'
-  import { describeError } from '../errors'
+  import { describeError, errorCode } from '../errors'
   import { study } from '../study.svelte'
   import { ui } from '../ui.svelte'
+  import PresentConsole from './PresentConsole.svelte'
   import PresentPreview from './PresentPreview.svelte'
   import ProseStage from './ProseStage.svelte'
 
@@ -28,10 +33,15 @@
   let fullError = $state<string | null>(null)
   let notice = $state<string | null>(null)
   let pendingBuild = $state(false)
+  let consoleOpen = $state(false)
+  let run = $state<PresentRunView | null>(null)
+  let sending = $state(false)
   let buildSeq = 0
   let loadSeq = 0
   let lastSaveEpoch = -1
   let splitEl = $state<HTMLDivElement>()
+
+  let activeRun = $derived(run?.status === 'running')
 
   let entry = $derived(docs.peek(chapter.id, 'present'))
   let dirty = $derived(entry?.dirty ?? false)
@@ -63,8 +73,33 @@
     lastSaveEpoch = epoch
     if (epoch > 0) {
       untrack(() => {
-        void buildDeck()
+        void buildDeck(false)
       })
+    }
+  })
+
+  // The backend keeps the live run in memory. Poll it while the console is
+  // open or a run is active, so phases, reasoning and tool calls arrive
+  // without a Tauri event channel.
+  $effect(() => {
+    const target = chapter
+    const active = consoleOpen || building || fullBuilding || activeRun
+    if (!active) return
+    let stopped = false
+    const poll = async () => {
+      try {
+        const next = await presentRun(target.path)
+        if (!stopped && chapter.path === target.path) run = next
+      } catch {
+        // Polling is best-effort; the command that started the run reports
+        // the real error.
+      }
+    }
+    void poll()
+    const timer = setInterval(poll, 350)
+    return () => {
+      stopped = true
+      clearInterval(timer)
     }
   })
 
@@ -72,8 +107,10 @@
     const seq = ++loadSeq
     lastSaveEpoch = -1
     loading = true
+    consoleOpen = false
     deck = null
     full = null
+    run = null
     selected = 0
     error = null
     fullError = null
@@ -84,6 +121,7 @@
       deck = next
       full = next?.full ?? null
       selected = 0
+      void refreshRun(target)
     } catch (cause) {
       if (seq !== loadSeq) return
       deck = null
@@ -94,14 +132,29 @@
         loading = false
         if (pendingBuild) {
           pendingBuild = false
-          void buildDeck()
+          void buildDeck(false)
         }
       }
     }
   }
 
-  async function buildDeck(): Promise<void> {
-    if (building || fullBuilding || loading) {
+  async function refreshRun(target: ChapterEntry = chapter): Promise<void> {
+    try {
+      const next = await presentRun(target.path)
+      if (chapter.path === target.path) run = next
+    } catch {
+      // Best-effort: the run view is a convenience, not the source of truth.
+    }
+  }
+
+  function openConsole(): void {
+    consoleOpen = true
+    void refreshRun()
+  }
+
+  async function buildDeck(open = true): Promise<void> {
+    if (open) consoleOpen = true
+    if (building || fullBuilding || loading || activeRun) {
       pendingBuild = true
       return
     }
@@ -123,21 +176,28 @@
       notice = `Deck built: ${count} slide${count === 1 ? '' : 's'}.`
     } catch (cause) {
       if (seq === buildSeq && chapter.path === target.path) {
-        error = describeError(cause)
+        if (errorCode(cause) === 'cancelled') {
+          notice = 'Build cancelled.'
+          error = null
+        } else {
+          error = describeError(cause)
+        }
       }
     } finally {
       if (seq === buildSeq) {
         building = false
+        void refreshRun(target)
         if (pendingBuild) {
           pendingBuild = false
-          void buildDeck()
+          void buildDeck(false)
         }
       }
     }
   }
 
   async function renderFull(): Promise<void> {
-    if (fullBuilding || building || !deck) return
+    consoleOpen = true
+    if (fullBuilding || building || activeRun || !deck) return
 
     const target = chapter
     fullBuilding = true
@@ -165,12 +225,80 @@
         // The render succeeded; a stale list is better than a false error.
       }
     } catch (cause) {
-      if (chapter.path === target.path) fullError = describeError(cause)
+      if (chapter.path === target.path) {
+        if (errorCode(cause) === 'cancelled') {
+          notice = 'Render cancelled.'
+          fullError = null
+        } else {
+          fullError = describeError(cause)
+        }
+      }
     } finally {
       fullBuilding = false
+      void refreshRun(target)
       if (pendingBuild) {
         pendingBuild = false
-        void buildDeck()
+        void buildDeck(false)
+      }
+    }
+  }
+
+  async function cancelRun(): Promise<void> {
+    const target = chapter
+    try {
+      const stopped = await cancelPresentRun(target.path)
+      if (chapter.path !== target.path) return
+      if (stopped) {
+        notice = 'Stopping…'
+        error = null
+        fullError = null
+      }
+    } catch (cause) {
+      if (chapter.path === target.path) error = describeError(cause)
+    } finally {
+      void refreshRun(target)
+      if (pendingBuild) {
+        pendingBuild = false
+        void buildDeck(false)
+      }
+    }
+  }
+
+  async function sendMessage(text: string): Promise<void> {
+    if (sending || building || fullBuilding || activeRun) return
+    const target = chapter
+    sending = true
+    error = null
+    fullError = null
+    notice = null
+
+    try {
+      const result = await presentChat(target.path, text)
+      if (chapter.path !== target.path) return
+      if (result.deck) {
+        deck = result.deck
+        full = result.deck.full
+        selected = 0
+        notice = 'Deck updated from the conversation.'
+      } else {
+        notice = 'Reply received.'
+      }
+      if (result.warning) notice = result.warning
+    } catch (cause) {
+      if (chapter.path === target.path) {
+        if (errorCode(cause) === 'cancelled') {
+          notice = 'Chat cancelled.'
+          error = null
+        } else {
+          error = describeError(cause)
+        }
+      }
+    } finally {
+      sending = false
+      void refreshRun(target)
+      if (pendingBuild) {
+        pendingBuild = false
+        void buildDeck(false)
       }
     }
   }
@@ -243,9 +371,23 @@
       <button
         type="button"
         class="build"
-        disabled={building || loading}
-        onclick={buildDeck}
+        disabled={building || loading || activeRun}
+        onclick={() => void buildDeck()}
       >{building ? 'Building…' : 'Build deck'}</button>
+      <button
+        type="button"
+        class="console"
+        title="Open the live build console"
+        onclick={openConsole}
+      >Console</button>
+      {#if activeRun}
+        <button
+          type="button"
+          class="stop"
+          title="Stop the active run"
+          onclick={() => void cancelRun()}
+        >Stop</button>
+      {/if}
       {#if dirty}<span class="stale">unsaved</span>{/if}
     </footer>
   </aside>
@@ -287,11 +429,28 @@
         {error}
         {fullError}
         {notice}
+        {run}
         onrebuild={() => void buildDeck()}
         onrenderfull={() => void renderFull()}
+        onopenconsole={openConsole}
+        oncancel={() => void cancelRun()}
       />
     </div>
   </div>
+
+  <PresentConsole
+    bind:open={consoleOpen}
+    {chapter}
+    {run}
+    {building}
+    {fullBuilding}
+    {dirty}
+    hasDeck={Boolean(deck)}
+    onbuild={() => void buildDeck()}
+    onrenderfull={() => void renderFull()}
+    oncancel={() => void cancelRun()}
+    onsend={sendMessage}
+  />
 </div>
 
 <style>
@@ -418,6 +577,7 @@
   .side-foot {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 0.35rem;
     padding: 0.4rem;
     border-top: 1px solid var(--border);
@@ -443,6 +603,37 @@
   .build:disabled {
     opacity: 0.45;
     cursor: default;
+  }
+
+  .console,
+  .stop {
+    font: inherit;
+    font-size: 0.66rem;
+    border-radius: 5px;
+    padding: 0.2rem 0.45rem;
+    cursor: pointer;
+  }
+
+  .console {
+    color: var(--muted);
+    background: none;
+    border: 1px solid var(--border-strong);
+  }
+
+  .console:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+
+  .stop {
+    flex: 1 1 100%;
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 10%, var(--panel));
+    border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border));
+  }
+
+  .stop:hover {
+    background: color-mix(in srgb, var(--danger) 18%, var(--panel));
   }
 
   .stale {

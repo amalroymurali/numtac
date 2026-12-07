@@ -19,6 +19,7 @@ pub mod error;
 pub mod fs_guard;
 pub mod opencode_web;
 pub mod present;
+pub mod present_live;
 pub mod preview_server;
 pub mod provenance;
 pub mod signing;
@@ -27,6 +28,7 @@ pub mod ssh_bridge;
 mod commands;
 
 use opencode_web::OpenCodeWebState;
+use present_live::PresentLiveState;
 use preview_server::PreviewServer;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -35,6 +37,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(PreviewServer::default())
         .manage(OpenCodeWebState::default())
+        .manage(PresentLiveState::default())
         .invoke_handler(tauri::generate_handler![
             commands::open_study,
             commands::save_stage_file,
@@ -53,6 +56,9 @@ pub fn run() {
             commands::build_present,
             commands::load_present,
             commands::render_present_full,
+            commands::present_run,
+            commands::cancel_present_run,
+            commands::present_chat,
             commands::add_entry,
             commands::propose_entry,
             commands::draft_entry,

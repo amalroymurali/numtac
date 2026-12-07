@@ -28,10 +28,10 @@ use crate::agent_runner::{read_capped, tool_path};
 use crate::decision_log::Decision;
 use crate::error::{AppError, AppResult};
 
-const MANIFEST_FILE: &str = "present-manifest.json";
-const MASTER_FILE: &str = "present-master.qmd";
-const MASTER_HTML: &str = "present-master.html";
-const SLIDE_PREFIX: &str = "present-slides-";
+pub(crate) const MANIFEST_FILE: &str = "present-manifest.json";
+pub(crate) const MASTER_FILE: &str = "present-master.qmd";
+pub(crate) const MASTER_HTML: &str = "present-master.html";
+pub(crate) const SLIDE_PREFIX: &str = "present-slides-";
 const MAX_SLIDES: usize = 40;
 const MAX_DECK_CHARS: usize = 200_000;
 const MAX_HTML_BYTES: u64 = 64 * 1024 * 1024;
@@ -244,7 +244,7 @@ pub fn render_full(chapter: &Path, decision: &Decision) -> AppResult<PresentFull
 }
 
 /// Parses the model's JSON, validates it and writes the deck.
-fn write_deck(chapter: &Path, raw: &str) -> AppResult<PresentDeck> {
+pub(crate) fn write_deck(chapter: &Path, raw: &str) -> AppResult<PresentDeck> {
     let (title, master, slides) = parse_deck(raw, chapter)?;
     let site = site_dir(chapter)?;
     fs::create_dir_all(&site)
@@ -424,7 +424,7 @@ fn parse_deck(raw: &str, chapter: &Path) -> AppResult<(String, String, Vec<Prese
 /// The model is allowed to write the master, but the app is the last gate:
 /// missing frontmatter, missing `embed-resources`, missing/duplicate includes
 /// or non-slide includes fall back to a deterministic master.
-fn normalise_master(
+pub(crate) fn normalise_master(
     master: &str,
     title: &str,
     files: &[String],
@@ -595,7 +595,7 @@ fn ensure_plots_link(chapter: &Path, site: &Path) -> AppResult<()> {
     })
 }
 
-fn write_manifest_ordered(
+pub(crate) fn write_manifest_ordered(
     site: &Path,
     title: &str,
     slides: &[(String, String)],
@@ -624,6 +624,17 @@ fn write_manifest_ordered(
 }
 
 fn run_quarto(site: &Path, chapter: &Path) -> AppResult<()> {
+    run_quarto_with(site, chapter, &|_| {}, &|| false)
+}
+
+/// Runs Quarto with progress callbacks so the Present console can show the
+/// render phase and stop the child when the user cancels.
+pub(crate) fn run_quarto_with(
+    site: &Path,
+    chapter: &Path,
+    progress: &dyn Fn(&str),
+    cancelled: &dyn Fn() -> bool,
+) -> AppResult<()> {
     let mut command = Command::new("quarto");
     command
         .arg("render")
@@ -643,6 +654,7 @@ fn run_quarto(site: &Path, chapter: &Path) -> AppResult<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
+    progress("Rendering with Quarto…");
     let started = Instant::now();
     let mut child = command.spawn().map_err(|err| {
         AppError::new(
@@ -657,10 +669,17 @@ fn run_quarto(site: &Path, chapter: &Path) -> AppResult<()> {
 
     let timeout = Duration::from_secs(RENDER_TIMEOUT_SECONDS);
     let mut timed_out = false;
+    let mut was_cancelled = false;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) => {
+                if cancelled() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    was_cancelled = true;
+                    break None;
+                }
                 if started.elapsed() > timeout {
                     let _ = child.kill();
                     let _ = child.wait();
@@ -682,6 +701,9 @@ fn run_quarto(site: &Path, chapter: &Path) -> AppResult<()> {
     let (stderr, _) = err_handle.join().unwrap_or_default();
     let code = status.and_then(|status| status.code());
 
+    if was_cancelled {
+        return Err(AppError::new("cancelled", "the render was cancelled"));
+    }
     if timed_out {
         return Err(AppError::new(
             "presentRender",
@@ -734,6 +756,7 @@ fn run_quarto(site: &Path, chapter: &Path) -> AppResult<()> {
     let chapter_name = chapter_name(chapter)?;
     let rewritten = rewrite_plot_paths(&html, &chapter_name);
     atomic_write(&html_path, rewritten.as_bytes())?;
+    progress("Rendered present-master.html");
 
     Ok(())
 }
@@ -748,7 +771,7 @@ fn rewrite_plot_paths(html: &str, chapter: &str) -> String {
         .replace("poster=\"plots/", &format!("poster=\"{prefix}"))
 }
 
-fn site_dir(chapter: &Path) -> AppResult<PathBuf> {
+pub(crate) fn site_dir(chapter: &Path) -> AppResult<PathBuf> {
     let chapter = chapter.canonicalize().map_err(|err| {
         AppError::new(
             "io",
@@ -768,7 +791,7 @@ fn site_dir(chapter: &Path) -> AppResult<PathBuf> {
     Ok(study.join("_site").join(name))
 }
 
-fn present_url(chapter: &Path, file: &str) -> String {
+pub(crate) fn present_url(chapter: &Path, file: &str) -> String {
     let name = chapter
         .file_name()
         .and_then(|name| name.to_str())

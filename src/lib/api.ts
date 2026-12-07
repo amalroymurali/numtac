@@ -262,6 +262,57 @@ export interface PresentFull {
   warning: string | null
 }
 
+/** One row in the Present console's live activity stream. */
+export interface PresentEvent {
+  seq: number
+  atMs: number
+  /** `status`, `phase`, `reasoning`, `text`, `tool` or `error`. */
+  kind: string
+  label: string
+  detail: string
+}
+
+/** One row in the Present console's chat thread. */
+export interface PresentTurn {
+  role: string
+  text: string
+  atMs: number
+  /** `build`, `deck`, `chat`, `error` or `cancel`. */
+  kind: string
+  toolCalls: AgentToolCall[]
+  durationMs: number
+  cost: number | null
+}
+
+/** A snapshot of the live Present run for one chapter. */
+export interface PresentRunView {
+  chapterPath: string
+  /** `idle`, `running`, `done`, `failed` or `cancelled`. */
+  status: string
+  phase: string
+  sessionId: string | null
+  startedAtMs: number
+  elapsedMs: number
+  events: PresentEvent[]
+  reasoning: string
+  text: string
+  toolCalls: AgentToolCall[]
+  turns: PresentTurn[]
+  deck: PresentDeck | null
+  error: string | null
+  warning: string | null
+  canCancel: boolean
+}
+
+export interface PresentChat {
+  decision: Decision
+  run: AgentRun
+  /** The model's prose answer. When `deck` is set this is the JSON deck. */
+  reply: string
+  deck: PresentDeck | null
+  warning: string | null
+}
+
 /** Builds present-master.qmd + present-slides-N.qmd from present.qmd. */
 export async function buildPresent(chapterPath: string): Promise<PresentBuild> {
   return invoke<PresentBuild>('build_present', { chapterPath })
@@ -275,6 +326,24 @@ export async function loadPresent(chapterPath: string): Promise<PresentDeck | nu
 /** Checks the master with the model and renders the real Reveal.js deck. */
 export async function renderPresentFull(chapterPath: string): Promise<PresentFull> {
   return invoke<PresentFull>('render_present_full', { chapterPath })
+}
+
+/** Reads the live Present console state (poll while a run is active). */
+export async function presentRun(chapterPath: string): Promise<PresentRunView> {
+  return invoke<PresentRunView>('present_run', { chapterPath })
+}
+
+/** Stops the active Present build, master check or Quarto render. */
+export async function cancelPresentRun(chapterPath: string): Promise<boolean> {
+  return invoke<boolean>('cancel_present_run', { chapterPath })
+}
+
+/** Sends a follow-up message to the Present build session. */
+export async function presentChat(
+  chapterPath: string,
+  message: string,
+): Promise<PresentChat> {
+  return invoke<PresentChat>('present_chat', { chapterPath, message })
 }
 
 export interface ChatTurn {

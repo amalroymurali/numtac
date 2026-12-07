@@ -100,7 +100,8 @@
       mode === 'draft' ||
       mode === 'present' ||
       mode === 'present-master' ||
-      mode === 'present-full'
+      mode === 'present-full' ||
+      mode === 'present-chat'
     ) {
       return false
     }

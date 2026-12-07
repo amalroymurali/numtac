@@ -146,6 +146,35 @@ assigns the slide file names, rejects executable code chunks and writes the
 files atomically. The **Build deck / Rebuild** button runs the same build
 explicitly.
 
+### Build console
+
+**Build deck**, **Rebuild**, **Render-Full** and the **Console** button open a
+modal that shows the run as it happens:
+
+- **Activity** — phases (`Reading present.qmd`, `Calling skill`, `Rendering
+  with Quarto`), every tool call with its input and output, and errors. The log
+  stays at the bottom unless you scroll up.
+- **Thinking** — the model's reasoning deltas, streamed live. It is collapsed
+  with the **Thinking** toggle and can be reopened after the run.
+- **Output** — the raw model text (the deck JSON or the corrected master),
+  collapsed by default because it is large.
+- **Stop** — interrupts the OpenCode session (or kills the Quarto child) and
+  marks the run cancelled. The signed decision and the failure are still
+  appended to `decisions.qmd`.
+- **Ask or refine** — sends a follow-up to the same OpenCode session. If the
+  answer is a JSON deck it replaces the generated slides and the preview
+  refreshes; if it is prose it appears in the conversation. Each turn is a
+  signed `mode: "present-chat"` decision and is logged, but it never joins the
+  Decisions execute queue.
+
+The console is backed by the OpenCode session API, not the CLI: the app
+creates a read-only session at the chapter directory (`plan` agent, edits /
+writes / shell / the global `shell_run` MCP tool denied), subscribes to
+`/api/event` before sending the prompt, and polls the in-memory run state. A
+save-triggered rebuild does not open the modal; the preview's run strip shows
+its phase and a **Stop** button instead. The session is archived, so it does
+not clutter the OpenCode session list, and it survives while the app is open.
+
 **Render-Full** asks the model to check `present-master.qmd` (it may reorder
 slides or add title/section slides), then runs:
 
