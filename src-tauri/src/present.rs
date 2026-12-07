@@ -252,13 +252,13 @@ fn write_deck(chapter: &Path, raw: &str) -> AppResult<PresentDeck> {
     ensure_plots_link(chapter, &site)?;
 
     let files: Vec<String> = slides.iter().map(|slide| slide.file.clone()).collect();
-    clean_old_slides(&site, &files)?;
-    let _ = fs::remove_file(site.join(MASTER_HTML));
 
-    atomic_write(&site.join(MASTER_FILE), master.as_bytes())?;
+    // Write the new files first, then the manifest, then remove the old
+    // slides. A failure before the manifest leaves the previous deck loadable.
     for slide in &slides {
         atomic_write(&site.join(&slide.file), slide.qmd.as_bytes())?;
     }
+    atomic_write(&site.join(MASTER_FILE), master.as_bytes())?;
 
     let built_at_ms = now_ms();
     let manifest = Manifest {
@@ -277,6 +277,10 @@ fn write_deck(chapter: &Path, raw: &str) -> AppResult<PresentDeck> {
     let json = serde_json::to_vec_pretty(&manifest)
         .map_err(|err| AppError::new("io", format!("cannot encode the present manifest: {err}")))?;
     atomic_write(&site.join(MANIFEST_FILE), &json)?;
+
+    // The deck is now complete; remove files that belonged to the old deck.
+    clean_old_slides(&site, &files)?;
+    let _ = fs::remove_file(site.join(MASTER_HTML));
 
     Ok(PresentDeck {
         title,

@@ -30,6 +30,11 @@ a chapter root must hold real files and real folders.
 - nothing else is part of the model. Hidden entries (`.DS_Store`, `.git`) are
   skipped; other stray files are reported as non-fatal warnings in the status bar.
 
+`_site/<chapter>/` also holds the generated Present deck
+(`present-master.qmd`, `present-slides-N.qmd`, `present-manifest.json`,
+`present-master.html`). Those are derived files; the chapter's `present.qmd`
+remains the source and the chapter root stays closed.
+
 ## Violation kinds
 
 | Kind | Meaning |
