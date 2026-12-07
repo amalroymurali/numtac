@@ -369,6 +369,10 @@ struct Api {
     base: String,
     password: String,
     client: reqwest::Client,
+    /// The SSE stream is long-lived: a total request timeout would kill it
+    /// after 30 s, before a slow model finishes. The run's own deadline and
+    /// the per-chunk timeout in `read_events` bound it instead.
+    events: reqwest::Client,
 }
 
 impl Api {
@@ -380,10 +384,20 @@ impl Api {
             .map_err(|err| {
                 AppError::new("presentApi", format!("cannot build the HTTP client: {err}"))
             })?;
+        let events = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .map_err(|err| {
+                AppError::new(
+                    "presentApi",
+                    format!("cannot build the event client: {err}"),
+                )
+            })?;
         Ok(Self {
             base,
             password,
             client,
+            events,
         })
     }
 
@@ -513,10 +527,15 @@ impl Api {
     }
 
     async fn events(&self) -> AppResult<reqwest::Response> {
-        let response = self
-            .request(reqwest::Method::GET, "/api/event")
-            .send()
+        let request = self
+            .events
+            .get(format!("{}/api/event", self.base))
+            .basic_auth("opencode", Some(&self.password));
+        let response = tokio::time::timeout(Duration::from_secs(15), request.send())
             .await
+            .map_err(|_| {
+                AppError::new("presentApi", "timed out subscribing to the event stream")
+            })?
             .map_err(|err| {
                 AppError::new("presentApi", format!("cannot subscribe to events: {err}"))
             })?;
@@ -1187,10 +1206,25 @@ async fn read_events(
                     handle_sse_line(line.trim_end(), &session_id, &run);
                 }
             }
-            Ok(Ok(None)) => return,
+            Ok(Ok(None)) => {
+                if let Ok(mut guard) = run.lock() {
+                    if guard.terminal.is_none() {
+                        guard.terminal = Some(Terminal::Failed(
+                            "the event stream closed before the run finished".to_string(),
+                        ));
+                        guard.push("error", "Event stream closed", "");
+                    }
+                }
+                return;
+            }
             Ok(Err(err)) => {
                 if let Ok(mut guard) = run.lock() {
                     guard.push("error", "Event stream stopped", err.to_string());
+                    if guard.terminal.is_none() {
+                        guard.terminal = Some(Terminal::Failed(format!(
+                            "the event stream stopped: {err}"
+                        )));
+                    }
                 }
                 return;
             }

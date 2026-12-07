@@ -7,6 +7,13 @@
 //!
 //! `cancels_a_live_present_build` interrupts the session after two seconds; it
 //! is the end-to-end check for the Stop button.
+//!
+//! `builds_a_slow_real_chapter_without_cutting_the_stream` copies a real study
+//! chapter to a temp directory. Point `NUMTAC_PRESENT_STUDY` at the study root
+//! to run it; it is the regression test for the long-lived SSE stream:
+//!
+//!   NUMTAC_PRESENT_STUDY=/path/to/study \
+//!     cargo test --test present_live builds_a_slow_real_chapter -- --ignored --nocapture
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -50,6 +57,141 @@ fn decision(chapter: &Path, task: &str) -> decision_log::Decision {
     })
     .to_string();
     decision_log::sign_new(chapter, "decision", task, &parameters).unwrap()
+}
+
+fn make_chapter_at(study: &Path, name: &str, title: &str, bullets: &[&str]) {
+    let chapter = study.join(name);
+    for folder in ["code", "data", "plots"] {
+        std::fs::create_dir_all(chapter.join(folder)).unwrap();
+    }
+    for file in [
+        "instruct.qmd",
+        "decisions.qmd",
+        "scratchpad.qmd",
+        "results.qmd",
+        "draft.qmd",
+        "publish.qmd",
+        "dashboard.html",
+    ] {
+        std::fs::write(chapter.join(file), "").unwrap();
+    }
+    std::fs::write(chapter.join("instruct.qmd"), format!("# {title}\n")).unwrap();
+    let mut present = format!("# {title}\n\n");
+    for bullet in bullets {
+        present.push_str(&format!("- {bullet}\n"));
+    }
+    std::fs::write(chapter.join("present.qmd"), present).unwrap();
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
+}
+
+/// Reproduces a real, slow chapter (the COLIBRI chapter02 is ~41 kB of
+/// instruct.qmd and takes longer than 30 s). Set `NUMTAC_PRESENT_STUDY` to the
+/// study root; the chapter is copied to a temp study so the original is never
+/// touched.
+#[tokio::test]
+#[ignore = "calls the real OpenCode service and a real model"]
+async fn builds_a_slow_real_chapter_without_cutting_the_stream() {
+    let Ok(source) = std::env::var("NUMTAC_PRESENT_STUDY") else {
+        return;
+    };
+    let source = PathBuf::from(source);
+    let source_chapter = source.join("chapter02");
+    if !source_chapter.is_dir() {
+        eprintln!("skipping: {} is not a chapter02 directory", source_chapter.display());
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let study = dir.path();
+    make_chapter_at(study, "chapter-01", "Chapter One", &["alpha", "beta"]);
+    let chapter = study.join("chapter02");
+    copy_dir(&source_chapter, &chapter);
+
+    let decision = decision(&chapter, "Build the Present deck");
+    let state = PresentLiveState::default();
+    let started = std::time::Instant::now();
+    let build = present_live::build(&state, &chapter, &decision)
+        .await
+        .expect("the slow live build failed");
+    let elapsed = started.elapsed();
+
+    let master = study.join("_site/chapter02/present-master.qmd");
+    assert!(master.is_file(), "present-master.qmd was not written");
+    let deck = build
+        .deck
+        .slides
+        .iter()
+        .map(|slide| slide.qmd.clone())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        deck.contains("PPrime") || deck.contains("case_arm") || deck.contains("case_flr"),
+        "the deck does not look like the requested chapter"
+    );
+    println!(
+        "slow build: {} slides in {:.1}s; session {:?}",
+        build.deck.slides.len(),
+        elapsed.as_secs_f64(),
+        state.view(&chapter).session_id
+    );
+}
+
+#[tokio::test]
+#[ignore = "calls the real OpenCode service and a real model"]
+async fn builds_the_requested_chapter_not_a_sibling() {
+    let dir = tempfile::tempdir().unwrap();
+    let study = dir.path();
+    make_chapter_at(
+        study,
+        "chapter-01",
+        "Chapter One",
+        &["alpha", "beta", "gamma"],
+    );
+    make_chapter_at(
+        study,
+        "chapter-02",
+        "Chapter Two",
+        &["delta", "epsilon", "zeta"],
+    );
+
+    let chapter = study.join("chapter-02");
+    let decision = decision(&chapter, "Build the Present deck");
+    let state = PresentLiveState::default();
+    let build = present_live::build(&state, &chapter, &decision)
+        .await
+        .expect("the live build failed");
+
+    let deck = build
+        .deck
+        .slides
+        .iter()
+        .map(|slide| slide.qmd.clone())
+        .collect::<Vec<_>>()
+        .join("\n");
+    println!("--- chapter-02 deck ---\n{deck}\n---");
+    assert!(
+        deck.to_lowercase().contains("chapter two")
+            || deck.contains("delta")
+            || deck.contains("epsilon")
+            || deck.contains("zeta"),
+        "the model built a sibling chapter instead of chapter-02"
+    );
+    assert!(
+        !deck.contains("alpha") && !deck.contains("beta") && !deck.contains("gamma"),
+        "chapter-01 content leaked into the chapter-02 deck"
+    );
 }
 
 #[tokio::test]
