@@ -236,7 +236,8 @@ impl Run {
         self.status = status.to_string();
         self.phase = phase.to_string();
         self.ended_at_ms = Some(now_ms());
-        self.cancel_requested = false;
+        // Keep `cancel_requested` set: a Quarto child may still be polling it
+        // during the grace period. The next `begin` resets it.
     }
 }
 

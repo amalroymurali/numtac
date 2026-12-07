@@ -249,6 +249,7 @@
       const stopped = await cancelPresentRun(target.path)
       if (chapter.path !== target.path) return
       if (stopped) {
+        pendingBuild = false
         notice = 'Stopping…'
         error = null
         fullError = null
