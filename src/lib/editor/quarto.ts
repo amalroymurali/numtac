@@ -105,13 +105,13 @@ export const quartoDecorations = ViewPlugin.fromClass(
 export const studioTheme = EditorView.theme({
   '&': {
     height: '100%',
-    backgroundColor: 'transparent',
-    color: 'var(--text)',
+    backgroundColor: 'var(--cm-bg)',
+    color: 'var(--cm-text)',
     fontSize: 'var(--doc-font)',
   },
   '.cm-scroller': {
-    fontFamily: 'var(--mono)',
-    lineHeight: '1.65',
+    fontFamily: 'var(--cm-font)',
+    lineHeight: 'var(--cm-line-height)',
   },
   '.cm-content': {
     padding: '0.85rem 0',
@@ -122,11 +122,11 @@ export const studioTheme = EditorView.theme({
   '.cm-gutters': {
     backgroundColor: 'transparent',
     border: 'none',
-    color: 'var(--muted)',
+    color: 'var(--cm-muted)',
     fontSize: '11px',
   },
   '.cm-activeLine': {
-    backgroundColor: 'var(--hover)',
+    backgroundColor: 'var(--cm-active-line)',
   },
   '.cm-activeLineGutter': {
     backgroundColor: 'transparent',
@@ -135,31 +135,31 @@ export const studioTheme = EditorView.theme({
     outline: 'none',
   },
   '.cm-selectionBackground, .cm-content ::selection': {
-    backgroundColor: 'var(--selected)',
+    backgroundColor: 'var(--cm-selection)',
   },
   // CodeMirror's base theme ships a light lavender with higher specificity.
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground': {
-    backgroundColor: 'var(--selected)',
+    backgroundColor: 'var(--cm-selection)',
   },
   '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground.cm-selectionBackground':
     {
-      backgroundColor: 'var(--selected)',
+      backgroundColor: 'var(--cm-selection)',
     },
   '.cm-qmd-frontmatter': {
-    color: 'var(--muted)',
+    color: 'var(--cm-muted)',
     fontStyle: 'italic',
   },
   '.cm-qmd-shortcode': {
-    color: 'var(--accent-2)',
+    color: 'var(--cm-accent-2)',
   },
   '.cm-qmd-chunk-option': {
-    color: 'var(--warn)',
+    color: 'var(--cm-warn)',
   },
   '.cm-qmd-callout': {
-    color: 'var(--accent)',
+    color: 'var(--cm-accent)',
     fontWeight: '600',
   },
   '.cm-qmd-math': {
-    color: 'var(--accent-2)',
+    color: 'var(--cm-accent-2)',
   },
 })

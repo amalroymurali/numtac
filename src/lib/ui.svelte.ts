@@ -11,6 +11,16 @@ const EDITOR_WIDTH_KEY = 'numtac.editorWidth'
 const EDITOR_FULL_KEY = 'numtac.editorFull'
 const PREVIEW_WIDTH_KEY = 'numtac.previewWidth'
 const PREVIEW_FULL_KEY = 'numtac.previewFull'
+const EDITOR_FONT_KEY = 'numtac.editorFont'
+const EDITOR_LINE_HEIGHT_KEY = 'numtac.editorLineHeight'
+const CURSOR_STYLE_KEY = 'numtac.cursorStyle'
+const CURSOR_COLOR_KEY = 'numtac.cursorColor'
+const CURSOR_BLINK_KEY = 'numtac.cursorBlink'
+const SELECTION_COLOR_KEY = 'numtac.selectionColor'
+const EDITOR_PALETTE_KEY = 'numtac.editorPalette'
+const LINE_NUMBERS_KEY = 'numtac.editorLineNumbers'
+const ACTIVE_LINE_KEY = 'numtac.editorActiveLine'
+const WORD_WRAP_KEY = 'numtac.editorWordWrap'
 
 export const FONT_MIN = 10
 export const FONT_MAX = 22
@@ -31,6 +41,143 @@ export const EDITOR_WIDTH_DEFAULT = 44
 export const PREVIEW_WIDTH_DEFAULT = 46
 export const WIDTH_MIN = 30
 export const WIDTH_MAX = 80
+
+export const LINE_HEIGHT_MIN = 1.2
+export const LINE_HEIGHT_MAX = 2.1
+export const LINE_HEIGHT_DEFAULT = 1.65
+export const EDITOR_FONT_DEFAULT = 'system'
+export const CURSOR_DEFAULT: CursorStyle = 'line'
+export const PALETTE_DEFAULT: EditorPaletteId = 'studio'
+
+export type CursorStyle = 'line' | 'block' | 'underline'
+export type EditorPaletteId = 'studio' | 'light' | 'dark' | 'sepia' | 'nord'
+
+export interface EditorPalette {
+  id: EditorPaletteId
+  label: string
+  bg: string
+  text: string
+  muted: string
+  accent: string
+  accent2: string
+  warn: string
+  selection: string
+  cursor: string
+  activeLine: string
+  codeBg: string
+  border: string
+}
+
+/** Editor colour palettes. `studio` follows the app's light/dark theme. */
+export const EDITOR_PALETTES: EditorPalette[] = [
+  {
+    id: 'studio',
+    label: 'Studio (app)',
+    bg: 'var(--bg)',
+    text: 'var(--text)',
+    muted: 'var(--muted)',
+    accent: 'var(--accent)',
+    accent2: 'var(--accent-2)',
+    warn: 'var(--warn)',
+    selection: 'var(--selected)',
+    cursor: 'var(--accent)',
+    activeLine: 'var(--hover)',
+    codeBg: 'var(--code-bg)',
+    border: 'var(--border-strong)',
+  },
+  {
+    id: 'light',
+    label: 'Light',
+    bg: '#ffffff',
+    text: '#1f2328',
+    muted: '#6b7280',
+    accent: '#2563eb',
+    accent2: '#0f766e',
+    warn: '#b45309',
+    selection: 'rgba(37, 99, 235, 0.22)',
+    cursor: '#1f2328',
+    activeLine: 'rgba(0, 0, 0, 0.035)',
+    codeBg: 'rgba(0, 0, 0, 0.05)',
+    border: 'rgba(0, 0, 0, 0.18)',
+  },
+  {
+    id: 'dark',
+    label: 'Dark',
+    bg: '#16181d',
+    text: '#e6e8ec',
+    muted: '#9aa0aa',
+    accent: '#7aa2ff',
+    accent2: '#4fd1c5',
+    warn: '#e0a63c',
+    selection: 'rgba(122, 162, 255, 0.3)',
+    cursor: '#e6e8ec',
+    activeLine: 'rgba(255, 255, 255, 0.06)',
+    codeBg: 'rgba(255, 255, 255, 0.08)',
+    border: 'rgba(255, 255, 255, 0.2)',
+  },
+  {
+    id: 'sepia',
+    label: 'Sepia',
+    bg: '#f6efe3',
+    text: '#3b3226',
+    muted: '#7a6a55',
+    accent: '#8a5a2b',
+    accent2: '#2f6f5e',
+    warn: '#9a6a1f',
+    selection: 'rgba(138, 90, 43, 0.22)',
+    cursor: '#3b3226',
+    activeLine: 'rgba(59, 50, 38, 0.06)',
+    codeBg: 'rgba(59, 50, 38, 0.07)',
+    border: 'rgba(59, 50, 38, 0.2)',
+  },
+  {
+    id: 'nord',
+    label: 'Nord',
+    bg: '#2e3440',
+    text: '#d8dee9',
+    muted: '#8f9aab',
+    accent: '#88c0d0',
+    accent2: '#a3be8c',
+    warn: '#ebcb8b',
+    selection: 'rgba(136, 192, 208, 0.28)',
+    cursor: '#d8dee9',
+    activeLine: 'rgba(216, 222, 233, 0.07)',
+    codeBg: 'rgba(216, 222, 233, 0.08)',
+    border: 'rgba(216, 222, 233, 0.2)',
+  },
+]
+
+export const EDITOR_FONTS = [
+  {
+    id: 'system',
+    label: 'System mono',
+    stack: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace',
+  },
+  {
+    id: 'sfmono',
+    label: 'SF Mono',
+    stack: '"SF Mono", ui-monospace, Menlo, monospace',
+  },
+  { id: 'menlo', label: 'Menlo', stack: 'Menlo, "SF Mono", monospace' },
+  {
+    id: 'courier',
+    label: 'Courier',
+    stack: '"Courier New", Courier, monospace',
+  },
+] as const
+
+export const CURSOR_STYLES: { id: CursorStyle; label: string }[] = [
+  { id: 'line', label: 'Line' },
+  { id: 'block', label: 'Block' },
+  { id: 'underline', label: 'Underline' },
+]
+
+function editorFontStack(id: string): string {
+  return (
+    EDITOR_FONTS.find((font) => font.id === id)?.stack ??
+    EDITOR_FONTS[0].stack
+  )
+}
 
 function read(key: string, fallback: number, min: number, max: number): number {
   try {
@@ -60,6 +207,36 @@ function readFlag(key: string, fallback: boolean): boolean {
   }
 }
 
+function readString(key: string, fallback: string): string {
+  try {
+    return localStorage.getItem(key) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+
+function readChoice<T extends string>(
+  key: string,
+  fallback: T,
+  allowed: readonly T[],
+): T {
+  const raw = readString(key, fallback)
+  return (allowed as readonly string[]).includes(raw) ? (raw as T) : fallback
+}
+
+function readColor(key: string): string {
+  const raw = readString(key, '')
+  return /^#[0-9a-f]{6}$/i.test(raw) ? raw : ''
+}
+
+function writeString(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // A webview with storage disabled simply forgets the preference.
+  }
+}
+
 function clampWidth(value: number): number {
   return Math.round(Math.min(WIDTH_MAX, Math.max(WIDTH_MIN, value)))
 }
@@ -85,6 +262,20 @@ class UiStore {
   /** Preview text column in rem; ignored when `previewFull` is set. */
   previewWidth = $state(PREVIEW_WIDTH_DEFAULT)
   previewFull = $state(false)
+  /** Monospace family for the source editor. */
+  editorFont = $state(EDITOR_FONT_DEFAULT)
+  /** Source-editor line height, unitless. */
+  editorLineHeight = $state(LINE_HEIGHT_DEFAULT)
+  cursorStyle = $state<CursorStyle>(CURSOR_DEFAULT)
+  /** `''` follows the palette. */
+  cursorColor = $state('')
+  cursorBlink = $state(true)
+  /** `''` follows the palette. */
+  selectionColor = $state('')
+  editorPalette = $state<EditorPaletteId>(PALETTE_DEFAULT)
+  lineNumbers = $state(true)
+  activeLine = $state(true)
+  wordWrap = $state(true)
 
   constructor() {
     this.fontSize = read(FONT_KEY, FONT_DEFAULT, FONT_MIN, FONT_MAX)
@@ -103,8 +294,36 @@ class UiStore {
     this.editorFull = readFlag(EDITOR_FULL_KEY, false)
     this.previewWidth = read(PREVIEW_WIDTH_KEY, PREVIEW_WIDTH_DEFAULT, WIDTH_MIN, WIDTH_MAX)
     this.previewFull = readFlag(PREVIEW_FULL_KEY, false)
+    this.editorFont = readChoice(
+      EDITOR_FONT_KEY,
+      EDITOR_FONT_DEFAULT,
+      EDITOR_FONTS.map((font) => font.id),
+    )
+    this.editorLineHeight = read(
+      EDITOR_LINE_HEIGHT_KEY,
+      LINE_HEIGHT_DEFAULT,
+      LINE_HEIGHT_MIN,
+      LINE_HEIGHT_MAX,
+    )
+    this.cursorStyle = readChoice(
+      CURSOR_STYLE_KEY,
+      CURSOR_DEFAULT,
+      CURSOR_STYLES.map((style) => style.id),
+    )
+    this.cursorColor = readColor(CURSOR_COLOR_KEY)
+    this.cursorBlink = readFlag(CURSOR_BLINK_KEY, true)
+    this.selectionColor = readColor(SELECTION_COLOR_KEY)
+    this.editorPalette = readChoice(
+      EDITOR_PALETTE_KEY,
+      PALETTE_DEFAULT,
+      EDITOR_PALETTES.map((palette) => palette.id),
+    )
+    this.lineNumbers = readFlag(LINE_NUMBERS_KEY, true)
+    this.activeLine = readFlag(ACTIVE_LINE_KEY, true)
+    this.wordWrap = readFlag(WORD_WRAP_KEY, true)
     this.applyFont()
     this.applyWidths()
+    this.applyEditor()
   }
 
   setFontSize(value: number): void {
@@ -183,12 +402,95 @@ class UiStore {
     this.applyWidths()
   }
 
+  setEditorFont(value: string): void {
+    this.editorFont = EDITOR_FONTS.some((font) => font.id === value)
+      ? value
+      : EDITOR_FONT_DEFAULT
+    writeString(EDITOR_FONT_KEY, this.editorFont)
+    this.applyEditor()
+  }
+
+  setEditorLineHeight(value: number): void {
+    this.editorLineHeight = Math.round(
+      Math.min(LINE_HEIGHT_MAX, Math.max(LINE_HEIGHT_MIN, value)) * 100,
+    ) / 100
+    write(EDITOR_LINE_HEIGHT_KEY, this.editorLineHeight)
+    this.applyEditor()
+  }
+
+  setCursorStyle(value: CursorStyle): void {
+    this.cursorStyle = value
+    writeString(CURSOR_STYLE_KEY, value)
+    this.applyEditor()
+  }
+
+  setCursorColor(value: string): void {
+    this.cursorColor = /^#[0-9a-f]{6}$/i.test(value) ? value : ''
+    writeString(CURSOR_COLOR_KEY, this.cursorColor)
+    this.applyEditor()
+  }
+
+  setCursorBlink(value: boolean): void {
+    this.cursorBlink = value
+    write(CURSOR_BLINK_KEY, value)
+    this.applyEditor()
+  }
+
+  setSelectionColor(value: string): void {
+    this.selectionColor = /^#[0-9a-f]{6}$/i.test(value) ? value : ''
+    writeString(SELECTION_COLOR_KEY, this.selectionColor)
+    this.applyEditor()
+  }
+
+  setEditorPalette(value: EditorPaletteId): void {
+    this.editorPalette = EDITOR_PALETTES.some((palette) => palette.id === value)
+      ? value
+      : PALETTE_DEFAULT
+    writeString(EDITOR_PALETTE_KEY, this.editorPalette)
+    this.applyEditor()
+  }
+
+  setLineNumbers(value: boolean): void {
+    this.lineNumbers = value
+    write(LINE_NUMBERS_KEY, value)
+  }
+
+  setActiveLine(value: boolean): void {
+    this.activeLine = value
+    write(ACTIVE_LINE_KEY, value)
+    this.applyEditor()
+  }
+
+  setWordWrap(value: boolean): void {
+    this.wordWrap = value
+    write(WORD_WRAP_KEY, value)
+  }
+
+  resetEditor(): void {
+    this.setEditorFont(EDITOR_FONT_DEFAULT)
+    this.setEditorLineHeight(LINE_HEIGHT_DEFAULT)
+    this.setCursorStyle(CURSOR_DEFAULT)
+    this.setCursorColor('')
+    this.setCursorBlink(true)
+    this.setSelectionColor('')
+    this.setEditorPalette(PALETTE_DEFAULT)
+    this.setLineNumbers(true)
+    this.setActiveLine(true)
+    this.setWordWrap(true)
+  }
+
   resetText(): void {
     this.setFontSize(FONT_DEFAULT)
     this.setEditorWidth(EDITOR_WIDTH_DEFAULT)
     this.setEditorFull(false)
     this.setPreviewWidth(PREVIEW_WIDTH_DEFAULT)
     this.setPreviewFull(false)
+  }
+
+  resetPreferences(): void {
+    this.resetText()
+    this.resetEditor()
+    this.resetLayout()
   }
 
   resetLayout(): void {
@@ -218,6 +520,32 @@ class UiStore {
 
   toggleSidebar(): void {
     this.setSidebarOpen(!this.sidebarOpen)
+  }
+
+  private applyEditor(): void {
+    const root = document.documentElement
+    const palette =
+      EDITOR_PALETTES.find((entry) => entry.id === this.editorPalette) ??
+      EDITOR_PALETTES[0]
+    root.style.setProperty('--cm-bg', palette.bg)
+    root.style.setProperty('--cm-text', palette.text)
+    root.style.setProperty('--cm-muted', palette.muted)
+    root.style.setProperty('--cm-accent', palette.accent)
+    root.style.setProperty('--cm-accent-2', palette.accent2)
+    root.style.setProperty('--cm-warn', palette.warn)
+    root.style.setProperty(
+      '--cm-selection',
+      this.selectionColor || palette.selection,
+    )
+    root.style.setProperty('--cm-cursor', this.cursorColor || palette.cursor)
+    root.style.setProperty(
+      '--cm-active-line',
+      this.activeLine ? palette.activeLine : 'transparent',
+    )
+    root.style.setProperty('--cm-code-bg', palette.codeBg)
+    root.style.setProperty('--cm-border', palette.border)
+    root.style.setProperty('--cm-font', editorFontStack(this.editorFont))
+    root.style.setProperty('--cm-line-height', String(this.editorLineHeight))
   }
 
   private applyFont(): void {

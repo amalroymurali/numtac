@@ -20,6 +20,7 @@
     livePreviewTheme,
   } from '../editor/livePreview'
   import { quartoDecorations, studioTheme } from '../editor/quarto'
+  import { ui } from '../ui.svelte'
 
   let {
     text,
@@ -53,6 +54,7 @@
   let appliedKey = ''
   let appliedRevision = -1
   const readOnly = new Compartment()
+  const wrap = new Compartment()
 
   $effect(() => {
     editorBridge.setHandler(onChange)
@@ -112,7 +114,7 @@
           },
         },
       ]),
-      EditorView.lineWrapping,
+      wrap.of(ui.wordWrap ? EditorView.lineWrapping : []),
       EditorView.updateListener.of((update) => {
         if (update.docChanged) editorBridge.notify(update.state.doc.toString())
         if (update.docChanged || update.selectionSet) {
@@ -252,12 +254,23 @@
     view.scrollDOM.scrollTop = editorCache.scrollTop(key)
     onSelection?.(view.state.selection.main.head)
   })
+
+  // Word wrap is the one editor preference CodeMirror cannot express in CSS.
+  $effect(() => {
+    const on = ui.wordWrap
+    view?.dispatch({
+      effects: wrap.reconfigure(on ? EditorView.lineWrapping : []),
+    })
+  })
 </script>
 
 <div
   class="editor-host"
   class:live={mode === 'live'}
   class:source={mode === 'source'}
+  data-cursor={ui.cursorStyle}
+  data-blink={ui.cursorBlink ? 'on' : 'off'}
+  data-gutters={ui.lineNumbers ? 'on' : 'off'}
   bind:this={host}
 ></div>
 
@@ -266,6 +279,7 @@
     height: 100%;
     min-height: 0;
     overflow: hidden;
+    background: var(--cm-bg);
   }
 
   .editor-host :global(.cm-editor) {
@@ -273,7 +287,37 @@
   }
 
   .editor-host.live {
-    background: var(--bg);
+    background: var(--cm-bg);
+  }
+
+  .editor-host :global(.cm-cursor) {
+    border-left-color: var(--cm-cursor);
+    border-left-width: 2px;
+    margin-left: -1px;
+  }
+
+  .editor-host[data-cursor='block'] :global(.cm-cursor) {
+    border-left: none;
+    width: 0.62em;
+    margin-left: 0;
+    background: var(--cm-cursor);
+    opacity: 0.55;
+  }
+
+  .editor-host[data-cursor='underline'] :global(.cm-cursor) {
+    border-left: none;
+    border-bottom: 2px solid var(--cm-cursor);
+    width: 0.62em;
+    margin-left: 0;
+  }
+
+  .editor-host[data-blink='off']
+    :global(.cm-editor.cm-focused > .cm-scroller > .cm-cursorLayer) {
+    animation: none;
+  }
+
+  .editor-host[data-gutters='off'] :global(.cm-gutters) {
+    display: none;
   }
 
   /* The source editor's text column, gutters included, is centred at the

@@ -110,23 +110,36 @@ numtacstudio/
 └── tools/make_icon.py         # regenerates assets/icon-source.png
 ```
 
-## Settings, layout and text size
+## Preferences, editor and layout
 
-The **⚙ Settings** button in the titlebar opens the preferences:
+The **⚙ Preferences** button in the titlebar opens one dialog with every
+setting:
 
-- **Text → Size** — document text size for both editors and both previews
-  (10–22 px). The **A− / 14 / A+** stepper is a shortcut for the same value;
-  click the number to reset it.
-- **Text → Editor width** — the editor's text column, 30–80 rem or **Full
-  width**. The source editor centres the column with its line numbers; the live
-  editor centres the prose.
-- **Text → Preview width** — the same choice for the rendered preview.
-- **Layout → Chapter list / Editor-preview** — the two dividers can also be
-  dragged directly. Double-click a divider to reset it, or focus it and use
-  ← / →.
+- **Document → Text size** — document text size for both editors and both
+  previews (10–22 px). The **A− / 14 / A+** stepper is a shortcut for the same
+  value; click the number to reset it.
+- **Document → Editor width / Preview width** — each text column, 30–80 rem or
+  **Full width**. The source editor centres the column with its line numbers;
+  the live editor centres the prose.
+- **Editor → Source font** — System mono, SF Mono, Menlo or Courier for the
+  source editor (the live editor stays in the prose font).
+- **Editor → Line height** — 1.20–2.10 for both editor modes.
+- **Editor → Palette** — Studio (follows the app's light/dark theme), Light,
+  Dark, Sepia or Nord. The palette drives the editor background, text, muted
+  text, accents, selection, active line and code colours.
+- **Editor → Cursor** — Line, Block or Underline; **Cursor colour** and
+  **Selection** can override the palette (with **Follow palette** to return);
+  **Blink the cursor** toggles the animation.
+- **Editor → Line numbers / active line / wrap long lines** — the three
+  structural toggles; word wrap reconfigures CodeMirror live.
+- **Layout → Chapter list / Editor-preview / Outline** — the dividers can also
+  be dragged directly. Double-click a divider to reset it, or focus it and use
+  ← / →. **Show the chapter list** and **Show the heading outline** mirror the
+  pane toggles.
 
 Every preference is stored in the webview's `localStorage` and survives a
-restart; **Reset text** and **Reset layout** restore the defaults.
+restart. **Reset document**, **Reset editor** and **Reset layout** restore one
+section; **Restore defaults** resets all three.
 
 ## Invariants already enforced
 

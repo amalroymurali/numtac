@@ -1,7 +1,14 @@
 <script lang="ts">
   import {
+    CURSOR_STYLES,
+    EDITOR_FONTS,
+    EDITOR_PALETTES,
     FONT_MAX,
     FONT_MIN,
+    LINE_HEIGHT_MAX,
+    LINE_HEIGHT_MIN,
+    OUTLINE_WIDTH_MAX,
+    OUTLINE_WIDTH_MIN,
     SIDEBAR_MAX,
     SIDEBAR_MIN,
     SPLIT_MAX,
@@ -9,6 +16,8 @@
     WIDTH_MAX,
     WIDTH_MIN,
     ui,
+    type CursorStyle,
+    type EditorPaletteId,
   } from '../ui.svelte'
 
   let { open = $bindable(false) }: { open: boolean } = $props()
@@ -27,6 +36,10 @@
   function number(event: Event): number {
     return Number((event.currentTarget as HTMLInputElement).value)
   }
+
+  function text(event: Event): string {
+    return (event.currentTarget as HTMLInputElement | HTMLSelectElement).value
+  }
 </script>
 
 <svelte:window onkeydown={onKeydown} />
@@ -39,18 +52,18 @@
       if (event.target === event.currentTarget) close()
     }}
   >
-    <div class="panel" role="dialog" aria-modal="true" aria-label="Settings">
+    <div class="panel" role="dialog" aria-modal="true" aria-label="Preferences">
       <header class="head">
-        <h2>Settings</h2>
+        <h2>Preferences</h2>
         <button type="button" class="icon" title="Close (Esc)" onclick={close}>✕</button>
       </header>
 
       <div class="body">
         <section>
-          <h3>Text</h3>
+          <h3>Document</h3>
 
           <label class="row">
-            <span class="label">Size</span>
+            <span class="label">Text size</span>
             <input
               type="range"
               min={FONT_MIN}
@@ -107,7 +120,148 @@
           </label>
 
           <div class="actions">
-            <button type="button" class="ghost" onclick={() => ui.resetText()}>Reset text</button>
+            <button type="button" class="ghost" onclick={() => ui.resetText()}>Reset document</button>
+          </div>
+        </section>
+
+        <section>
+          <h3>Editor</h3>
+
+          <label class="row">
+            <span class="label">Source font</span>
+            <select
+              aria-label="Source font"
+              value={ui.editorFont}
+              onchange={(event) => ui.setEditorFont(text(event))}
+            >
+              {#each EDITOR_FONTS as font}
+                <option value={font.id}>{font.label}</option>
+              {/each}
+            </select>
+            <span class="value"></span>
+          </label>
+
+          <label class="row">
+            <span class="label">Line height</span>
+            <input
+              type="range"
+              aria-label="Line height"
+              min={LINE_HEIGHT_MIN}
+              max={LINE_HEIGHT_MAX}
+              step="0.05"
+              value={ui.editorLineHeight}
+              oninput={(event) => ui.setEditorLineHeight(number(event))}
+            />
+            <span class="value">{ui.editorLineHeight.toFixed(2)}</span>
+          </label>
+
+          <label class="row">
+            <span class="label">Palette</span>
+            <select
+              aria-label="Editor palette"
+              value={ui.editorPalette}
+              onchange={(event) => ui.setEditorPalette(text(event) as EditorPaletteId)}
+            >
+              {#each EDITOR_PALETTES as palette}
+                <option value={palette.id}>{palette.label}</option>
+              {/each}
+            </select>
+            <span class="swatch" style="background: {ui.editorPalette === 'studio'
+              ? 'var(--bg)'
+              : EDITOR_PALETTES.find((p) => p.id === ui.editorPalette)?.bg}"></span>
+          </label>
+
+          <div class="row">
+            <span class="label">Cursor</span>
+            <div class="seg" role="group" aria-label="Cursor style">
+              {#each CURSOR_STYLES as style}
+                <button
+                  type="button"
+                  class:active={ui.cursorStyle === style.id}
+                  aria-pressed={ui.cursorStyle === style.id}
+                  onclick={() => ui.setCursorStyle(style.id as CursorStyle)}
+                >{style.label}</button>
+              {/each}
+            </div>
+            <span class="value"></span>
+          </div>
+
+          <div class="row">
+            <span class="label">Cursor colour</span>
+            <div class="colour">
+              <input
+                type="color"
+                aria-label="Cursor colour"
+                value={ui.cursorColor || '#2f6fed'}
+                oninput={(event) => ui.setCursorColor(text(event))}
+              />
+              {#if ui.cursorColor}
+                <button type="button" class="link" onclick={() => ui.setCursorColor('')}>
+                  Follow palette
+                </button>
+              {:else}
+                <span class="hint">from the palette</span>
+              {/if}
+            </div>
+            <span class="value"></span>
+          </div>
+
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={ui.cursorBlink}
+              onchange={(event) => ui.setCursorBlink(event.currentTarget.checked)}
+            />
+            Blink the cursor
+          </label>
+
+          <div class="row">
+            <span class="label">Selection</span>
+            <div class="colour">
+              <input
+                type="color"
+                aria-label="Selection colour"
+                value={ui.selectionColor || '#2f6fed'}
+                oninput={(event) => ui.setSelectionColor(text(event))}
+              />
+              {#if ui.selectionColor}
+                <button type="button" class="link" onclick={() => ui.setSelectionColor('')}>
+                  Follow palette
+                </button>
+              {:else}
+                <span class="hint">from the palette</span>
+              {/if}
+            </div>
+            <span class="value"></span>
+          </div>
+
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={ui.lineNumbers}
+              onchange={(event) => ui.setLineNumbers(event.currentTarget.checked)}
+            />
+            Line numbers
+          </label>
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={ui.activeLine}
+              onchange={(event) => ui.setActiveLine(event.currentTarget.checked)}
+            />
+            Highlight the active line
+          </label>
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={ui.wordWrap}
+              onchange={(event) => ui.setWordWrap(event.currentTarget.checked)}
+            />
+            Wrap long lines
+          </label>
+
+          <div class="actions">
+            <button type="button" class="ghost" onclick={() => ui.resetEditor()}>Reset editor</button>
           </div>
         </section>
 
@@ -126,6 +280,14 @@
             />
             <span class="value">{ui.sidebarWidth} px</span>
           </label>
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={ui.sidebarOpen}
+              onchange={(event) => ui.setSidebarOpen(event.currentTarget.checked)}
+            />
+            Show the chapter list
+          </label>
 
           <label class="row">
             <span class="label">Editor / preview</span>
@@ -140,6 +302,27 @@
             <span class="value">{Math.round(ui.splitRatio * 100)} / {100 - Math.round(ui.splitRatio * 100)}</span>
           </label>
 
+          <label class="row">
+            <span class="label">Outline width</span>
+            <input
+              type="range"
+              min={OUTLINE_WIDTH_MIN}
+              max={OUTLINE_WIDTH_MAX}
+              step="2"
+              value={ui.outlineWidth}
+              oninput={(event) => ui.setOutlineWidth(number(event))}
+            />
+            <span class="value">{ui.outlineWidth} px</span>
+          </label>
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={ui.outlineOpen}
+              onchange={(event) => ui.setOutlineOpen(event.currentTarget.checked)}
+            />
+            Show the heading outline
+          </label>
+
           <div class="actions">
             <button type="button" class="ghost" onclick={() => ui.resetLayout()}>Reset layout</button>
           </div>
@@ -147,8 +330,13 @@
       </div>
 
       <footer class="foot">
-        Preferences are stored on this machine and survive a restart.
-        <button type="button" class="primary" onclick={close}>Done</button>
+        <span>Preferences are stored on this machine and survive a restart.</span>
+        <span class="foot-actions">
+          <button type="button" class="ghost" onclick={() => ui.resetPreferences()}>
+            Restore defaults
+          </button>
+          <button type="button" class="primary" onclick={close}>Done</button>
+        </span>
       </footer>
     </div>
   </div>
@@ -168,7 +356,7 @@
   }
 
   .panel {
-    width: min(34rem, 100%);
+    width: min(40rem, 100%);
     max-height: 90vh;
     display: flex;
     flex-direction: column;
@@ -257,6 +445,22 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .hint {
+    font-size: 0.7rem;
+    color: var(--muted);
+  }
+
+  select {
+    width: 100%;
+    font: inherit;
+    font-size: 0.76rem;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 0.16rem 0.35rem;
+  }
+
   input[type='range'] {
     width: 100%;
     accent-color: var(--accent);
@@ -277,6 +481,72 @@
 
   .check input {
     accent-color: var(--accent);
+  }
+
+  .seg {
+    display: flex;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    overflow: hidden;
+  }
+
+  .seg button {
+    flex: 1;
+    font: inherit;
+    font-size: 0.72rem;
+    color: var(--muted);
+    background: none;
+    border: none;
+    padding: 0.18rem 0.4rem;
+    cursor: pointer;
+  }
+
+  .seg button + button {
+    border-left: 1px solid var(--border);
+  }
+
+  .seg button:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  .seg button.active {
+    color: #fff;
+    background: var(--accent);
+  }
+
+  .colour {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  input[type='color'] {
+    width: 2rem;
+    height: 1.35rem;
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    background: none;
+    cursor: pointer;
+  }
+
+  .swatch {
+    width: 1.1rem;
+    height: 1.1rem;
+    justify-self: end;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+  }
+
+  .link {
+    font: inherit;
+    font-size: 0.7rem;
+    color: var(--accent);
+    background: none;
+    border: none;
+    padding: 0;
+    cursor: pointer;
   }
 
   .actions {
@@ -310,6 +580,13 @@
     background: var(--panel-alt);
     font-size: 0.7rem;
     color: var(--muted);
+    flex: none;
+  }
+
+  .foot-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
     flex: none;
   }
 

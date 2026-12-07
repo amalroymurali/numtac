@@ -1,0 +1,169 @@
+// QA helper: checks the Preferences dialog in the demo harness.
+//
+//   npm run dev
+//   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+//     --headless=new --remote-debugging-port=9222 --window-size=1600,1000 \
+//     "http://localhost:1420/demo.html?chapter=chapter-01&stage=present" &
+//   node tools/qa-preferences.mjs /tmp/preferences.png
+//
+// Dev tooling only; not part of the app.
+
+import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
+
+const out = process.argv[2] ?? 'qa-preferences.png'
+const port = process.env.QA_PORT ?? '9222'
+const base = process.env.QA_BASE ?? 'http://localhost:1420'
+
+const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json()
+const page = pages.find((candidate) => candidate.type === 'page')
+if (!page) throw new Error('no page target; is Chrome running with --remote-debugging-port?')
+
+const socket = new WebSocket(page.webSocketDebuggerUrl)
+await new Promise((resolve, reject) => {
+  socket.addEventListener('open', resolve, { once: true })
+  socket.addEventListener('error', reject, { once: true })
+})
+
+let nextId = 1
+const pending = new Map()
+
+socket.addEventListener('message', (event) => {
+  const message = JSON.parse(event.data)
+  if (message.id && pending.has(message.id)) {
+    const { resolve, reject } = pending.get(message.id)
+    pending.delete(message.id)
+    if (message.error) reject(new Error(JSON.stringify(message.error)))
+    else resolve(message.result)
+  }
+})
+
+function send(method, params = {}) {
+  const id = nextId++
+  socket.send(JSON.stringify({ id, method, params }))
+  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }))
+}
+
+const evaluate = async (expression) => {
+  const result = await send('Runtime.evaluate', {
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+  })
+  if (result.exceptionDetails) {
+    throw new Error(result.exceptionDetails.text ?? 'evaluation failed')
+  }
+  return result.result?.value
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function waitFor(expression, timeout = 8_000, label = expression) {
+  const started = Date.now()
+  while (Date.now() - started < timeout) {
+    if (await evaluate(expression)) return
+    await sleep(150)
+  }
+  throw new Error(`timed out waiting for ${label}`)
+}
+
+const openPreferences = `document.querySelector('button[aria-label="Preferences"]')?.click()`
+const closePreferences = `[...document.querySelectorAll('.panel[role="dialog"] button')]
+  .find((button) => button.textContent.trim() === 'Done')?.click()`
+const row = (label) => `[...document.querySelectorAll('.panel[role="dialog"] .row')]
+  .find((candidate) => candidate.querySelector('.label')?.textContent.trim() === ${JSON.stringify(label)})`
+const check = (label) => `[...document.querySelectorAll('.panel[role="dialog"] .check')]
+  .find((candidate) => candidate.textContent.includes(${JSON.stringify(label)}))`
+
+await send('Page.enable')
+await send('Runtime.enable')
+await send('Page.navigate', {
+  url: `${base}/demo.html?chapter=chapter-01&stage=present`,
+})
+await sleep(2500)
+
+await evaluate(openPreferences)
+await waitFor(
+  `document.querySelector('.panel[role="dialog"]')?.getAttribute('aria-label') === 'Preferences'`,
+  3_000,
+  'the Preferences dialog',
+)
+
+// Change the palette, cursor style and cursor colour.
+await evaluate(`(() => {
+  const select = ${row('Palette')}.querySelector('select')
+  select.value = 'dark'
+  select.dispatchEvent(new Event('change', { bubbles: true }))
+})()`)
+await evaluate(`(() => {
+  const button = [...document.querySelectorAll('.panel[role="dialog"] .seg button')]
+    .find((candidate) => candidate.textContent.trim() === 'Block')
+  if (!button) throw new Error('Block cursor button is missing')
+  button.click()
+})()`)
+await evaluate(`(() => {
+  const input = ${row('Cursor colour')}.querySelector('input[type="color"]')
+  input.value = '#ff0000'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+})()`)
+await evaluate(`(() => {
+  const input = ${check('Wrap long lines')}.querySelector('input')
+  input.checked = false
+  input.dispatchEvent(new Event('change', { bubbles: true }))
+})()`)
+
+await waitFor(
+  `document.documentElement.style.getPropertyValue('--cm-bg') === '#16181d'`,
+  3_000,
+  'the Dark palette background',
+)
+assert.equal(
+  await evaluate(`document.documentElement.style.getPropertyValue('--cm-cursor')`),
+  '#ff0000',
+  'the cursor colour did not apply',
+)
+assert.equal(
+  await evaluate(`document.querySelector('.editor-host')?.getAttribute('data-cursor')`),
+  'block',
+  'the cursor style did not apply',
+)
+assert.equal(
+  await evaluate(`${check('Wrap long lines')}.querySelector('input').checked`),
+  false,
+  'word wrap did not turn off',
+)
+
+// Close, reload, and check that the preferences survived.
+await evaluate(closePreferences)
+await sleep(300)
+await send('Page.reload')
+await sleep(2500)
+await evaluate(openPreferences)
+await waitFor(
+  `document.querySelector('.panel[role="dialog"]') ? true : false`,
+  3_000,
+  'the Preferences dialog after reload',
+)
+assert.equal(
+  await evaluate(`${row('Palette')}.querySelector('select').value`),
+  'dark',
+  'the palette was not persisted',
+)
+assert.equal(
+  await evaluate(`${row('Cursor colour')}.querySelector('input[type="color"]').value`),
+  '#ff0000',
+  'the cursor colour was not persisted',
+)
+assert.equal(
+  await evaluate(`${check('Wrap long lines')}.querySelector('input').checked`),
+  false,
+  'word wrap was not persisted',
+)
+
+const shot = await send('Page.captureScreenshot', { format: 'png' })
+writeFileSync(out, Buffer.from(shot.data, 'base64'))
+console.log('preferences: document, editor and layout in one dialog')
+console.log('editor: palette, cursor style, cursor colour and wrap apply live')
+console.log('persistence: the editor preferences survive a reload')
+console.log(`screenshot: ${out}`)
+socket.close()

@@ -690,11 +690,13 @@ export const livePreviewKeymap = Prec.highest(
 /** A writing surface: no gutters, sans prose, centred column. */
 export const livePreviewTheme = EditorView.theme({
   '&': {
+    backgroundColor: 'var(--cm-bg)',
+    color: 'var(--cm-text)',
     fontSize: 'var(--doc-font)',
   },
   '.cm-scroller': {
     fontFamily: 'var(--sans)',
-    lineHeight: '1.7',
+    lineHeight: 'var(--cm-line-height)',
   },
   '.cm-content': {
     padding: '1.4rem 0 4rem',
@@ -711,41 +713,41 @@ export const livePreviewTheme = EditorView.theme({
   '.cm-lp-h2': { fontSize: '1.32em', fontWeight: '650', lineHeight: '1.35', paddingTop: '0.45em' },
   '.cm-lp-h3': { fontSize: '1.12em', fontWeight: '650', paddingTop: '0.3em' },
   '.cm-lp-h4': { fontSize: '1em', fontWeight: '650' },
-  '.cm-lp-h5': { fontSize: '0.92em', fontWeight: '650', color: 'var(--muted)' },
-  '.cm-lp-h6': { fontSize: '0.86em', fontWeight: '650', color: 'var(--muted)' },
+  '.cm-lp-h5': { fontSize: '0.92em', fontWeight: '650', color: 'var(--cm-muted)' },
+  '.cm-lp-h6': { fontSize: '0.86em', fontWeight: '650', color: 'var(--cm-muted)' },
   '.cm-lp-strong': { fontWeight: '700' },
   '.cm-lp-em': { fontStyle: 'italic' },
-  '.cm-lp-strike': { textDecoration: 'line-through', color: 'var(--muted)' },
+  '.cm-lp-strike': { textDecoration: 'line-through', color: 'var(--cm-muted)' },
   '.cm-lp-code': {
-    fontFamily: 'var(--mono)',
+    fontFamily: 'var(--cm-font)',
     fontSize: '0.9em',
-    background: 'var(--code-bg)',
+    background: 'var(--cm-code-bg)',
     borderRadius: '3px',
     padding: '0.05em 0.25em',
   },
   '.cm-lp-link': {
-    color: 'var(--accent)',
+    color: 'var(--cm-accent)',
     textDecoration: 'underline',
     textUnderlineOffset: '2px',
   },
   '.cm-lp-bullet': {
-    color: 'var(--muted)',
+    color: 'var(--cm-muted)',
     paddingRight: '0.35em',
   },
   '.cm-lp-number': {
-    color: 'var(--muted)',
+    color: 'var(--cm-muted)',
     paddingRight: '0.35em',
     fontVariantNumeric: 'tabular-nums',
   },
   '.cm-lp-quote': {
-    borderLeft: '3px solid var(--border-strong)',
+    borderLeft: '3px solid var(--cm-border)',
     paddingLeft: '0.6em',
-    color: 'var(--muted)',
+    color: 'var(--cm-muted)',
   },
   '.cm-lp-frontmatter': {
-    fontFamily: 'var(--mono)',
+    fontFamily: 'var(--cm-font)',
     fontSize: '0.82em',
-    color: 'var(--muted)',
+    color: 'var(--cm-muted)',
   },
   '.cm-lp-table': {
     padding: '0.35em 0.2em',
@@ -753,7 +755,7 @@ export const livePreviewTheme = EditorView.theme({
     borderRadius: '4px',
   },
   '.cm-lp-table:hover': {
-    outline: '1px solid var(--border-strong)',
+    outline: '1px solid var(--cm-border)',
     outlineOffset: '2px',
   },
   '.cm-lp-table-grid': {
@@ -762,12 +764,12 @@ export const livePreviewTheme = EditorView.theme({
     fontSize: '0.86em',
   },
   '.cm-lp-table-grid th, .cm-lp-table-grid td': {
-    border: '1px solid var(--border-strong)',
+    border: '1px solid var(--cm-border)',
     padding: '0.28em 0.55em',
     verticalAlign: 'top',
   },
   '.cm-lp-table-grid th': {
-    background: 'var(--panel-alt)',
+    background: 'var(--cm-active-line)',
     fontWeight: '650',
   },
   '.cm-lp-math': {

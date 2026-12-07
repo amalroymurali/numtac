@@ -102,8 +102,8 @@
       <button
         type="button"
         class="ghost settings"
-        title="Settings — text size, text width, layout"
-        aria-label="Settings"
+        title="Preferences — document, editor, layout"
+        aria-label="Preferences"
         onclick={() => (settingsOpen = true)}
       >⚙</button>
       <div class="fontsize" role="group" aria-label="Document text size">
