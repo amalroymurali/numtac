@@ -39,6 +39,7 @@
   } = $props()
 
   let showSource = $state(false)
+  let running = $derived(run?.status === 'running')
 
   let position = $derived(
     selected === 'full'
@@ -90,14 +91,14 @@
     <button
       type="button"
       class="ghost"
-      disabled={building || fullBuilding}
+      disabled={building || fullBuilding || running}
       title="Ask the model to rebuild the slide files from present.qmd"
       onclick={onrebuild}
     >Rebuild</button>
     <button
       type="button"
       class="primary"
-      disabled={!deck || building || fullBuilding}
+      disabled={!deck || building || fullBuilding || running}
       title="Check the master with the model, then render the real Reveal.js deck"
       onclick={onrenderfull}
     >{fullBuilding ? 'Rendering…' : 'Render-Full'}</button>
@@ -146,7 +147,12 @@
               : 'Build the deck from present.qmd first.'}
           </p>
           {#if deck}
-            <button type="button" class="primary" disabled={fullBuilding} onclick={onrenderfull}>
+            <button
+              type="button"
+              class="primary"
+              disabled={fullBuilding || running}
+              onclick={onrenderfull}
+            >
               {fullBuilding ? 'Rendering…' : 'Render-Full'}
             </button>
           {/if}
