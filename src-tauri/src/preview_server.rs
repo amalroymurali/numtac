@@ -163,6 +163,7 @@ pub async fn serve(
         .route("/health", get(health))
         .route("/plots/{chapter}/{*path}", get(plot))
         .route("/dashboard/{chapter}", get(dashboard))
+        .route("/present/{chapter}/{*path}", get(present_file))
         .with_state(Arc::new(ServerState { root }));
 
     axum::serve(listener, app)
@@ -220,6 +221,65 @@ pub fn resolve_dashboard(root: &Path, chapter: &str) -> Result<PathBuf, StatusCo
         .map_err(|_| StatusCode::NOT_FOUND)?;
 
     if !candidate.starts_with(&folder) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if !candidate.is_file() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    Ok(candidate)
+}
+
+/// Serves the generated Present deck from `_site/<chapter>/`.
+async fn present_file(
+    State(state): State<Arc<ServerState>>,
+    AxumPath((chapter, path)): AxumPath<(String, String)>,
+) -> Response {
+    let file = match resolve_present(&state.root, &chapter, &path) {
+        Ok(file) => file,
+        Err(status) => return status.into_response(),
+    };
+
+    match tokio::fs::read(&file).await {
+        Ok(bytes) => {
+            let mut response = bytes.into_response();
+            let headers = response.headers_mut();
+            headers.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static(content_type(&file)),
+            );
+            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            headers.insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            );
+            response
+        }
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            format!("cannot read present file: {err}"),
+        )
+            .into_response(),
+    }
+}
+
+/// Resolves `<root>/_site/<chapter>/<path>` and proves it stays inside that
+/// generated folder. The chapter's own `plots/` are served by [`resolve_plot`];
+/// this route only exposes the generated deck and its assets.
+pub fn resolve_present(root: &Path, chapter: &str, relative: &str) -> Result<PathBuf, StatusCode> {
+    if !is_safe_segment(chapter) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    let site = root
+        .join("_site")
+        .join(chapter)
+        .canonicalize()
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+
+    let candidate = site.join(relative);
+    let candidate = candidate.canonicalize().map_err(|_| StatusCode::NOT_FOUND)?;
+
+    if !candidate.starts_with(&site) {
         return Err(StatusCode::FORBIDDEN);
     }
     if !candidate.is_file() {
@@ -399,6 +459,39 @@ mod tests {
 
         let resolved = resolve_dashboard(tmp.path(), "chapter-01").unwrap();
         assert!(resolved.ends_with("dashboard.html"));
+    }
+
+    #[test]
+    fn resolves_the_generated_present_deck() {
+        let tmp = tempfile::tempdir().unwrap();
+        let site = tmp.path().join("_site").join("chapter-01");
+        std::fs::create_dir_all(&site).unwrap();
+        std::fs::write(site.join("present-master.html"), "<html></html>").unwrap();
+
+        let resolved = resolve_present(tmp.path(), "chapter-01", "present-master.html").unwrap();
+        assert!(resolved.ends_with("present-master.html"));
+    }
+
+    #[test]
+    fn refuses_present_traversal_and_missing_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let site = tmp.path().join("_site").join("chapter-01");
+        std::fs::create_dir_all(&site).unwrap();
+        std::fs::write(site.join("present-master.html"), "<html></html>").unwrap();
+        std::fs::write(tmp.path().join("_site").join("secret.txt"), "secret").unwrap();
+
+        assert_eq!(
+            resolve_present(tmp.path(), "chapter-01", "../secret.txt").unwrap_err(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            resolve_present(tmp.path(), "..", "present-master.html").unwrap_err(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            resolve_present(tmp.path(), "chapter-01", "missing.html").unwrap_err(),
+            StatusCode::NOT_FOUND
+        );
     }
 
     #[test]

@@ -37,6 +37,8 @@ export interface DocEntry {
   saving: boolean
   /** Bumped whenever the buffer is replaced from disk; the editor watches it. */
   revision: number
+  /** Bumped after a successful save; the Present panel watches it to rebuild. */
+  saveEpoch: number
   error: string | null
   notice: string | null
   /** Last provenance report, when the stage is `results`. */
@@ -83,6 +85,7 @@ class DocsStore {
       dirty: options.force ? false : (existing?.dirty ?? false),
       saving: false,
       revision: (existing?.revision ?? 0) + (options.force ? 1 : 0),
+      saveEpoch: existing?.saveEpoch ?? 0,
       error: null,
       notice: null,
       provenance: existing?.provenance ?? null,
@@ -164,6 +167,7 @@ class DocsStore {
         buffer: outcome.file.text,
         dirty: false,
         saving: false,
+        saveEpoch: this.entries[key].saveEpoch + 1,
         notice: 'Saved',
         provenance: outcome.provenance ?? this.entries[key].provenance,
       }

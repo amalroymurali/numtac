@@ -228,7 +228,7 @@ pub(crate) fn tool_path() -> String {
         std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".to_string());
     let home = std::env::var("HOME").unwrap_or_default();
     format!(
-        "/Applications/quarto/bin:{home}/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:{inherited}"
+        "/Applications/quarto/bin:{home}/Applications/quarto/bin:{home}/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:{inherited}"
     )
 }
 

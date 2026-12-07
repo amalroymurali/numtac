@@ -222,6 +222,61 @@ export interface AgentInsert {
   insertion: string
 }
 
+/** One generated slide under `_site/<chapter>/`. */
+export interface PresentSlide {
+  /** Bare file name, e.g. `present-slides-1.qmd`. */
+  file: string
+  title: string
+  qmd: string
+}
+
+/** The generated master plus its slides. */
+export interface PresentDeck {
+  title: string
+  master: string
+  masterPath: string
+  slides: PresentSlide[]
+  builtAtMs: number
+  /** Set when a previous Render-Full produced a Reveal.js HTML file. */
+  full: PresentFullView | null
+}
+
+export interface PresentFullView {
+  /** Path relative to the loopback preview server. */
+  url: string
+  builtAtMs: number
+}
+
+export interface PresentBuild {
+  decision: Decision
+  run: AgentRun
+  deck: PresentDeck
+}
+
+export interface PresentFull {
+  decision: Decision
+  run: AgentRun | null
+  url: string
+  builtAtMs: number
+  /** Set when the model's master check failed and the old master was used. */
+  warning: string | null
+}
+
+/** Builds present-master.qmd + present-slides-N.qmd from present.qmd. */
+export async function buildPresent(chapterPath: string): Promise<PresentBuild> {
+  return invoke<PresentBuild>('build_present', { chapterPath })
+}
+
+/** Loads the last generated deck without calling the model. */
+export async function loadPresent(chapterPath: string): Promise<PresentDeck | null> {
+  return invoke<PresentDeck | null>('load_present', { chapterPath })
+}
+
+/** Checks the master with the model and renders the real Reveal.js deck. */
+export async function renderPresentFull(chapterPath: string): Promise<PresentFull> {
+  return invoke<PresentFull>('render_present_full', { chapterPath })
+}
+
 export interface ChatTurn {
   /** The signed decision that authorised this turn. */
   decisionId: string

@@ -3,6 +3,7 @@
   import { study } from '../study.svelte'
   import DashboardStage from './DashboardStage.svelte'
   import DecisionsStage from './DecisionsStage.svelte'
+  import PresentStage from './PresentStage.svelte'
   import ProseStage from './ProseStage.svelte'
   import ScratchpadStage from './ScratchpadStage.svelte'
   import StageWorkspace from './StageWorkspace.svelte'
@@ -65,6 +66,8 @@
     <DecisionsStage {chapter} />
   {:else if study.stage === 'dashboard'}
     <DashboardStage {chapter} />
+  {:else if study.stage === 'present'}
+    <PresentStage {chapter} />
   {:else}
     <StageWorkspace {chapter} stage={study.stage} />
   {/if}

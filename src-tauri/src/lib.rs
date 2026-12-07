@@ -18,6 +18,7 @@ pub mod decision_log;
 pub mod error;
 pub mod fs_guard;
 pub mod opencode_web;
+pub mod present;
 pub mod preview_server;
 pub mod provenance;
 pub mod signing;
@@ -49,6 +50,9 @@ pub fn run() {
             commands::run_agent,
             commands::dispatch_agent,
             commands::agent_insert,
+            commands::build_present,
+            commands::load_present,
+            commands::render_present_full,
             commands::add_entry,
             commands::propose_entry,
             commands::draft_entry,

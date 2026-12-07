@@ -14,6 +14,7 @@ use crate::chapter_index::{self, StudyIndex};
 use crate::error::{AppError, AppResult};
 use crate::fs_guard::{self, StageFile};
 use crate::opencode_web::{self, ChatSession, LastReply, OpenCodeWebState};
+use crate::present::{self, PresentBuild, PresentDeck, PresentFull};
 use crate::preview_server::{self, PlotEntry, PreviewInfo, PreviewServer};
 use crate::provenance::{self, ProvenanceReport};
 use crate::ssh_bridge::{self, JobSubmission};
@@ -375,6 +376,77 @@ pub struct AgentInsert {
     pub decision: Decision,
     pub run: AgentRun,
     pub insertion: String,
+}
+
+/// Builds the Present deck from `present.qmd`.
+///
+/// The model returns a JSON deck; `present` validates it and writes
+/// `present-master.qmd` plus `present-slides-N.qmd` under `_site/<chapter>/`.
+/// Nothing in the chapter root is touched.
+#[tauri::command(async)]
+pub fn build_present(chapter_path: String) -> AppResult<PresentBuild> {
+    let chapter = Path::new(&chapter_path);
+    let parameters = serde_json::json!({
+        "agent": "opencode",
+        "mode": "present",
+        "task": "Build the Present deck from present.qmd",
+        "timeout_seconds": 300,
+    })
+    .to_string();
+
+    let decision =
+        decision_log::sign_new(chapter, "decision", "Build the Present deck", &parameters)?;
+    let id = decision.id.clone().unwrap_or_default();
+
+    match present::build(chapter, &decision) {
+        Ok(result) => Ok(result),
+        Err(err) => Err(AppError::new(
+            err.code,
+            format!(
+                "decision {id} was signed, but the Present build failed: {}",
+                err.message
+            ),
+        )),
+    }
+}
+
+/// Loads the last generated Present deck without calling the model.
+#[tauri::command]
+pub fn load_present(chapter_path: String) -> AppResult<Option<PresentDeck>> {
+    present::load(Path::new(&chapter_path))
+}
+
+/// Checks `present-master.qmd` with the model, then renders the real
+/// Reveal.js deck with Quarto (`--no-execute`).
+#[tauri::command(async)]
+pub fn render_present_full(chapter_path: String) -> AppResult<PresentFull> {
+    let chapter = Path::new(&chapter_path);
+    let parameters = serde_json::json!({
+        "agent": "opencode",
+        "mode": "present-full",
+        "task": "Check the Present master and render the full deck",
+        "timeout_seconds": 300,
+    })
+    .to_string();
+
+    let decision = decision_log::sign_new(
+        chapter,
+        "decision",
+        "Render the full Present deck",
+        &parameters,
+    )?;
+    let id = decision.id.clone().unwrap_or_default();
+
+    match present::render_full(chapter, &decision) {
+        Ok(result) => Ok(result),
+        Err(err) => Err(AppError::new(
+            err.code,
+            format!(
+                "decision {id} was signed, but the full Present render failed: {}",
+                err.message
+            ),
+        )),
+    }
 }
 
 /// One click from the agent composer: sign a decision, then run the agent.

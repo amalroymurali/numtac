@@ -4,6 +4,7 @@
 use numtacstudio_lib::agent_bridge::{ChatTurn, ToolCall};
 use numtacstudio_lib::fs_guard::StageFile;
 use numtacstudio_lib::decision_log::{AppendResult, Decision, ExecutionEntry};
+use numtacstudio_lib::present::{PresentDeck, PresentFullView, PresentSlide};
 
 #[test]
 fn stage_file_uses_camel_case_keys() {
@@ -21,6 +22,34 @@ fn stage_file_uses_camel_case_keys() {
         assert!(json.get(key).is_some(), "missing {key} in {json}");
     }
     assert!(json.get("modified_at_ms").is_none());
+}
+
+#[test]
+fn present_deck_uses_camel_case_keys() {
+    let deck = PresentDeck {
+        title: "A deck".into(),
+        master: "---\nformat: revealjs\n---\n".into(),
+        master_path: "/study/_site/chapter-01/present-master.qmd".into(),
+        slides: vec![PresentSlide {
+            file: "present-slides-1.qmd".into(),
+            title: "One".into(),
+            qmd: "## One\n".into(),
+        }],
+        built_at_ms: 1_700_000_000_000,
+        full: Some(PresentFullView {
+            url: "/present/chapter-01/present-master.html".into(),
+            built_at_ms: 1_700_000_000_001,
+        }),
+    };
+
+    let json = serde_json::to_value(&deck).unwrap();
+    for key in ["title", "master", "masterPath", "slides", "builtAtMs", "full"] {
+        assert!(json.get(key).is_some(), "missing {key} in {json}");
+    }
+    assert!(json.get("master_path").is_none());
+    assert!(json["slides"][0].get("file").is_some());
+    assert!(json["full"].get("builtAtMs").is_some());
+    assert!(json["full"].get("url").is_some());
 }
 
 #[test]

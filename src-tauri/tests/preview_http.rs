@@ -24,6 +24,13 @@ fn study() -> tempfile::TempDir {
         "<html><title>dashboard</title></html>",
     )
     .unwrap();
+    let site = tmp.path().join("_site").join("chapter-01");
+    std::fs::create_dir_all(&site).unwrap();
+    std::fs::write(
+        site.join("present-master.html"),
+        "<html><title>deck</title></html>",
+    )
+    .unwrap();
     tmp
 }
 
@@ -76,6 +83,32 @@ async fn refuses_a_traversing_dashboard_chapter() {
     let response = get(address, "/dashboard/..").await;
     assert!(
         response.starts_with("HTTP/1.1 400") || response.starts_with("HTTP/1.1 404"),
+        "{response}"
+    );
+}
+
+#[tokio::test]
+async fn serves_the_generated_present_deck() {
+    let tmp = study();
+    let (address, _shutdown) = spawn_server(tmp.path().to_path_buf()).await;
+
+    let response = get(address, "/present/chapter-01/present-master.html").await;
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(
+        response.to_ascii_lowercase().contains("content-type: text/html"),
+        "{response}"
+    );
+    assert!(response.contains("<title>deck</title>"), "{response}");
+}
+
+#[tokio::test]
+async fn refuses_present_traversal() {
+    let tmp = study();
+    let (address, _shutdown) = spawn_server(tmp.path().to_path_buf()).await;
+
+    let response = get(address, "/present/chapter-01/../secret.txt").await;
+    assert!(
+        response.starts_with("HTTP/1.1 403") || response.starts_with("HTTP/1.1 404"),
         "{response}"
     );
 }

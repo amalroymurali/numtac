@@ -1,0 +1,507 @@
+<script lang="ts">
+  import { untrack } from 'svelte'
+  import {
+    buildPresent,
+    loadPresent,
+    renderPresentFull,
+    type ChapterEntry,
+    type PresentDeck,
+    type PresentFullView,
+  } from '../api'
+  import { docs } from '../docs.svelte'
+  import { startColumnDrag } from '../drag'
+  import { describeError } from '../errors'
+  import { study } from '../study.svelte'
+  import { ui } from '../ui.svelte'
+  import PresentPreview from './PresentPreview.svelte'
+  import ProseStage from './ProseStage.svelte'
+
+  let { chapter }: { chapter: ChapterEntry } = $props()
+
+  let deck = $state<PresentDeck | null>(null)
+  let full = $state<PresentFullView | null>(null)
+  let selected = $state<number | 'full'>(0)
+  let loading = $state(true)
+  let building = $state(false)
+  let fullBuilding = $state(false)
+  let error = $state<string | null>(null)
+  let fullError = $state<string | null>(null)
+  let notice = $state<string | null>(null)
+  let pendingBuild = $state(false)
+  let buildSeq = 0
+  let loadSeq = 0
+  let lastSaveEpoch = -1
+  let splitEl = $state<HTMLDivElement>()
+
+  let entry = $derived(docs.peek(chapter.id, 'present'))
+  let dirty = $derived(entry?.dirty ?? false)
+  let slide = $derived(
+    typeof selected === 'number' ? (deck?.slides[selected] ?? null) : null,
+  )
+  let fullUrl = $derived(
+    full && study.previewBaseUrl !== null
+      ? `${study.previewBaseUrl}${full.url}?t=${full.builtAtMs}`
+      : null,
+  )
+
+  $effect(() => {
+    const target = chapter
+    untrack(() => {
+      void load(target)
+    })
+  })
+
+  // A successful save bumps `saveEpoch`, whether it came from the panel button
+  // or the global ⌘S handler. Rebuild the deck from the saved file.
+  $effect(() => {
+    const epoch = entry?.saveEpoch ?? 0
+    if (lastSaveEpoch === -1) {
+      lastSaveEpoch = epoch
+      return
+    }
+    if (epoch === lastSaveEpoch) return
+    lastSaveEpoch = epoch
+    if (epoch > 0) {
+      untrack(() => {
+        void buildDeck()
+      })
+    }
+  })
+
+  async function load(target: ChapterEntry): Promise<void> {
+    const seq = ++loadSeq
+    lastSaveEpoch = -1
+    loading = true
+    deck = null
+    full = null
+    selected = 0
+    error = null
+    fullError = null
+    notice = null
+    try {
+      const next = await loadPresent(target.path)
+      if (seq !== loadSeq) return
+      deck = next
+      full = next?.full ?? null
+      selected = 0
+    } catch (cause) {
+      if (seq !== loadSeq) return
+      deck = null
+      full = null
+      error = describeError(cause)
+    } finally {
+      if (seq === loadSeq) {
+        loading = false
+        if (pendingBuild) {
+          pendingBuild = false
+          void buildDeck()
+        }
+      }
+    }
+  }
+
+  async function buildDeck(): Promise<void> {
+    if (building || fullBuilding || loading) {
+      pendingBuild = true
+      return
+    }
+
+    const target = chapter
+    building = true
+    pendingBuild = false
+    error = null
+    notice = null
+    const seq = ++buildSeq
+
+    try {
+      const result = await buildPresent(target.path)
+      if (seq !== buildSeq || chapter.path !== target.path) return
+      deck = result.deck
+      full = result.deck.full
+      selected = 0
+      const count = result.deck.slides.length
+      notice = `Deck built: ${count} slide${count === 1 ? '' : 's'}.`
+    } catch (cause) {
+      if (seq === buildSeq && chapter.path === target.path) {
+        error = describeError(cause)
+      }
+    } finally {
+      if (seq === buildSeq) {
+        building = false
+        if (pendingBuild) {
+          pendingBuild = false
+          void buildDeck()
+        }
+      }
+    }
+  }
+
+  async function renderFull(): Promise<void> {
+    if (fullBuilding || building || !deck) return
+
+    const target = chapter
+    fullBuilding = true
+    fullError = null
+    notice = null
+
+    try {
+      const result = await renderPresentFull(target.path)
+      if (chapter.path !== target.path) return
+      full = { url: result.url, builtAtMs: result.builtAtMs }
+      selected = 'full'
+      notice = result.warning
+        ? `Full deck rendered. ${result.warning}`
+        : 'Full deck rendered.'
+
+      // The master check may have reordered the slides; reload the manifest so
+      // the slide list matches the deck that was just rendered.
+      try {
+        const refreshed = await loadPresent(target.path)
+        if (chapter.path === target.path && refreshed) {
+          deck = refreshed
+          full = refreshed.full ?? full
+        }
+      } catch {
+        // The render succeeded; a stale list is better than a false error.
+      }
+    } catch (cause) {
+      if (chapter.path === target.path) fullError = describeError(cause)
+    } finally {
+      fullBuilding = false
+      if (pendingBuild) {
+        pendingBuild = false
+        void buildDeck()
+      }
+    }
+  }
+
+  function select(value: number | 'full'): void {
+    selected = value
+    fullError = null
+  }
+
+  function startSplitDrag(event: PointerEvent): void {
+    const rect = splitEl?.getBoundingClientRect()
+    if (!rect) return
+    startColumnDrag(event, (clientX) => {
+      ui.setSplitRatio((clientX - rect.left) / rect.width)
+    })
+  }
+
+  function onSplitKey(event: KeyboardEvent): void {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      ui.setSplitRatio(ui.splitRatio - 0.02)
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      ui.setSplitRatio(ui.splitRatio + 0.02)
+    }
+  }
+</script>
+
+<div class="present">
+  <aside class="slides" aria-label="Presentation slides">
+    <header class="side-head">
+      <span>Slides</span>
+      <span class="count">{deck?.slides.length ?? 0}</span>
+    </header>
+
+    {#if loading}
+      <p class="side-state">Loading…</p>
+    {:else if deck}
+      <button
+        type="button"
+        class="slide-item full"
+        class:active={selected === 'full'}
+        onclick={() => select('full')}
+      >
+        <span class="glyph" aria-hidden="true">▣</span>
+        <span class="label">Full deck</span>
+        {#if full}<span class="ready" title="A Reveal.js render exists">●</span>{/if}
+      </button>
+      <div class="slide-list">
+        {#each deck.slides as item, index (item.file)}
+          <button
+            type="button"
+            class="slide-item"
+            class:active={selected === index}
+            title={item.title}
+            onclick={() => select(index)}
+          >
+            <span class="num">{index + 1}</span>
+            <span class="label">{item.title}</span>
+          </button>
+        {/each}
+      </div>
+    {:else}
+      <p class="side-state">
+        No deck yet. Save <code>present.qmd</code> or press Build deck.
+      </p>
+    {/if}
+
+    <footer class="side-foot">
+      <button
+        type="button"
+        class="build"
+        disabled={building || loading}
+        onclick={buildDeck}
+      >{building ? 'Building…' : 'Build deck'}</button>
+      {#if dirty}<span class="stale">unsaved</span>{/if}
+    </footer>
+  </aside>
+
+  <div
+    class="workspace"
+    bind:this={splitEl}
+    style="grid-template-columns: {ui.splitRatio * 100}% 6px minmax(0, 1fr)"
+  >
+    <div class="pane editor">
+      <ProseStage {chapter} stage="present" />
+    </div>
+
+    <!-- A splitter is an interactive separator; the ARIA pattern needs both. -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <div
+      class="gutter"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize the present editor and preview"
+      tabindex="0"
+      title="Drag to resize · double-click to reset"
+      onpointerdown={startSplitDrag}
+      ondblclick={() => ui.resetSplit()}
+      onkeydown={onSplitKey}
+    ></div>
+
+    <div class="pane preview">
+      <PresentPreview
+        {deck}
+        {slide}
+        {selected}
+        {fullUrl}
+        chapterId={chapter.id}
+        {building}
+        {fullBuilding}
+        {dirty}
+        {error}
+        {fullError}
+        {notice}
+        onrebuild={() => void buildDeck()}
+        onrenderfull={() => void renderFull()}
+      />
+    </div>
+  </div>
+</div>
+
+<style>
+  .present {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    background: var(--bg);
+  }
+
+  .slides {
+    width: 200px;
+    flex: none;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--border);
+    background: var(--panel);
+  }
+
+  .side-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    padding: 0.32rem 0.6rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    flex: none;
+  }
+
+  .count {
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    letter-spacing: 0;
+  }
+
+  .slide-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .slide-item {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    width: 100%;
+    min-width: 0;
+    padding: 0.32rem 0.4rem;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 0.74rem;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .slide-item:hover {
+    background: var(--hover);
+  }
+
+  .slide-item.active {
+    background: var(--selected);
+    border-color: var(--border-strong);
+  }
+
+  .slide-item.full {
+    margin: 0.25rem 0.25rem 0;
+    width: calc(100% - 0.5rem);
+    color: var(--muted);
+  }
+
+  .glyph {
+    color: var(--accent);
+    font-size: 0.85em;
+  }
+
+  .num {
+    flex: none;
+    width: 1.2rem;
+    font-family: var(--mono);
+    font-size: 0.66rem;
+    color: var(--muted);
+    text-align: right;
+  }
+
+  .label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ready {
+    margin-left: auto;
+    color: var(--ok);
+    font-size: 0.55rem;
+  }
+
+  .side-state {
+    margin: 0;
+    padding: 0.7rem 0.6rem;
+    font-size: 0.72rem;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+
+  .side-state code {
+    font-family: var(--mono);
+    font-size: 0.9em;
+  }
+
+  .side-foot {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.4rem;
+    border-top: 1px solid var(--border);
+    flex: none;
+  }
+
+  .build {
+    flex: 1;
+    font: inherit;
+    font-size: 0.7rem;
+    color: var(--text);
+    background: var(--panel-alt);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 0.2rem 0.5rem;
+    cursor: pointer;
+  }
+
+  .build:hover:not(:disabled) {
+    background: var(--hover);
+  }
+
+  .build:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .stale {
+    font-size: 0.62rem;
+    color: var(--warn);
+    white-space: nowrap;
+  }
+
+  .workspace {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: grid;
+  }
+
+  .pane {
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .pane.editor {
+    display: flex;
+    flex-direction: column;
+    background: var(--panel-alt);
+    overflow: hidden;
+  }
+
+  .pane.preview {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .gutter {
+    position: relative;
+    min-height: 0;
+    background: var(--panel);
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .gutter::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 1px;
+    transform: translateX(-50%);
+    background: var(--border);
+  }
+
+  .gutter:hover::before,
+  .gutter:focus-visible::before {
+    width: 2px;
+    background: var(--accent);
+  }
+
+  .gutter:focus-visible {
+    outline: none;
+  }
+</style>

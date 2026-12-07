@@ -108,6 +108,25 @@ such button: its only LLM is the read-only chat.
 Errors: `badStage`, `emptyTask`, `emptyInsertion`, `insertionTooLarge`,
 `logTampered`, plus the gate errors above.
 
+## Present: master plus one file per slide
+
+The Present panel has two agent runs, both text-only (`--auto` is never passed):
+
+- **Build** (`mode: "present"`) reads `present.qmd` plus the chapter context and
+  asks the model for one JSON object: a deck title, a `master` qmd and an array
+  of `{title, qmd}` slides. The backend assigns `present-slides-N.qmd` names,
+  validates the master's includes, rejects executable code chunks and writes
+  the files under `_site/<chapter>/`. The model never writes a file.
+- **Render-Full** (`mode: "present-full"`) sends the current master and the
+  slide titles back to the model, asks for a corrected master, validates the
+  includes, then runs `quarto render --to revealjs --no-execute`. The generated
+  HTML is served by the loopback preview server at
+  `/present/<chapter>/present-master.html`.
+
+Both runs append `### Agent … [present build …]` / `[present master …]` blocks
+with the decision id and a capped copy of the answer. They are signed decisions
+but are excluded from the Decisions execute queue.
+
 ## Drafting a surprise or decision
 
 **✦ Ask agent** in the Decisions composer calls `draft_entry`. It signs a

@@ -42,6 +42,10 @@ const MAX_INSERT_LOG_CHARS: usize = 8000;
 const MAX_INSERT_CHARS: usize = 20_000;
 /// A decisions/surprises entry is a line, not a paragraph.
 const MAX_ENTRY_CHARS: usize = 240;
+/// A presentation deck is several slides of Markdown, not a whole book.
+const MAX_PRESENT_CHARS: usize = 200_000;
+/// The presentation build and master check are bounded like an insertion.
+const PRESENT_TIMEOUT_SECONDS: u64 = 300;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -118,6 +122,7 @@ pub fn run(
         &format!("numtac-agent-{id}.md"),
         true,
         parameters.timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS),
+        "Work through the attached NumTacStudio brief and carry out its task.",
     )?;
 
     let label = outcome_label(&spawned);
@@ -190,6 +195,7 @@ pub fn insert(
         &format!("numtac-agent-{id}-insert.md"),
         false,
         parameters.timeout_seconds.unwrap_or(INSERT_TIMEOUT_SECONDS),
+        "Answer the attached NumTacStudio insertion request with the Markdown to insert.",
     )?;
 
     let insertion = clean_insertion(&spawned.parsed.text);
@@ -273,6 +279,7 @@ pub fn draft(
         &format!("numtac-agent-{id}-draft.md"),
         false,
         INSERT_TIMEOUT_SECONDS,
+        "Answer the attached NumTacStudio entry draft with one line.",
     )?;
 
     let entry = clean_entry(&spawned.parsed.text);
@@ -312,6 +319,156 @@ pub fn draft(
     };
 
     Ok((run, entry))
+}
+
+/// Builds the Present deck from `present.qmd`.
+///
+/// The model runs without `--auto`: it returns a JSON deck, and `present.rs`
+/// writes `present-master.qmd` plus `present-slides-N.qmd` under `_site/`.
+/// The model never touches the chapter itself.
+pub fn present_build(chapter: &Path, decision: &Decision) -> AppResult<(AgentRun, String)> {
+    let (id, parameters) = authorise(decision)?;
+    let agent = allowed_agent(&parameters)?;
+    let chapter = canonical(chapter)?;
+    let prompt = build_present_prompt(&chapter)?;
+    let spawned = execute(
+        &chapter,
+        &agent,
+        parameters.model.as_deref(),
+        &prompt,
+        &format!("numtac-agent-{id}-present.md"),
+        false,
+        parameters
+            .timeout_seconds
+            .unwrap_or(PRESENT_TIMEOUT_SECONDS),
+        "Answer the attached NumTacStudio presentation brief with the JSON deck.",
+    )?;
+
+    let answer = clean_insertion(&spawned.parsed.text);
+    if answer.is_empty() {
+        return Err(AppError::new(
+            "emptyPresent",
+            format!(
+                "the agent returned no deck (exit {:?}); nothing was written",
+                spawned.exit_code
+            ),
+        ));
+    }
+    if answer.chars().count() > MAX_PRESENT_CHARS {
+        return Err(AppError::new(
+            "presentTooLarge",
+            format!(
+                "the agent returned {} characters; the limit is {MAX_PRESENT_CHARS}",
+                answer.chars().count()
+            ),
+        ));
+    }
+
+    let label = outcome_label(&spawned);
+    append_present_log(
+        &chapter,
+        &id,
+        &agent,
+        parameters.model.as_deref(),
+        "build",
+        &label,
+        &spawned,
+        &answer,
+    )?;
+
+    let run = AgentRun {
+        decision_id: id,
+        agent,
+        model: parameters.model,
+        task: "Build the Present deck".to_string(),
+        exit_code: spawned.exit_code,
+        timed_out: spawned.timed_out,
+        duration_ms: spawned.duration_ms,
+        tool_calls: spawned.parsed.tool_calls,
+        output: spawned.parsed.text,
+        stderr: spawned.stderr,
+        cost: spawned.parsed.cost,
+        truncated: spawned.truncated,
+    };
+
+    Ok((run, answer))
+}
+
+/// Reviews the generated `present-master.qmd` and returns a corrected master.
+///
+/// This is the LLM half of **Render-Full**: it may reorder slides or add
+/// title/section slides, but it cannot change the slide files.
+pub fn present_master(
+    chapter: &Path,
+    decision: &Decision,
+    master: &str,
+    slides: &[(String, String)],
+) -> AppResult<(AgentRun, String)> {
+    let (id, parameters) = authorise(decision)?;
+    let agent = allowed_agent(&parameters)?;
+    let chapter = canonical(chapter)?;
+    let prompt = build_master_prompt(master, slides);
+    let spawned = execute(
+        &chapter,
+        &agent,
+        parameters.model.as_deref(),
+        &prompt,
+        &format!("numtac-agent-{id}-present-master.md"),
+        false,
+        parameters
+            .timeout_seconds
+            .unwrap_or(PRESENT_TIMEOUT_SECONDS),
+        "Answer the attached NumTacStudio master check with the corrected Quarto master.",
+    )?;
+
+    let answer = clean_insertion(&spawned.parsed.text);
+    if answer.is_empty() {
+        return Err(AppError::new(
+            "emptyPresentMaster",
+            format!(
+                "the agent returned no master (exit {:?}); the existing master was kept",
+                spawned.exit_code
+            ),
+        ));
+    }
+    if answer.chars().count() > MAX_PRESENT_CHARS {
+        return Err(AppError::new(
+            "presentTooLarge",
+            format!(
+                "the agent returned {} characters; the limit is {MAX_PRESENT_CHARS}",
+                answer.chars().count()
+            ),
+        ));
+    }
+
+    let label = outcome_label(&spawned);
+    append_present_log(
+        &chapter,
+        &id,
+        &agent,
+        parameters.model.as_deref(),
+        "master",
+        &label,
+        &spawned,
+        &answer,
+    )?;
+
+    let run = AgentRun {
+        decision_id: id,
+        agent,
+        model: parameters.model,
+        task: "Check the Present master".to_string(),
+        exit_code: spawned.exit_code,
+        timed_out: spawned.timed_out,
+        duration_ms: spawned.duration_ms,
+        tool_calls: spawned.parsed.tool_calls,
+        output: spawned.parsed.text,
+        stderr: spawned.stderr,
+        cost: spawned.parsed.cost,
+        truncated: spawned.truncated,
+    };
+
+    Ok((run, answer))
 }
 
 fn authorise(decision: &Decision) -> AppResult<(String, AgentParameters)> {
@@ -409,6 +566,7 @@ fn execute(
     prompt_name: &str,
     auto_tools: bool,
     timeout_seconds: u64,
+    final_message: &str,
 ) -> AppResult<Spawned> {
     let prompt_path = std::env::temp_dir().join(prompt_name);
     std::fs::write(&prompt_path, prompt)
@@ -428,11 +586,7 @@ fn execute(
     if let Some(model) = model {
         command.arg("--model").arg(model);
     }
-    command.arg(if auto_tools {
-        "Work through the attached NumTacStudio brief and carry out its task."
-    } else {
-        "Answer the attached NumTacStudio insertion request with the Markdown to insert."
-    });
+    command.arg(final_message);
 
     let result = spawn_agent(command, chapter, agent, timeout_seconds);
     let _ = std::fs::remove_file(&prompt_path);
@@ -632,6 +786,84 @@ fn build_insert_prompt(
     Ok(prompt)
 }
 
+/// The brief for a Present deck: the scientist's raw notes plus the chapter
+/// context and the plot inventory. The model returns one JSON object.
+fn build_present_prompt(chapter: &Path) -> AppResult<String> {
+    let present = std::fs::read_to_string(chapter.join("present.qmd"))
+        .map_err(|err| AppError::new("io", format!("cannot read present.qmd: {err}")))?;
+
+    let mut prompt = String::new();
+    prompt.push_str("# NumTacStudio presentation build\n\n");
+    prompt.push_str("## The scientist's present.qmd\n\n");
+    prompt.push_str("~~~markdown\n");
+    prompt.push_str(present.trim_end());
+    prompt.push_str("\n~~~\n\n");
+
+    prompt.push_str("## Chapter context (read-only)\n\n");
+    for file in ["instruct.qmd", "results.qmd", "draft.qmd", "publish.qmd"] {
+        let Ok(text) = std::fs::read_to_string(chapter.join(file)) else {
+            continue;
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        prompt.push_str(&format!(
+            "### {file}\n\n~~~markdown\n{}\n~~~\n\n",
+            text.trim_end()
+        ));
+    }
+
+    append_plot_inventory(&mut prompt, chapter);
+
+    prompt.push_str(
+        "## What to return\n\n\
+         Return ONE JSON object and nothing else. No code fence, no commentary.\n\n\
+         {\n\
+           \"title\": \"deck title\",\n\
+           \"master\": \"---\\ntitle: ...\\nformat: revealjs\\nembed-resources: true\\n---\\n\\n{{< include present-slides-1.qmd >}}\\n...\",\n\
+           \"slides\": [\n\
+             {\"title\": \"slide title\", \"qmd\": \"## slide title\\n\\nslide content\"}\n\
+           ]\n\
+         }\n\n\
+         ## Rules\n\n\
+         - The app writes your slides as `present-slides-1.qmd`, `present-slides-2.qmd`, ... in the order you return them, and writes `present-master.qmd` from the `master` field.\n\
+         - `master` must start with YAML frontmatter containing `format: revealjs` and `embed-resources: true`, and must include every slide exactly once with `{{< include present-slides-N.qmd >}}`.\n\
+         - Each slide qmd starts with `## <slide title>` and contains only that slide. No YAML frontmatter, no `{{< include >}}`, no executable code chunks.\n\
+         - Quarto creates the opening title slide from the master's YAML `title`, `subtitle`, `author`, `institute` and `date`. Put the title-slide text there; do not duplicate it as the first entry of `slides`. Start `slides` with the first content slide unless the scientist explicitly asks for a second opening slide.\n\
+         - Use Quarto reveal.js layout: `::: {.columns}` / `::: {.column width=\"50%\"}` for columns, callouts, `$...$`/`$$...$$` maths.\n\
+         - For an interactive HTML plot (`plots/<file>.html`), embed it as raw HTML: `<iframe src=\"plots/<file>.html\" width=\"100%\" height=\"420\" style=\"border:0\"></iframe>`. For a static image (`plots/<file>.png|jpg|svg`), use `![caption](plots/<file>){#fig-<id>}`.\n\
+         - Preserve the scientist's wording, numbers, units and claims. Never invent a result, citation or value.\n\
+         - The scientist wrote the content and the layout intent; you only translate it into a clean reveal.js deck. Do not add new scientific claims.\n\
+         - Aim for 5-15 slides, one idea per slide. Use the chapter context only to resolve names and context.\n\
+         - Do not write any file. The app writes the files from your JSON.\n",
+    );
+
+    Ok(prompt)
+}
+
+/// The brief for the Render-Full master check.
+fn build_master_prompt(master: &str, slides: &[(String, String)]) -> String {
+    let mut prompt = String::new();
+    prompt.push_str("# NumTacStudio presentation master check\n\n");
+    prompt.push_str("## Current present-master.qmd\n\n~~~markdown\n");
+    prompt.push_str(master.trim_end());
+    prompt.push_str("\n~~~\n\n## Slide files\n\n");
+    for (file, title) in slides {
+        prompt.push_str(&format!("- `{file}` — {title}\n"));
+    }
+    prompt.push_str(
+        "\n## What to return\n\n\
+         Return ONLY the corrected `present-master.qmd`. No code fence, no commentary.\n\n\
+         ## Rules\n\n\
+         - Keep the YAML frontmatter and make sure it contains `format: revealjs` and `embed-resources: true`.\n\
+         - Include every slide file exactly once, in the best presentation order, with `{{< include present-slides-N.qmd >}}`.\n\
+         - You may add title, section or divider slides in the master, but do not change the slide files.\n\
+         - Do not use `{{< include >}}` for anything except the listed `present-slides-N.qmd` files.\n\
+         - Do not add executable code chunks.\n",
+    );
+    prompt
+}
+
 /// Lists the chapter's plot files so the agent can reference real figures.
 fn append_plot_inventory(prompt: &mut String, chapter: &Path) {
     prompt.push_str("## Available plots\n\n");
@@ -728,6 +960,45 @@ fn append_draft_log(
             .unwrap_or_else(|| "none".to_string()),
         spawned.duration_ms,
     );
+
+    decision_log::append(chapter, &block).map(|_| ())
+}
+
+/// Records one Present build or master check. The full deck lives in `_site/`;
+/// the log keeps the decision id and a capped copy of the model's answer.
+#[allow(clippy::too_many_arguments)]
+fn append_present_log(
+    chapter: &Path,
+    decision_id: &str,
+    agent: &str,
+    model: Option<&str>,
+    phase: &str,
+    label: &str,
+    spawned: &Spawned,
+    answer: &str,
+) -> AppResult<()> {
+    let mut block = format!(
+        "### Agent {} [present {phase} {label}]\n- decision: {decision_id}\n- agent: {agent}\n- model: {}\n- phase: {phase}\n- exit-code: {}\n- duration-ms: {}\n",
+        signing::now_iso8601(),
+        model.unwrap_or("default"),
+        spawned
+            .exit_code
+            .map(|code| code.to_string())
+            .unwrap_or_else(|| "none".to_string()),
+        spawned.duration_ms,
+    );
+
+    if let Some(cost) = spawned.parsed.cost {
+        block.push_str(&format!("- cost: {cost:.4}\n"));
+    }
+
+    block.push_str("\n#### Output\n\n~~~text\n");
+    let mut short: String = answer.chars().take(MAX_INSERT_LOG_CHARS).collect();
+    if answer.chars().count() > MAX_INSERT_LOG_CHARS {
+        short.push('…');
+    }
+    block.push_str(&short);
+    block.push_str("\n~~~\n");
 
     decision_log::append(chapter, &block).map(|_| ())
 }

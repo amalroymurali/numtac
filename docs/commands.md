@@ -286,6 +286,70 @@ it into the buffer and the scientist saves.
 Errors: `badStage`, `emptyTask`, `emptyInsertion`, `insertionTooLarge`,
 `notSigned`, `badSignature`, `agentNotAllowed`, `spawn`, `logTampered`.
 
+## `build_present`
+
+Turns `present.qmd` into a generated slide deck.
+
+```ts
+buildPresent(chapterPath): Promise<PresentBuild>
+```
+
+`PresentBuild`: `{ decision, run, deck }`, where `deck` is `{ title, master,
+masterPath, slides, builtAtMs, full }` and each slide is `{ file, title, qmd }`.
+The command signs a decision with `mode: "present"`, runs the agent without
+`--auto`, and validates the returned JSON. It writes:
+
+```
+<study>/_site/<chapter>/present-master.qmd
+<study>/_site/<chapter>/present-slides-N.qmd
+<study>/_site/<chapter>/present-manifest.json
+```
+
+The chapter root is never touched. Executable code chunks and nested
+`{{< include >}}` shortcodes in a slide are rejected. A missing, duplicate or
+non-slide include in the master falls back to a deterministic master.
+
+Errors: `emptyPresent`, `badPresent`, `presentTooLarge`, `notSigned`,
+`badSignature`, `agentNotAllowed`, `spawn`, `logTampered`, `io`.
+
+## `load_present`
+
+Reads the last generated deck without calling the model.
+
+```ts
+loadPresent(chapterPath): Promise<PresentDeck | null>
+```
+
+Returns `null` when `_site/<chapter>/present-manifest.json` does not exist.
+`deck.full` is set when a previous Render-Full produced
+`present-master.html`.
+
+Errors: `badPresent`, `io`.
+
+## `render_present_full`
+
+Checks the master with the model, then renders the real Reveal.js deck.
+
+```ts
+renderPresentFull(chapterPath): Promise<PresentFull>
+```
+
+`PresentFull`: `{ decision, run, url, builtAtMs, warning }`. The command signs a
+decision with `mode: "present-full"`, asks the model to review
+`present-master.qmd`, validates the includes, then runs:
+
+```sh
+quarto render present-master.qmd --to revealjs --no-execute --output present-master.html
+```
+
+`--no-execute` is mandatory. The HTML is served at
+`/present/<chapter>/present-master.html` by the loopback preview server, so the
+frontend can embed it in an iframe. If the model's master check fails or returns
+an unusable master, the previous master is rendered and `warning` explains why.
+
+Errors: `noPresent`, `presentRender`, `notSigned`, `badSignature`,
+`agentNotAllowed`, `spawn`, `logTampered`, `io`.
+
 ## `submit_job`
 
 Submits a signed decision's script over SSH and logs the Slurm job id.

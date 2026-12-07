@@ -103,8 +103,59 @@ page is ordinary HTML and may embed plots from `/plots/<chapter>/…`. It is
 built or changed by the build agent in the Decisions panel, or edited directly
 on disk.
 
-## Draft, Publish, Present
+## Draft and Publish
 
 These keep the split source editor + Quarto preview. Their panels are ordinary
-`.qmd` stage files; publish and present remain authoring surfaces until the
-render pipeline lands.
+`.qmd` stage files; publish remains an authoring surface until the site render
+pipeline lands.
+
+## Present
+
+The Present panel is a three-part workspace:
+
+- **Left — Slides** — the generated slide list, with a **Full deck** entry.
+  Clicking a slide previews only that slide; it is instant and does not call the
+  model.
+- **Centre — `present.qmd`** — the full `ProseStage` editor, exactly like the
+  ScratchPad editor: live Markdown, the format bar, outline, plots/images, maths
+  and **✦ Agent at cursor**. This is the scientist's content and layout intent,
+  not Quarto syntax.
+- **Right — Preview** — the selected slide, or the rendered Reveal.js deck.
+
+`present.qmd` is **not rendered directly**. Saving it (⌘S or the Save button)
+bumps the document's save epoch; the panel then asks the local model to turn
+the notes into:
+
+```
+<study>/_site/<chapter>/
+  present-master.qmd        # reveal.js master, includes every slide
+  present-slides-1.qmd      # one slide per file
+  present-slides-2.qmd
+  …
+  present-manifest.json     # app index; generated
+  present-master.html       # Render-Full output; generated
+```
+
+The chapter root stays closed — the generated files live under `_site`, never
+next to `present.qmd`. The model returns JSON; the backend validates it,
+assigns the slide file names, rejects executable code chunks and writes the
+files atomically. The **Build deck / Rebuild** button runs the same build
+explicitly.
+
+**Render-Full** asks the model to check `present-master.qmd` (it may reorder
+slides or add title/section slides), then runs:
+
+```sh
+quarto render present-master.qmd --to revealjs --no-execute --output present-master.html
+```
+
+The real Reveal.js deck is served by the loopback preview server at
+`/present/<chapter>/present-master.html` and embedded in the right pane.
+`--no-execute` is mandatory: the model's Markdown must never run code. The
+**Source** toggle shows the generated master or the selected slide qmd.
+
+The convention is also packaged as the global **NumTacStudio Present** skill,
+so an interactive OpenCode session asked to work on a presentation follows the
+same master-plus-slides layout. Present builds are signed decisions with
+`mode: present` / `present-full`; they are recorded in `decisions.qmd` but do
+not join the Decisions execute queue.

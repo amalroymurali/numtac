@@ -86,13 +86,22 @@
     }
   }
 
-  // Only build decisions join the execute queue. Chat, insert and draft runs
-  // have their own signed records; shell and job decisions have their own path.
+  // Only build decisions join the execute queue. Chat, insert, draft and
+  // Present builds have their own signed records; shell and job decisions have
+  // their own path.
   function isBuildDecision(item: Decision): boolean {
     if (item.kind !== 'decision') return false
     const params = parametersOf(item)
     const mode = typeof params.mode === 'string' ? params.mode : ''
-    if (mode === 'chat' || mode === 'chat-readonly' || mode === 'insert' || mode === 'draft') {
+    if (
+      mode === 'chat' ||
+      mode === 'chat-readonly' ||
+      mode === 'insert' ||
+      mode === 'draft' ||
+      mode === 'present' ||
+      mode === 'present-master' ||
+      mode === 'present-full'
+    ) {
       return false
     }
     if ('command' in params || 'host' in params || 'script' in params) return false
