@@ -59,6 +59,11 @@
       ? `${study.previewBaseUrl}${full.url}?t=${full.builtAtMs}`
       : null,
   )
+  let slidePreviewUrl = $derived(
+    slidePreview && study.previewBaseUrl !== null
+      ? `${study.previewBaseUrl}${slidePreview.url}`
+      : null,
+  )
 
   $effect(() => {
     const target = chapter
@@ -479,7 +484,7 @@
         {fullError}
         {notice}
         {run}
-        {slidePreview}
+        {slidePreviewUrl}
         {slidePreviewLoading}
         {slidePreviewError}
         onrebuild={() => void buildDeck()}

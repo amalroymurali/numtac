@@ -1,10 +1,5 @@
 <script lang="ts">
-  import type {
-    PresentDeck,
-    PresentRunView,
-    PresentSlide,
-    PresentSlidePreview,
-  } from '../api'
+  import type { PresentDeck, PresentRunView, PresentSlide } from '../api'
   import SlideCanvas from './SlideCanvas.svelte'
 
   let {
@@ -20,7 +15,7 @@
     fullError,
     notice,
     run,
-    slidePreview,
+    slidePreviewUrl,
     slidePreviewLoading,
     slidePreviewError,
     onrebuild,
@@ -40,7 +35,7 @@
     fullError: string | null
     notice: string | null
     run: PresentRunView | null
-    slidePreview: PresentSlidePreview | null
+    slidePreviewUrl: string | null
     slidePreviewLoading: boolean
     slidePreviewError: string | null
     onrebuild: () => void
@@ -171,10 +166,10 @@
       {/if}
     {:else if slide}
       <div class="slide-preview">
-        {#if slidePreview}
+        {#if slidePreviewUrl}
           <iframe
             class="deck"
-            src={slidePreview.url}
+            src={slidePreviewUrl}
             title="Quarto slide preview"
             sandbox="allow-scripts allow-same-origin allow-popups allow-downloads"
           ></iframe>
