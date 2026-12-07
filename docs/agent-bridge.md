@@ -123,9 +123,12 @@ The Present panel has two agent runs, both text-only (`--auto` is never passed):
   HTML is served by the loopback preview server at
   `/present/<chapter>/present-master.html`.
 
-Both runs append `### Agent … [present build …]` / `[present master …]` blocks
-with the decision id and a capped copy of the answer. They are signed decisions
-but are excluded from the Decisions execute queue.
+Build and chat runs append `### Agent … [present build …]` / `[present chat …]`
+blocks with the decision id and a capped copy of the answer. They are signed
+decisions but are excluded from the Decisions execute queue. Render-Full still
+needs a signed authorisation for its read-only master check, but it uses an
+**unlogged** signature: a render is not a decision, so it writes no entry to
+`decisions.qmd`.
 
 ## Drafting a surprise or decision
 

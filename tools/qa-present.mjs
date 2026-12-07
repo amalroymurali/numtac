@@ -124,16 +124,25 @@ assert.ok(titles.some((title) => title.includes('Overview')), 'Overview slide is
 assert.ok(titles.some((title) => title.includes('Details')), 'Details slide is missing')
 assert.ok(titles.some((title) => title.includes('Thank you')), 'Thank you slide is missing')
 
-await waitFor(
-  `document.querySelector('iframe.deck')?.src.includes('demo-slide.html')`,
-  5_000,
-  'the Quarto slide preview',
+// Selecting a slide must not render it: the first slide has no render yet.
+assert.equal(
+  await evaluate(`document.querySelector('iframe.deck') ? 'iframe' : 'none'`),
+  'none',
+  'selecting a slide rendered it automatically',
 )
 assert.ok(
-  (await evaluate(`document.querySelector('iframe.deck')?.src ?? ''`)).includes(
-    'title=Overview',
+  (await evaluate(`document.querySelector('.slide-state')?.innerText ?? ''`)).includes(
+    'not been rendered',
   ),
-  'the first slide preview is not Overview',
+  'the not-rendered state is missing',
+)
+
+// Rendering is explicit.
+await evaluate(clickButton('Render slide'))
+await waitFor(
+  `document.querySelector('iframe.deck')?.src.includes('title=Overview')`,
+  10_000,
+  'the Overview Quarto preview',
 )
 
 // Saving present.qmd must rebuild the deck through the saveEpoch hook.
@@ -164,17 +173,37 @@ assert.equal(
   'saving present.qmd did not rebuild the deck',
 )
 
-// Clicking a slide must switch the fast preview without rebuilding.
+// The rebuild keeps the previous render but marks it stale; it must stay open
+// and selecting another slide still must not run Quarto.
+await waitFor(
+  `document.querySelector('.badge.stale')?.textContent.includes('render stale')`,
+  5_000,
+  'the stale render marker',
+)
+assert.ok(
+  (await evaluate(`document.querySelector('iframe.deck')?.src ?? ''`)).includes(
+    'title=Overview',
+  ),
+  'the stale render should stay open',
+)
+
 await evaluate(`(() => {
-  const item = [...document.querySelectorAll('.slide-item')]
+  const row = [...document.querySelectorAll('.slide-row')]
     .find((candidate) => candidate.innerText.includes('Details'))
-  if (!item) throw new Error('Details slide is missing')
-  item.click()
+  if (!row) throw new Error('Details slide is missing')
+  row.querySelector('.slide-item').click()
 })()`)
+await sleep(250)
+assert.equal(
+  await evaluate(`document.querySelector('iframe.deck') ? 'iframe' : 'none'`),
+  'none',
+  'selecting Details rendered it automatically',
+)
+await evaluate(clickButton('Render slide'))
 await waitFor(
   `document.querySelector('iframe.deck')?.src.includes('title=Details')`,
-  5_000,
-  'the Details slide preview',
+  10_000,
+  'the Details Quarto preview',
 )
 
 // Full screen must present the preview and leave again.
@@ -221,6 +250,32 @@ await evaluate(`(() => {
 })()`)
 await sleep(200)
 
+// The render toggle excludes a slide from Render-Full and shows the subset.
+const thanksToggle = `(() => {
+  const row = [...document.querySelectorAll('.slide-row')]
+    .find((candidate) => candidate.innerText.includes('Thank you'))
+  if (!row) throw new Error('Thank you row is missing')
+  return row.querySelector('.include')
+})()`
+await evaluate(`${thanksToggle}.click()`)
+await waitFor(
+  `${thanksToggle}.getAttribute('aria-checked') === 'false'`,
+  3_000,
+  'the Thank you slide to be excluded',
+)
+assert.ok(
+  (await evaluate(`document.querySelector('.slide-item.full')?.innerText ?? ''`)).includes(
+    '2/3',
+  ),
+  'the Full deck row does not show the subset',
+)
+await evaluate(`${thanksToggle}.click()`)
+await waitFor(
+  `${thanksToggle}.getAttribute('aria-checked') === 'true'`,
+  3_000,
+  'the Thank you slide to be included again',
+)
+
 // Render-Full must produce the full-deck iframe.
 await evaluate(`(() => {
   const button = [...document.querySelectorAll('button')]
@@ -241,12 +296,22 @@ assert.equal(
   'Full deck',
   'the preview did not switch to Full deck',
 )
+assert.equal(
+  await evaluate(
+    `document.querySelector('.slide-item.full .mark')?.classList.contains('latest') ?? false`,
+  ),
+  true,
+  'the full deck is not marked current',
+)
 
 const shot = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(shot.data, 'base64'))
 console.log('present: full ProseStage editor (format bar, agent, outline)')
 console.log('build deck: 3 slides + Full deck entry')
-console.log('click a slide: Quarto preview switches')
+console.log('selecting a slide: opens the last render, never renders')
+console.log('render slide: explicit Quarto render')
+console.log('rebuild: the old render is kept and marked stale')
+console.log('render toggle: excludes a slide from Render-Full')
 console.log('full screen: enters and leaves the preview')
 console.log('source toggle: shows the slide qmd')
 console.log('Render-Full: iframe loads the full deck')

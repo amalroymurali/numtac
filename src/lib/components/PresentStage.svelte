@@ -8,11 +8,12 @@
     presentRun,
     renderPresentFull,
     renderPresentSlide,
+    setPresentSlideRender,
     type ChapterEntry,
     type PresentDeck,
     type PresentFullView,
     type PresentRunView,
-    type PresentSlidePreview,
+    type PresentSlide,
   } from '../api'
   import { docs } from '../docs.svelte'
   import { startColumnDrag } from '../drag'
@@ -38,10 +39,8 @@
   let consoleOpen = $state(false)
   let run = $state<PresentRunView | null>(null)
   let sending = $state(false)
-  let slidePreview = $state<PresentSlidePreview | null>(null)
-  let slidePreviewLoading = $state(false)
-  let slidePreviewError = $state<string | null>(null)
-  let previewSeq = 0
+  let renderingSlide = $state(false)
+  let slideRenderError = $state<string | null>(null)
   let buildSeq = 0
   let loadSeq = 0
   let lastSaveEpoch = -1
@@ -59,10 +58,19 @@
       ? `${study.previewBaseUrl}${full.url}?t=${full.builtAtMs}`
       : null,
   )
+  let slidePreview = $derived(slide?.preview ?? null)
   let slidePreviewUrl = $derived(
     slidePreview && study.previewBaseUrl !== null
-      ? `${study.previewBaseUrl}${slidePreview.url}`
+      ? `${study.previewBaseUrl}${slidePreview.url}${
+          slidePreview.url.includes('?') ? '&' : '?'
+        }t=${slidePreview.builtAtMs}`
       : null,
+  )
+  let canRenderFull = $derived(
+    Boolean(deck?.slides.some((item) => item.render)),
+  )
+  let enabledCount = $derived(
+    deck?.slides.filter((item) => item.render).length ?? 0,
   )
 
   $effect(() => {
@@ -114,53 +122,13 @@
     }
   })
 
-  // The selected slide is a real Quarto render, using the generated master's
-  // frontmatter. Debounce rapid clicks; the backend serialises and caches.
-  $effect(() => {
-    const target = chapter
-    const index = typeof selected === 'number' ? selected : null
-    if (index === null || !deck) {
-      slidePreview = null
-      slidePreviewLoading = false
-      slidePreviewError = null
-      return
-    }
-
-    const seq = ++previewSeq
-    slidePreviewLoading = true
-    slidePreviewError = null
-    let timer: ReturnType<typeof setTimeout> | undefined
-    timer = setTimeout(() => {
-      void (async () => {
-        try {
-          const result = await renderPresentSlide(target.path, index)
-          if (seq !== previewSeq || chapter.path !== target.path) return
-          slidePreview = result
-        } catch (cause) {
-          if (seq === previewSeq && chapter.path === target.path) {
-            slidePreview = null
-            slidePreviewError = describeError(cause)
-          }
-        } finally {
-          if (seq === previewSeq) slidePreviewLoading = false
-        }
-      })()
-    }, 120)
-
-    return () => {
-      if (timer) clearTimeout(timer)
-    }
-  })
-
   async function load(target: ChapterEntry): Promise<void> {
     const seq = ++loadSeq
     lastSaveEpoch = -1
     loading = true
     consoleOpen = false
-    previewSeq += 1
-    slidePreview = null
-    slidePreviewLoading = false
-    slidePreviewError = null
+    renderingSlide = false
+    slideRenderError = null
     deck = null
     full = null
     run = null
@@ -207,7 +175,7 @@
 
   async function buildDeck(open = true): Promise<void> {
     if (open) consoleOpen = true
-    if (building || fullBuilding || loading || activeRun) {
+    if (building || fullBuilding || loading || activeRun || renderingSlide) {
       pendingBuild = true
       return
     }
@@ -250,7 +218,11 @@
 
   async function renderFull(): Promise<void> {
     consoleOpen = true
-    if (fullBuilding || building || activeRun || !deck) return
+    if (fullBuilding || building || activeRun || renderingSlide || !deck) return
+    if (!canRenderFull) {
+      error = 'Enable at least one slide before Render-Full.'
+      return
+    }
 
     const target = chapter
     fullBuilding = true
@@ -260,7 +232,11 @@
     try {
       const result = await renderPresentFull(target.path)
       if (chapter.path !== target.path) return
-      full = { url: result.url, builtAtMs: result.builtAtMs }
+      full = {
+        url: result.url,
+        builtAtMs: result.builtAtMs,
+        stale: false,
+      }
       selected = 'full'
       notice = result.warning
         ? `Full deck rendered. ${result.warning}`
@@ -319,7 +295,7 @@
   }
 
   async function sendMessage(text: string): Promise<void> {
-    if (sending || building || fullBuilding || activeRun) return
+    if (sending || building || fullBuilding || activeRun || renderingSlide) return
     const target = chapter
     sending = true
     error = null
@@ -360,6 +336,72 @@
   function select(value: number | 'full'): void {
     selected = value
     fullError = null
+    slideRenderError = null
+  }
+
+  // Rendering a slide is explicit: selecting one only opens the last render,
+  // because Quarto on a heavy slide should never run just from a click.
+  async function renderSlide(): Promise<void> {
+    if (
+      typeof selected !== 'number' ||
+      !deck ||
+      renderingSlide ||
+      building ||
+      fullBuilding ||
+      activeRun
+    ) {
+      return
+    }
+
+    const target = chapter
+    const index = selected
+    const item = deck.slides[index]
+    if (!item) return
+
+    renderingSlide = true
+    slideRenderError = null
+    try {
+      const result = await renderPresentSlide(target.path, index)
+      if (chapter.path !== target.path) return
+      const current = deck
+      if (!current || current.slides[index]?.file !== item.file) return
+      deck = {
+        ...current,
+        slides: current.slides.map((slideItem, slideIndex) =>
+          slideIndex === index
+            ? {
+                ...slideItem,
+                preview: {
+                  url: result.url,
+                  builtAtMs: result.builtAtMs,
+                  stale: false,
+                },
+              }
+            : slideItem,
+        ),
+      }
+    } catch (cause) {
+      if (chapter.path === target.path) {
+        slideRenderError = describeError(cause)
+      }
+    } finally {
+      renderingSlide = false
+    }
+  }
+
+  async function toggleRender(item: PresentSlide): Promise<void> {
+    if (!deck || building || fullBuilding || activeRun || renderingSlide) return
+    const target = chapter
+    try {
+      const next = await setPresentSlideRender(
+        target.path,
+        item.file,
+        !item.render,
+      )
+      if (chapter.path === target.path) deck = next
+    } catch (cause) {
+      if (chapter.path === target.path) error = describeError(cause)
+    }
   }
 
   function startSplitDrag(event: PointerEvent): void {
@@ -424,20 +466,63 @@
           >
             <span class="glyph" aria-hidden="true">▣</span>
             <span class="label">Full deck</span>
-            {#if full}<span class="ready" title="A Reveal.js render exists">●</span>{/if}
+            {#if enabledCount !== deck.slides.length}
+              <span
+                class="subset"
+                title="{enabledCount} of {deck.slides.length} slides enabled for Render-Full"
+              >{enabledCount}/{deck.slides.length}</span>
+            {/if}
+            {#if full}
+              <span
+                class="mark"
+                class:latest={!full.stale}
+                class:stale={full.stale}
+                title={full.stale
+                  ? 'The rendered deck does not match the current selection'
+                  : 'The full deck render is current'}
+              ></span>
+            {/if}
           </button>
           <div class="slide-list">
             {#each deck.slides as item, index (item.file)}
-              <button
-                type="button"
-                class="slide-item"
-                class:active={selected === index}
-                title={item.title}
-                onclick={() => select(index)}
-              >
-                <span class="num">{index + 1}</span>
-                <span class="label">{item.title}</span>
-              </button>
+              <div class="slide-row" class:active={selected === index}>
+                <button
+                  type="button"
+                  class="slide-item pick"
+                  title={item.title}
+                  onclick={() => select(index)}
+                >
+                  <span class="num">{index + 1}</span>
+                  <span class="label">{item.title}</span>
+                  {#if item.preview}
+                    <span
+                      class="mark"
+                      class:latest={!item.preview.stale}
+                      class:stale={item.preview.stale}
+                      title={item.preview.stale
+                        ? 'Rendered before the last deck change; render again to refresh'
+                        : 'Rendered and current'}
+                    ></span>
+                  {:else}
+                    <span class="mark none" title="Not rendered yet"></span>
+                  {/if}
+                </button>
+                <button
+                  type="button"
+                  class="include"
+                  class:on={item.render}
+                  disabled={building || fullBuilding || activeRun || renderingSlide}
+                  role="switch"
+                  aria-checked={item.render}
+                  aria-label={item.render
+                    ? `Exclude ${item.title} from Render-Full`
+                    : `Include ${item.title} in Render-Full`}
+                  title={item.render
+                    ? 'Included in Render-Full — click to exclude'
+                    : 'Excluded from Render-Full — click to include'}
+                  onclick={() => void toggleRender(item)}
+                >{item.render ? '✓' : ''}</button>
+              </div>
             {/each}
           </div>
         {:else}
@@ -477,7 +562,6 @@
           {slide}
           {selected}
           {fullUrl}
-          chapterId={chapter.id}
           {building}
           {fullBuilding}
           {dirty}
@@ -485,11 +569,14 @@
           {fullError}
           {notice}
           {run}
+          {slidePreview}
           {slidePreviewUrl}
-          {slidePreviewLoading}
-          {slidePreviewError}
+          {renderingSlide}
+          {slideRenderError}
+          {canRenderFull}
           onrebuild={() => void buildDeck()}
           onrenderfull={() => void renderFull()}
+          onsliderender={() => void renderSlide()}
           onopenconsole={openConsole}
           oncancel={() => void cancelRun()}
         />
@@ -587,6 +674,66 @@
     border-color: var(--border-strong);
   }
 
+  .slide-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    border-radius: 5px;
+  }
+
+  .slide-row:hover {
+    background: var(--hover);
+  }
+
+  .slide-row.active {
+    background: var(--selected);
+  }
+
+  .slide-row .slide-item.pick {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+    background: none;
+    border-color: transparent;
+  }
+
+  .slide-row .slide-item.pick:hover {
+    background: none;
+  }
+
+  .include {
+    flex: none;
+    width: 1.15rem;
+    height: 1.15rem;
+    margin-right: 0.2rem;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    font: inherit;
+    font-size: 0.62rem;
+    line-height: 1;
+    color: transparent;
+    background: none;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    cursor: pointer;
+  }
+
+  .include.on {
+    color: var(--ok);
+    border-color: color-mix(in srgb, var(--ok) 45%, var(--border-strong));
+    background: color-mix(in srgb, var(--ok) 10%, transparent);
+  }
+
+  .include:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+
+  .include:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
   .slide-item.full {
     margin: 0.25rem 0.25rem 0;
     width: calc(100% - 0.5rem);
@@ -614,10 +761,33 @@
     white-space: nowrap;
   }
 
-  .ready {
+  .mark {
+    flex: none;
+    width: 0.42rem;
+    height: 0.42rem;
     margin-left: auto;
-    color: var(--ok);
-    font-size: 0.55rem;
+    border-radius: 50%;
+    background: var(--border-strong);
+  }
+
+  .mark.latest {
+    background: var(--ok);
+  }
+
+  .mark.stale {
+    background: var(--warn);
+  }
+
+  .mark.none {
+    background: none;
+    border: 1px solid var(--border-strong);
+  }
+
+  .subset {
+    margin-left: auto;
+    font-size: 0.62rem;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
   }
 
   .side-state {

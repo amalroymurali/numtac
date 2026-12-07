@@ -124,11 +124,15 @@ the slide list as its left pane and the rendered deck beside it.
   and **✦ Agent at cursor**. This is the scientist's content and layout intent,
   not Quarto syntax.
 - **Right, left pane — Slides** — the generated slide list, with a **Full deck**
-  entry. Clicking a slide renders **that slide with Quarto**, using the
+  entry. Clicking a slide **never runs Quarto**: it opens the last render of
+  that slide if one exists, so a heavy slide costs nothing to inspect. The
+  status dot shows whether that render is current (green), stale (amber, the
+  slide or the master changed since it was rendered) or absent (hollow). The
+  **Render slide** button renders the selected slide explicitly, using the
   generated master's frontmatter so the theme, CSS and layout match the real
-  deck. The result is cached under `_site/<chapter>/present-preview.html`, so
-  repeated views are instant; it does not call the model. If Quarto fails, the
-  quick Markdown canvas is shown as a fallback.
+  deck; the result is cached under `_site/<chapter>/present-preview-N.html`.
+  The checkbox on each row includes or excludes the slide from **Render-Full**,
+  so a scientist can iterate on a subset without rendering the whole deck.
 - **Right, main pane — Preview** — the selected slide, or the rendered
   Reveal.js deck. **Full screen** presents it full screen; Esc leaves it.
 
@@ -142,11 +146,13 @@ the notes into:
   present-slides-1.qmd      # one slide per file
   present-slides-2.qmd
   …
-  present-manifest.json     # app index; generated
+  present-manifest.json     # app index; per-slide render toggles
   present-master.html       # Render-Full output; generated
-  present-preview.qmd       # one-slide master for the slide preview; generated
-  present-preview.html      # cached Quarto slide preview; generated
-  present-preview.json      # preview cache key; generated
+  present-preview-1.qmd     # one-slide master for slide 1; generated on demand
+  present-preview-1.html    # cached Quarto slide 1 render; generated on demand
+  present-preview-1.json    # slide 1 preview cache key; generated on demand
+  …
+  present-full.json         # enabled selection of the last Render-Full
   _quarto.yml               # keeps the generated folder its own Quarto project
 ```
 
@@ -186,16 +192,21 @@ its phase and a **Stop** button instead. The session is archived, so it does
 not clutter the OpenCode session list, and it survives while the app is open.
 
 **Render-Full** asks the model to check `present-master.qmd` (it may reorder
-slides or add title/section slides), then runs:
+slides or add title/section slides), then renders only the enabled slides. When
+the selection covers every slide it renders the master directly; otherwise it
+writes `present-render.qmd` with the disabled includes removed (title and
+section slides stay) and runs:
 
 ```sh
-quarto render present-master.qmd --to revealjs --no-execute --output present-master.html
+quarto render present-render.qmd --to revealjs --no-execute --output present-master.html
 ```
 
 The real Reveal.js deck is served by the loopback preview server at
-`/present/<chapter>/present-master.html` and embedded in the right pane.
-`--no-execute` is mandatory: the model's Markdown must never run code. The
-**Source** toggle shows the generated master or the selected slide qmd.
+`/present/<chapter>/present-master.html` and embedded in the right pane. The
+Full deck row shows `N/M` when a subset is active and a green or amber dot for
+a current or stale render. `--no-execute` is mandatory: the model's Markdown
+must never run code. The **Source** toggle shows the generated master or the
+selected slide qmd.
 
 The generated `_site/<chapter>/_quarto.yml` makes that folder its own Quarto
 project (`output-dir: .`, render only `present-master.qmd`). Without it, a
@@ -204,6 +215,8 @@ and fails on an `{{< include >}}` in a logged deck.
 
 The convention is also packaged as the global **NumTacStudio Present** skill,
 so an interactive OpenCode session asked to work on a presentation follows the
-same master-plus-slides layout. Present builds are signed decisions with
-`mode: present` / `present-full`; they are recorded in `decisions.qmd` but do
-not join the Decisions execute queue.
+same master-plus-slides layout. Present builds and chats are signed decisions
+with `mode: present` / `present-chat`; they are recorded in `decisions.qmd` but
+do not join the Decisions execute queue. Renders are **not** decisions: the
+master check runs under an unlogged signed authorisation, and neither
+**Render slide** nor **Render-Full** adds an entry to the Decisions panel.

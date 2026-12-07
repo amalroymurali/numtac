@@ -35,9 +35,9 @@ pub(crate) const MANIFEST_FILE: &str = "present-manifest.json";
 pub(crate) const MASTER_FILE: &str = "present-master.qmd";
 pub(crate) const MASTER_HTML: &str = "present-master.html";
 pub(crate) const SLIDE_PREFIX: &str = "present-slides-";
-const PREVIEW_MASTER_FILE: &str = "present-preview.qmd";
-const PREVIEW_HTML: &str = "present-preview.html";
-const PREVIEW_MANIFEST_FILE: &str = "present-preview.json";
+const PREVIEW_PREFIX: &str = "present-preview-";
+const RENDER_MASTER_FILE: &str = "present-render.qmd";
+const FULL_MANIFEST_FILE: &str = "present-full.json";
 const SITE_PROJECT_FILE: &str = "_quarto.yml";
 const SITE_PROJECT: &str = "project:\n  type: default\n  output-dir: .\n  render:\n    - present-master.qmd\n";
 const PREVIEW_CSS: &str = "<style id=\"numtac-slide-preview\">.reveal .controls,.reveal .progress,.reveal .slide-number{display:none!important}</style>";
@@ -55,6 +55,21 @@ pub struct PresentSlide {
     pub file: String,
     pub title: String,
     pub qmd: String,
+    /// Included when Render-Full renders the deck.
+    pub render: bool,
+    /// The last Quarto render of this slide, if any.
+    pub preview: Option<PresentSlideView>,
+}
+
+/// One slide's rendered HTML and whether it still matches the deck.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresentSlideView {
+    /// Path relative to the loopback preview server.
+    pub url: String,
+    pub built_at_ms: u64,
+    /// The slide or the master changed since this render.
+    pub stale: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -64,6 +79,8 @@ pub struct PresentFullView {
     /// `/present/chapter-01/present-master.html`.
     pub url: String,
     pub built_at_ms: u64,
+    /// The master or the enabled slide selection changed since this render.
+    pub stale: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -99,14 +116,13 @@ pub struct PresentFull {
     pub warning: Option<String>,
 }
 
-/// One selected slide rendered by Quarto for the real slide preview.
+/// The result of rendering one slide on demand.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PresentSlidePreview {
     /// Path relative to the loopback preview server.
     pub url: String,
     pub built_at_ms: u64,
-    pub cached: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,6 +130,15 @@ pub struct PresentSlidePreview {
 struct PreviewManifest {
     slide: String,
     fingerprint: String,
+    built_at_ms: u64,
+}
+
+/// The enabled selection used for the last Render-Full, so the app can tell
+/// whether that HTML still matches the current deck and selection.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FullManifest {
+    selection: Vec<String>,
     built_at_ms: u64,
 }
 
@@ -132,6 +157,13 @@ struct Manifest {
 struct ManifestSlide {
     file: String,
     title: String,
+    /// Defaults to true so manifests written before the toggle stay complete.
+    #[serde(default = "default_true")]
+    render: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Deserialize)]
@@ -169,15 +201,9 @@ pub fn load(chapter: &Path) -> AppResult<Option<PresentDeck>> {
         Ok(site) => site,
         Err(_) => return Ok(None),
     };
-    let manifest_path = site.join(MANIFEST_FILE);
-    if !manifest_path.is_file() {
+    let Some(manifest) = read_manifest(&site)? else {
         return Ok(None);
-    }
-
-    let text = fs::read_to_string(&manifest_path)
-        .map_err(|err| AppError::new("io", format!("cannot read the present manifest: {err}")))?;
-    let manifest: Manifest = serde_json::from_str(&text)
-        .map_err(|err| AppError::new("badPresent", format!("the present manifest is invalid: {err}")))?;
+    };
     if manifest.version != 1 {
         return Ok(None);
     }
@@ -188,6 +214,7 @@ pub fn load(chapter: &Path) -> AppResult<Option<PresentDeck>> {
     let master = fs::read_to_string(site.join(MASTER_FILE)).map_err(|err| {
         AppError::new("badPresent", format!("cannot read {MASTER_FILE}: {err}"))
     })?;
+    let frontmatter = preview_frontmatter(&master);
 
     let mut slides = Vec::with_capacity(manifest.slides.len());
     for entry in &manifest.slides {
@@ -195,17 +222,29 @@ pub fn load(chapter: &Path) -> AppResult<Option<PresentDeck>> {
         let qmd = fs::read_to_string(site.join(&file)).map_err(|err| {
             AppError::new("badPresent", format!("cannot read {file}: {err}"))
         })?;
+        let preview = load_slide_preview(chapter, &site, &frontmatter, &file, &qmd)?;
         slides.push(PresentSlide {
             file,
             title: entry.title.clone(),
             qmd,
+            render: entry.render,
+            preview,
         });
     }
 
     let html = site.join(MASTER_HTML);
-    let full = html.is_file().then(|| PresentFullView {
-        url: present_url(chapter, MASTER_HTML),
-        built_at_ms: file_ms(&html),
+    let enabled: Vec<String> = slides
+        .iter()
+        .filter(|slide| slide.render)
+        .map(|slide| slide.file.clone())
+        .collect();
+    let full = html.is_file().then(|| {
+        let built_at_ms = file_ms(&html);
+        PresentFullView {
+            url: present_url(chapter, MASTER_HTML),
+            built_at_ms,
+            stale: full_is_stale(&site, &enabled, built_at_ms, manifest.built_at_ms),
+        }
     });
 
     Ok(Some(PresentDeck {
@@ -218,12 +257,159 @@ pub fn load(chapter: &Path) -> AppResult<Option<PresentDeck>> {
     }))
 }
 
+/// Enables or disables one slide for Render-Full, then returns the reloaded
+/// deck so previews and full-deck staleness are recomputed.
+pub fn set_slide_render(
+    chapter: &Path,
+    slide_file: &str,
+    render: bool,
+) -> AppResult<PresentDeck> {
+    let slide_file = safe_slide_file(slide_file)?;
+    let site = site_dir(chapter)?;
+    let mut manifest = read_manifest(&site)?
+        .ok_or_else(|| AppError::new("noPresent", "build the Present deck first"))?;
+    let entry = manifest
+        .slides
+        .iter_mut()
+        .find(|entry| entry.file == slide_file)
+        .ok_or_else(|| {
+            AppError::new("badSlide", format!("the deck has no slide {slide_file}"))
+        })?;
+    if entry.render != render {
+        entry.render = render;
+        let json = serde_json::to_vec_pretty(&manifest).map_err(|err| {
+            AppError::new("io", format!("cannot encode the present manifest: {err}"))
+        })?;
+        atomic_write(&site.join(MANIFEST_FILE), &json)?;
+    }
+    load(chapter)?.ok_or_else(|| AppError::new("noPresent", "build the Present deck first"))
+}
+
+fn read_manifest(site: &Path) -> AppResult<Option<Manifest>> {
+    let path = site.join(MANIFEST_FILE);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(&path)
+        .map_err(|err| AppError::new("io", format!("cannot read the present manifest: {err}")))?;
+    let manifest = serde_json::from_str::<Manifest>(&text)
+        .map_err(|err| AppError::new("badPresent", format!("the present manifest is invalid: {err}")))?;
+    Ok(Some(manifest))
+}
+
+/// `present-slides-3.qmd` → `3`. The preview artifacts share the number.
+fn preview_stem(slide_file: &str) -> AppResult<&str> {
+    let stem = slide_file
+        .strip_prefix(SLIDE_PREFIX)
+        .and_then(|rest| rest.strip_suffix(".qmd"))
+        .filter(|stem| !stem.is_empty() && stem.chars().all(|c| c.is_ascii_digit()))
+        .ok_or_else(|| {
+            AppError::new(
+                "badPresent",
+                format!("the present manifest names an invalid slide file: {slide_file}"),
+            )
+        })?;
+    Ok(stem)
+}
+
+fn preview_names(slide_file: &str) -> AppResult<(String, String)> {
+    let stem = preview_stem(slide_file)?;
+    Ok((
+        format!("{PREVIEW_PREFIX}{stem}.html"),
+        format!("{PREVIEW_PREFIX}{stem}.json"),
+    ))
+}
+
+fn preview_master_name(slide_file: &str) -> AppResult<String> {
+    let stem = preview_stem(slide_file)?;
+    Ok(format!("{PREVIEW_PREFIX}{stem}.qmd"))
+}
+
+/// The one-slide master keeps the deck's frontmatter but drops the title
+/// metadata, so Quarto does not add a title slide before the selected one.
+fn preview_master_text(frontmatter: &str, slide_file: &str) -> String {
+    format!(
+        "---\n{}\n---\n\n{{{{< include {} >}}}}\n",
+        frontmatter.trim_end(),
+        slide_file
+    )
+}
+
+fn load_slide_preview(
+    chapter: &Path,
+    site: &Path,
+    frontmatter: &str,
+    slide_file: &str,
+    qmd: &str,
+) -> AppResult<Option<PresentSlideView>> {
+    let (html_name, manifest_name) = preview_names(slide_file)?;
+    let html = site.join(&html_name);
+    if !html.is_file() {
+        return Ok(None);
+    }
+
+    let preview_master = preview_master_text(frontmatter, slide_file);
+    let fingerprint = preview_fingerprint(&preview_master, qmd);
+    let manifest = fs::read_to_string(site.join(&manifest_name))
+        .ok()
+        .and_then(|text| serde_json::from_str::<PreviewManifest>(&text).ok());
+
+    Ok(Some(match manifest {
+        Some(manifest) if manifest.slide == slide_file => PresentSlideView {
+            url: present_url(chapter, &html_name),
+            built_at_ms: manifest.built_at_ms,
+            stale: manifest.fingerprint != fingerprint,
+        },
+        _ => PresentSlideView {
+            url: present_url(chapter, &html_name),
+            built_at_ms: file_ms(&html),
+            stale: true,
+        },
+    }))
+}
+
+fn full_is_stale(
+    site: &Path,
+    enabled: &[String],
+    built_at_ms: u64,
+    deck_built_at_ms: u64,
+) -> bool {
+    if built_at_ms < deck_built_at_ms {
+        return true;
+    }
+    let manifest = fs::read_to_string(site.join(FULL_MANIFEST_FILE))
+        .ok()
+        .and_then(|text| serde_json::from_str::<FullManifest>(&text).ok());
+    let Some(manifest) = manifest else {
+        return true;
+    };
+    let mut wanted = enabled.to_vec();
+    wanted.sort();
+    let mut rendered = manifest.selection.clone();
+    rendered.sort();
+    wanted != rendered
+}
+
+pub(crate) fn write_full_manifest(
+    site: &Path,
+    enabled: &[String],
+    built_at_ms: u64,
+) -> AppResult<()> {
+    let manifest = FullManifest {
+        selection: enabled.to_vec(),
+        built_at_ms,
+    };
+    let json = serde_json::to_vec_pretty(&manifest)
+        .map_err(|err| AppError::new("io", format!("cannot encode the full manifest: {err}")))?;
+    atomic_write(&site.join(FULL_MANIFEST_FILE), &json)
+}
+
 /// Renders one generated slide with Quarto, using the master's frontmatter so
-/// the preview matches the real deck. The title metadata is removed so Quarto
-/// does not create an extra title slide.
+/// the preview matches the real deck. Rendering is explicit: selecting a slide
+/// never calls this function.
 ///
-/// The result is cached under `_site/<chapter>/present-preview.html` and keyed
-/// by a hash of the preview master and the selected slide qmd.
+/// The result is cached per slide under `_site/<chapter>/present-preview-N.html`
+/// and keyed by a hash of the preview master and the slide qmd.
 pub fn render_slide_preview(
     chapter: &Path,
     slide_index: usize,
@@ -253,27 +439,20 @@ pub fn render_slide_preview(
     })?;
 
     let frontmatter = preview_frontmatter(&master);
-    let preview_master = format!(
-        "---\n{}\n---\n\n{{{{< include {} >}}}}\n",
-        frontmatter.trim_end(),
-        slide.file
-    );
+    let preview_master = preview_master_text(&frontmatter, &slide.file);
     let fingerprint = preview_fingerprint(&preview_master, &slide.qmd);
-    let html_path = site.join(PREVIEW_HTML);
-    let manifest_path = site.join(PREVIEW_MANIFEST_FILE);
+    let (html_name, manifest_name) = preview_names(&slide.file)?;
+    let preview_qmd = preview_master_name(&slide.file)?;
+    let html_path = site.join(&html_name);
+    let manifest_path = site.join(&manifest_name);
 
     if html_path.is_file() {
         if let Ok(text) = fs::read_to_string(&manifest_path) {
             if let Ok(manifest) = serde_json::from_str::<PreviewManifest>(&text) {
                 if manifest.slide == slide.file && manifest.fingerprint == fingerprint {
                     return Ok(PresentSlidePreview {
-                        url: format!(
-                            "{}?t={}",
-                            present_url(chapter, PREVIEW_HTML),
-                            manifest.built_at_ms
-                        ),
+                        url: present_url(chapter, &html_name),
                         built_at_ms: manifest.built_at_ms,
-                        cached: true,
                     });
                 }
             }
@@ -281,8 +460,8 @@ pub fn render_slide_preview(
     }
 
     ensure_site_project(&site)?;
-    atomic_write(&site.join(PREVIEW_MASTER_FILE), preview_master.as_bytes())?;
-    run_quarto_preview(&site, chapter)?;
+    atomic_write(&site.join(&preview_qmd), preview_master.as_bytes())?;
+    run_quarto_preview(&site, chapter, &preview_qmd, &html_name)?;
 
     let built_at_ms = file_ms(&html_path);
     let manifest = PreviewManifest {
@@ -295,9 +474,8 @@ pub fn render_slide_preview(
     atomic_write(&manifest_path, &json)?;
 
     Ok(PresentSlidePreview {
-        url: format!("{}?t={built_at_ms}", present_url(chapter, PREVIEW_HTML)),
+        url: present_url(chapter, &html_name),
         built_at_ms,
-        cached: false,
     })
 }
 
@@ -312,7 +490,24 @@ pub fn render_full(chapter: &Path, decision: &Decision) -> AppResult<PresentFull
         .iter()
         .map(|slide| (slide.file.clone(), slide.title.clone()))
         .collect();
+    let manifest_slides: Vec<(String, String, bool)> = deck
+        .slides
+        .iter()
+        .map(|slide| (slide.file.clone(), slide.title.clone(), slide.render))
+        .collect();
     let files: Vec<String> = deck.slides.iter().map(|slide| slide.file.clone()).collect();
+    let enabled: Vec<String> = deck
+        .slides
+        .iter()
+        .filter(|slide| slide.render)
+        .map(|slide| slide.file.clone())
+        .collect();
+    if enabled.is_empty() {
+        return Err(AppError::new(
+            "badPresent",
+            "enable at least one slide before Render-Full",
+        ));
+    }
 
     let mut warning = None;
     let mut run = None;
@@ -322,7 +517,7 @@ pub fn render_full(chapter: &Path, decision: &Decision) -> AppResult<PresentFull
             match normalise_master(&answer, &deck.title, &files) {
                 Ok((master, order)) => {
                     atomic_write(&site.join(MASTER_FILE), master.as_bytes())?;
-                    write_manifest_ordered(&site, &deck.title, &slides, &order)?;
+                    write_manifest_ordered(&site, &deck.title, &manifest_slides, &order)?;
                     run = Some(checked_run);
                 }
                 Err(err) => {
@@ -342,8 +537,9 @@ pub fn render_full(chapter: &Path, decision: &Decision) -> AppResult<PresentFull
         }
     }
 
-    run_quarto(&site, chapter)?;
+    run_quarto(&site, chapter, &enabled)?;
     let built_at_ms = file_ms(&site.join(MASTER_HTML));
+    write_full_manifest(&site, &enabled, built_at_ms)?;
 
     Ok(PresentFull {
         decision: decision.clone(),
@@ -371,6 +567,17 @@ pub(crate) fn write_deck(chapter: &Path, raw: &str) -> AppResult<PresentDeck> {
     }
     atomic_write(&site.join(MASTER_FILE), master.as_bytes())?;
 
+    // A rebuild keeps each slide's render toggle when the file survives, so a
+    // subset survives iterating on present.qmd. New slides start enabled.
+    let previous = read_manifest(&site).ok().flatten();
+    let keep_render = |file: &str| {
+        previous
+            .as_ref()
+            .and_then(|manifest| manifest.slides.iter().find(|entry| entry.file == file))
+            .map(|entry| entry.render)
+            .unwrap_or(true)
+    };
+
     let built_at_ms = now_ms();
     let manifest = Manifest {
         version: 1,
@@ -381,6 +588,7 @@ pub(crate) fn write_deck(chapter: &Path, raw: &str) -> AppResult<PresentDeck> {
             .map(|slide| ManifestSlide {
                 file: slide.file.clone(),
                 title: slide.title.clone(),
+                render: keep_render(&slide.file),
             })
             .collect(),
         built_at_ms,
@@ -392,17 +600,15 @@ pub(crate) fn write_deck(chapter: &Path, raw: &str) -> AppResult<PresentDeck> {
     // The deck is now complete; remove files that belonged to the old deck.
     clean_old_slides(&site, &files)?;
     let _ = fs::remove_file(site.join(MASTER_HTML));
-    let _ = fs::remove_file(site.join(PREVIEW_MASTER_FILE));
-    let _ = fs::remove_file(site.join(PREVIEW_HTML));
-    let _ = fs::remove_file(site.join(PREVIEW_MANIFEST_FILE));
+    let _ = fs::remove_file(site.join(FULL_MANIFEST_FILE));
+    let _ = fs::remove_file(site.join(RENDER_MASTER_FILE));
+    // Older builds used one shared preview file.
+    let _ = fs::remove_file(site.join("present-preview.qmd"));
+    let _ = fs::remove_file(site.join("present-preview.html"));
+    let _ = fs::remove_file(site.join("present-preview.json"));
 
-    Ok(PresentDeck {
-        title,
-        master,
-        master_path: site.join(MASTER_FILE).to_string_lossy().into_owned(),
-        slides,
-        built_at_ms,
-        full: None,
+    load(chapter)?.ok_or_else(|| {
+        AppError::new("badPresent", "the deck was written but cannot be loaded back")
     })
 }
 
@@ -509,6 +715,8 @@ fn parse_deck(raw: &str, chapter: &Path) -> AppResult<(String, String, Vec<Prese
             file: format!("{SLIDE_PREFIX}{}.qmd", index + 1),
             title: slide_title,
             qmd,
+            render: true,
+            preview: None,
         });
     }
 
@@ -625,23 +833,10 @@ fn split_frontmatter(text: &str) -> Option<(&str, &str)> {
 fn parse_includes(body: &str) -> Option<Vec<String>> {
     let mut out = Vec::new();
     for line in body.lines() {
-        let line = line.trim();
-        if !line.starts_with("{{<") {
+        if !line.trim().starts_with("{{<") {
             continue;
         }
-        let inner = line.strip_prefix("{{<")?.strip_suffix(">}}")?.trim();
-        let mut parts = inner.split_whitespace();
-        if parts.next()? != "include" {
-            return None;
-        }
-        let file = parts.next()?.trim_matches(|c| c == '"' || c == '\'');
-        if !is_slide_file(file) {
-            return None;
-        }
-        if parts.next().is_some() {
-            return None;
-        }
-        out.push(file.to_string());
+        out.push(include_file(line)?);
     }
     Some(out)
 }
@@ -676,6 +871,11 @@ fn clean_old_slides(site: &Path, keep: &[String]) -> AppResult<()> {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with(SLIDE_PREFIX) && name.ends_with(".qmd") && !keep.contains(&name) {
             let _ = fs::remove_file(entry.path());
+            if let Ok(stem) = preview_stem(&name) {
+                for extension in ["qmd", "html", "json"] {
+                    let _ = fs::remove_file(site.join(format!("{PREVIEW_PREFIX}{stem}.{extension}")));
+                }
+            }
         }
     }
     Ok(())
@@ -712,15 +912,16 @@ fn ensure_plots_link(chapter: &Path, site: &Path) -> AppResult<()> {
 pub(crate) fn write_manifest_ordered(
     site: &Path,
     title: &str,
-    slides: &[(String, String)],
+    slides: &[(String, String, bool)],
     order: &[String],
 ) -> AppResult<()> {
     let mut ordered = Vec::with_capacity(order.len());
     for file in order {
-        if let Some((_, slide_title)) = slides.iter().find(|(name, _)| name == file) {
+        if let Some((_, slide_title, render)) = slides.iter().find(|(name, _, _)| name == file) {
             ordered.push(ManifestSlide {
                 file: file.clone(),
                 title: slide_title.clone(),
+                render: *render,
             });
         }
     }
@@ -782,17 +983,15 @@ fn preview_fingerprint(master: &str, slide_qmd: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-fn run_quarto_preview(site: &Path, chapter: &Path) -> AppResult<()> {
-    run_quarto_file(
-        site,
-        chapter,
-        PREVIEW_MASTER_FILE,
-        PREVIEW_HTML,
-        &|_| {},
-        &|| false,
-    )?;
+fn run_quarto_preview(
+    site: &Path,
+    chapter: &Path,
+    input: &str,
+    output: &str,
+) -> AppResult<()> {
+    run_quarto_file(site, chapter, input, output, &|_| {}, &|| false)?;
 
-    let html_path = site.join(PREVIEW_HTML);
+    let html_path = site.join(output);
     let html = fs::read_to_string(&html_path).map_err(|err| {
         AppError::new(
             "presentPreview",
@@ -811,26 +1010,93 @@ fn inject_preview_css(html: &str) -> String {
     }
 }
 
-fn run_quarto(site: &Path, chapter: &Path) -> AppResult<()> {
-    run_quarto_with(site, chapter, &|_| {}, &|| false)
+fn run_quarto(site: &Path, chapter: &Path, enabled: &[String]) -> AppResult<()> {
+    run_quarto_with(site, chapter, enabled, &|_| {}, &|| false)
 }
 
 /// Runs Quarto with progress callbacks so the Present console can show the
-/// render phase and stop the child when the user cancels.
+/// render phase and stop the child when the user cancels. Only the enabled
+/// slides are rendered: the master keeps every slide, but a filtered copy is
+/// used when the scientist iterates on a subset.
 pub(crate) fn run_quarto_with(
     site: &Path,
     chapter: &Path,
+    enabled: &[String],
     progress: &dyn Fn(&str),
     cancelled: &dyn Fn() -> bool,
 ) -> AppResult<()> {
+    let master = fs::read_to_string(site.join(MASTER_FILE)).map_err(|err| {
+        AppError::new("badPresent", format!("cannot read {MASTER_FILE}: {err}"))
+    })?;
+    let (_, body) = split_frontmatter(&master)
+        .ok_or_else(|| AppError::new("badPresent", "the master has no frontmatter"))?;
+    let includes = parse_includes(body)
+        .ok_or_else(|| AppError::new("badPresent", "the master has an invalid include"))?;
+
+    let all_enabled = includes
+        .iter()
+        .all(|file| enabled.iter().any(|name| name == file));
+    if all_enabled {
+        return run_quarto_file(site, chapter, MASTER_FILE, MASTER_HTML, progress, cancelled);
+    }
+
+    let filtered = filter_master_includes(&master, enabled)?;
+    atomic_write(&site.join(RENDER_MASTER_FILE), filtered.as_bytes())?;
     run_quarto_file(
         site,
         chapter,
-        MASTER_FILE,
+        RENDER_MASTER_FILE,
         MASTER_HTML,
         progress,
         cancelled,
     )
+}
+
+/// Keeps the master's frontmatter and any non-include body content (title and
+/// section slides), but drops the includes of disabled slides.
+fn filter_master_includes(master: &str, enabled: &[String]) -> AppResult<String> {
+    let (frontmatter, body) = split_frontmatter(master)
+        .ok_or_else(|| AppError::new("badPresent", "the master has no frontmatter"))?;
+    for file in enabled {
+        if !body
+            .lines()
+            .any(|line| include_file(line).as_deref() == Some(file.as_str()))
+        {
+            return Err(AppError::new(
+                "badPresent",
+                format!("the master does not include {file}"),
+            ));
+        }
+    }
+
+    let mut out = String::from("---\n");
+    out.push_str(frontmatter.trim_end());
+    out.push_str("\n---\n\n");
+    for line in body.lines() {
+        if let Some(file) = include_file(line) {
+            if !enabled.iter().any(|name| name == &file) {
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// Extracts the file from one `{{< include present-slides-N.qmd >}}` line.
+fn include_file(line: &str) -> Option<String> {
+    let line = line.trim();
+    let inner = line.strip_prefix("{{<")?.strip_suffix(">}}")?.trim();
+    let mut parts = inner.split_whitespace();
+    if parts.next()? != "include" {
+        return None;
+    }
+    let file = parts.next()?.trim_matches(|c| c == '"' || c == '\'');
+    if !is_slide_file(file) || parts.next().is_some() {
+        return None;
+    }
+    Some(file.to_string())
 }
 
 fn run_quarto_file(
@@ -1074,7 +1340,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> AppResult<()> {
     })
 }
 
-fn file_ms(path: &Path) -> u64 {
+pub(crate) fn file_ms(path: &Path) -> u64 {
     fs::metadata(path)
         .and_then(|meta| meta.modified())
         .ok()
@@ -1167,6 +1433,108 @@ mod tests {
         let loaded = load(&chapter).unwrap().unwrap();
         assert_eq!(loaded.title, "My deck");
         assert_eq!(loaded.slides.len(), 2);
+    }
+
+    #[test]
+    fn the_render_toggle_survives_a_rebuild() {
+        let tmp = chapter();
+        let chapter = tmp.path().join("chapter-01");
+        let master = "---\ntitle: My deck\nformat: revealjs\nembed-resources: true\n---\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
+        write_deck(&chapter, &deck_json(master)).unwrap();
+
+        let updated = set_slide_render(&chapter, "present-slides-2.qmd", false).unwrap();
+        assert!(updated.slides[0].render);
+        assert!(!updated.slides[1].render);
+
+        let rebuilt = write_deck(&chapter, &deck_json(master)).unwrap();
+        assert!(rebuilt.slides[0].render);
+        assert!(!rebuilt.slides[1].render, "the rebuild reset the toggle");
+    }
+
+    #[test]
+    fn the_preview_is_stale_when_the_slide_changes() {
+        let tmp = chapter();
+        let chapter = tmp.path().join("chapter-01");
+        let master = "---\ntitle: My deck\nformat: revealjs\nembed-resources: true\n---\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
+        write_deck(&chapter, &deck_json(master)).unwrap();
+        let site = site_dir(&chapter).unwrap();
+        let master_text = fs::read_to_string(site.join(MASTER_FILE)).unwrap();
+        let frontmatter = preview_frontmatter(&master_text);
+        let qmd = fs::read_to_string(site.join("present-slides-1.qmd")).unwrap();
+        let preview_master = preview_master_text(&frontmatter, "present-slides-1.qmd");
+        let fingerprint = preview_fingerprint(&preview_master, &qmd);
+        let (html_name, manifest_name) = preview_names("present-slides-1.qmd").unwrap();
+        fs::write(site.join(&html_name), "<html></html>").unwrap();
+        fs::write(
+            site.join(&manifest_name),
+            serde_json::to_vec(&PreviewManifest {
+                slide: "present-slides-1.qmd".into(),
+                fingerprint,
+                built_at_ms: now_ms(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+
+        let fresh = load(&chapter).unwrap().unwrap();
+        assert!(!fresh.slides[0].preview.as_ref().unwrap().stale);
+        assert!(fresh.slides[1].preview.is_none());
+
+        fs::write(
+            site.join("present-slides-1.qmd"),
+            "## One\n\nChanged after the render.",
+        )
+        .unwrap();
+        let stale = load(&chapter).unwrap().unwrap();
+        assert!(stale.slides[0].preview.as_ref().unwrap().stale);
+    }
+
+    #[test]
+    fn the_full_render_is_stale_when_the_selection_changes() {
+        let tmp = chapter();
+        let chapter = tmp.path().join("chapter-01");
+        let master = "---\ntitle: My deck\nformat: revealjs\nembed-resources: true\n---\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
+        write_deck(&chapter, &deck_json(master)).unwrap();
+        let site = site_dir(&chapter).unwrap();
+        fs::write(site.join(MASTER_HTML), "<html></html>").unwrap();
+        let all = vec![
+            "present-slides-1.qmd".to_string(),
+            "present-slides-2.qmd".to_string(),
+        ];
+        write_full_manifest(&site, &all, file_ms(&site.join(MASTER_HTML))).unwrap();
+
+        let fresh = load(&chapter).unwrap().unwrap();
+        assert!(!fresh.full.as_ref().unwrap().stale);
+
+        let toggled = set_slide_render(&chapter, "present-slides-1.qmd", false).unwrap();
+        assert!(toggled.full.as_ref().unwrap().stale);
+
+        let enabled = vec!["present-slides-2.qmd".to_string()];
+        write_full_manifest(&site, &enabled, file_ms(&site.join(MASTER_HTML))).unwrap();
+        let current = load(&chapter).unwrap().unwrap();
+        assert!(!current.full.as_ref().unwrap().stale);
+    }
+
+    #[test]
+    fn filtering_the_master_keeps_the_title_slides() {
+        let master = "---\nformat: revealjs\nembed-resources: true\n---\n\n# Welcome\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
+        let out = filter_master_includes(master, &["present-slides-2.qmd".to_string()]).unwrap();
+        assert!(out.contains("# Welcome"));
+        assert!(!out.contains("present-slides-1.qmd"));
+        assert!(out.contains("present-slides-2.qmd"));
+        assert!(out.starts_with("---\n"));
+    }
+
+    #[test]
+    fn preview_names_follow_the_slide_number() {
+        assert_eq!(
+            preview_names("present-slides-3.qmd").unwrap(),
+            (
+                "present-preview-3.html".to_string(),
+                "present-preview-3.json".to_string()
+            )
+        );
+        assert!(preview_names("present-master.qmd").is_err());
     }
 
     #[test]

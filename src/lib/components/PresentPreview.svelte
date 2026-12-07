@@ -1,13 +1,16 @@
 <script lang="ts">
-  import type { PresentDeck, PresentRunView, PresentSlide } from '../api'
-  import SlideCanvas from './SlideCanvas.svelte'
+  import type {
+    PresentDeck,
+    PresentRunView,
+    PresentSlide,
+    PresentSlideView,
+  } from '../api'
 
   let {
     deck,
     slide,
     selected,
     fullUrl,
-    chapterId,
     building,
     fullBuilding,
     dirty,
@@ -15,11 +18,14 @@
     fullError,
     notice,
     run,
+    slidePreview,
     slidePreviewUrl,
-    slidePreviewLoading,
-    slidePreviewError,
+    renderingSlide,
+    slideRenderError,
+    canRenderFull,
     onrebuild,
     onrenderfull,
+    onsliderender,
     onopenconsole,
     oncancel,
   }: {
@@ -27,7 +33,6 @@
     slide: PresentSlide | null
     selected: number | 'full'
     fullUrl: string | null
-    chapterId: string
     building: boolean
     fullBuilding: boolean
     dirty: boolean
@@ -35,11 +40,14 @@
     fullError: string | null
     notice: string | null
     run: PresentRunView | null
+    slidePreview: PresentSlideView | null
     slidePreviewUrl: string | null
-    slidePreviewLoading: boolean
-    slidePreviewError: string | null
+    renderingSlide: boolean
+    slideRenderError: string | null
+    canRenderFull: boolean
     onrebuild: () => void
     onrenderfull: () => void
+    onsliderender: () => void
     onopenconsole: () => void
     oncancel: () => void
   } = $props()
@@ -126,6 +134,9 @@
       {:else if dirty}
         <span class="badge stale">stale</span>
       {/if}
+      {#if typeof selected === 'number' && slidePreview?.stale}
+        <span class="badge stale">render stale</span>
+      {/if}
     </div>
     <span class="spacer"></span>
     <button
@@ -142,6 +153,15 @@
       title="Show the generated Quarto source"
       onclick={() => (showSource = !showSource)}
     >Source</button>
+    {#if typeof selected === 'number'}
+      <button
+        type="button"
+        class="ghost"
+        disabled={!slide || renderingSlide || building || fullBuilding || running}
+        title="Render this slide with Quarto"
+        onclick={onsliderender}
+      >{renderingSlide ? 'Rendering…' : 'Render slide'}</button>
+    {/if}
     <button
       type="button"
       class="ghost"
@@ -161,8 +181,10 @@
     <button
       type="button"
       class="primary"
-      disabled={!deck || building || fullBuilding || running}
-      title="Check the master with the model, then render the real Reveal.js deck"
+      disabled={!deck || building || fullBuilding || running || !canRenderFull}
+      title={canRenderFull
+        ? 'Check the master with the model, then render the enabled slides'
+        : 'Enable at least one slide in the list first'}
       onclick={onrenderfull}
     >{fullBuilding ? 'Rendering…' : 'Render-Full'}</button>
   </header>
@@ -206,14 +228,16 @@
           <h3>Full deck</h3>
           <p>
             {deck
-              ? 'The slide files are ready. Press Render-Full to check the master and render the actual Reveal.js deck.'
+              ? canRenderFull
+                ? 'The slide files are ready. Press Render-Full to check the master and render the enabled slides.'
+                : 'Enable at least one slide in the list, then press Render-Full.'
               : 'Build the deck from present.qmd first.'}
           </p>
           {#if deck}
             <button
               type="button"
               class="primary"
-              disabled={fullBuilding || running}
+              disabled={fullBuilding || running || !canRenderFull}
               onclick={onrenderfull}
             >
               {fullBuilding ? 'Rendering…' : 'Render-Full'}
@@ -230,20 +254,29 @@
             title="Quarto slide preview"
             sandbox="allow-scripts allow-same-origin allow-popups allow-downloads"
           ></iframe>
-        {:else if slidePreviewLoading}
+          {#if slideRenderError}
+            <div class="banner error" role="alert">{slideRenderError}</div>
+          {/if}
+        {:else if renderingSlide}
           <div class="slide-state">
             <span class="spinner" aria-hidden="true"></span>
             <p>Rendering the slide with Quarto…</p>
           </div>
         {:else}
           <div class="slide-state">
-            <p>
-              Quarto slide preview unavailable{slidePreviewError
-                ? `: ${slidePreviewError}`
-                : '.'}
+            <p>This slide has not been rendered yet.</p>
+            {#if slideRenderError}
+              <p class="error-text">{slideRenderError}</p>
+            {/if}
+            <button
+              type="button"
+              class="primary"
+              disabled={building || fullBuilding || running}
+              onclick={onsliderender}
+            >Render slide</button>
+            <p class="hint">
+              Selecting a slide never runs Quarto; render it when you are ready.
             </p>
-            <p class="hint">Showing the quick fallback until the deck is rebuilt.</p>
-            <SlideCanvas text={slide.qmd} {chapterId} />
           </div>
         {/if}
       </div>

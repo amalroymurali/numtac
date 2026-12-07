@@ -341,16 +341,37 @@ Renders one generated slide with Quarto for the real slide preview.
 renderPresentSlide(chapterPath, slideIndex): Promise<PresentSlidePreview>
 ```
 
-`PresentSlidePreview`: `{ url, builtAtMs, cached }`. The command writes
-`_site/<chapter>/present-preview.qmd` — the master's frontmatter with the title
-metadata removed, plus a single `{{< include present-slides-N.qmd >}}` — and
-renders it with `quarto render … --no-execute --output present-preview.html`.
-The title metadata is removed so Quarto does not add a title slide before the
-selected one. The result is cached by a SHA-256 of the preview master and the
-slide qmd; a cache hit returns the existing URL. The app embeds the HTML in an
-iframe; the quick Markdown canvas is only a fallback when Quarto fails.
+`PresentSlidePreview`: `{ url, builtAtMs }`. The command writes
+`_site/<chapter>/present-preview-N.qmd` — the master's frontmatter with the
+title metadata removed, plus a single `{{< include present-slides-N.qmd >}}` —
+and renders it with `quarto render … --no-execute --output
+present-preview-N.html`. The title metadata is removed so Quarto does not add a
+title slide before the selected one. The result is cached per slide by a
+SHA-256 of the preview master and the slide qmd; a cache hit returns the
+existing URL.
+
+Rendering is explicit: selecting a slide never calls this command. The deck
+payload carries each slide's `preview` (`{ url, builtAtMs, stale }`) so the app
+opens the last render, marks it stale when the fingerprint no longer matches
+the slide or master, and shows a **Render slide** button. Rendering a slide is
+not a decision entry.
 
 Errors: `noPresent`, `badSlide`, `presentRender`, `presentPreview`, `io`.
+
+## `set_present_slide_render`
+
+Includes or excludes one slide from Render-Full.
+
+```ts
+setPresentSlideRender(chapterPath, slideFile, render): Promise<PresentDeck>
+```
+
+The toggle is stored in `present-manifest.json` and survives a rebuild when the
+slide file survives; new slides start enabled. The reloaded deck is returned so
+the Full deck `stale` marker reflects the new selection. Render-Full refuses to
+run when every slide is disabled.
+
+Errors: `noPresent`, `badSlide`, `badPresent`, `io`.
 
 ## `present_run`
 
@@ -409,21 +430,28 @@ Checks the master with the model, then renders the real Reveal.js deck.
 renderPresentFull(chapterPath): Promise<PresentFull>
 ```
 
-`PresentFull`: `{ decision, run, url, builtAtMs, warning }`. The command signs a
-decision with `mode: "present-full"`, asks the model to review
-`present-master.qmd` through the same streaming session, validates the includes,
-then runs:
+`PresentFull`: `{ decision, run, url, builtAtMs, warning }`. The command signs
+an **unlogged** decision with `mode: "present-full"` — enough to authorise the
+read-only master check, but deliberately not appended to `decisions.qmd`, so a
+render never appears in the Decisions panel. It asks the model to review
+`present-master.qmd` through the same streaming session and validates the
+includes. Only the slides enabled in the list are rendered: when the selection
+covers every slide it runs
 
 ```sh
 quarto render present-master.qmd --to revealjs --no-execute --output present-master.html
 ```
+
+otherwise it writes `present-render.qmd` with the disabled includes removed
+(title and section slides stay) and renders that to `present-master.html`.
 
 `--no-execute` is mandatory. The HTML is served at
 `/present/<chapter>/present-master.html` by the loopback preview server, so the
 frontend can embed it in an iframe. If the model's master check fails, times out
 or returns an unusable master, the previous master is rendered and `warning`
 explains why. The master check and the Quarto phase both appear in the console
-and can be stopped.
+and can be stopped. `present-full.json` records the selection used, so the Full
+deck entry can show a stale marker when the toggles change afterwards.
 
 Before rendering, the command writes a generated
 `_site/<chapter>/_quarto.yml` that makes the generated folder its own Quarto

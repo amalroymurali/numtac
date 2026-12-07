@@ -116,7 +116,11 @@ const executionsState: ExecutionEntry[] = []
 // canned deck so the slide list, fast slide preview and full-deck iframe can
 // be inspected without a model call.
 let demoPresent: PresentDeck | null = null
-let demoPresentFull: { url: string; builtAtMs: number } | null = null
+let demoPresentFull: {
+  url: string
+  builtAtMs: number
+  stale: boolean
+} | null = null
 let demoPresentBuilds = 0
 let demoPresentRun: PresentRunView | null = null
 let demoPresentCancelled = false
@@ -288,26 +292,34 @@ function demoBuildPresent(): PresentDeck {
     lines.find((line) => line.startsWith('#'))?.replace(/^#+\s*/, '') ||
     'Present'
   const body = lines.filter((line) => !line.startsWith('#'))
+  const previous = demoPresent
+  const slide = (file: string, slideTitle: string, qmd: string): PresentSlide => {
+    const old = previous?.slides.find((item) => item.file === file)
+    return {
+      file,
+      title: slideTitle,
+      qmd,
+      render: old?.render ?? true,
+      preview: old?.preview ? { ...old.preview, stale: true } : null,
+    }
+  }
   const slides: PresentSlide[] = [
-    {
-      file: 'present-slides-1.qmd',
-      title: 'Overview',
-      qmd: `## Overview\n\n${body.slice(0, 4).join('\n\n') || 'A generated deck.'}`,
-    },
-    {
-      file: 'present-slides-2.qmd',
-      title: 'Details',
-      qmd: `## Details\n\n${body.slice(4, 8).join('\n\n') || 'Generated from present.qmd.'}`,
-    },
-    {
-      file: 'present-slides-3.qmd',
-      title: 'Thank you',
-      qmd: '## Thank you\n\nCERFACS',
-    },
+    slide(
+      'present-slides-1.qmd',
+      'Overview',
+      `## Overview\n\n${body.slice(0, 4).join('\n\n') || 'A generated deck.'}`,
+    ),
+    slide(
+      'present-slides-2.qmd',
+      'Details',
+      `## Details\n\n${body.slice(4, 8).join('\n\n') || 'Generated from present.qmd.'}`,
+    ),
+    slide('present-slides-3.qmd', 'Thank you', '## Thank you\n\nCERFACS'),
   ]
   const master = `---\ntitle: "${title}"\nformat: revealjs\nembed-resources: true\n---\n\n${slides
     .map((slide) => `{{< include ${slide.file} >}}`)
     .join('\n\n')}\n`
+  demoPresentFull = null
   return {
     title,
     master,
@@ -1017,13 +1029,38 @@ function demoStamp(): string {
         const index = Number(args.slideIndex ?? 0)
         const slide = demoPresent.slides[index]
         if (!slide) fail('badSlide', `slide ${index + 1} does not exist`)
-        return {
-          url:
-            `/demo-slide.html?title=${encodeURIComponent(slide.title)}` +
-            `&index=${index + 1}&count=${demoPresent.slides.length}`,
-          builtAtMs: Date.now(),
-          cached: false,
+        const builtAtMs = Date.now()
+        const url =
+          `/demo-slide.html?title=${encodeURIComponent(slide.title)}` +
+          `&index=${index + 1}&count=${demoPresent.slides.length}`
+        demoPresent = {
+          ...demoPresent,
+          slides: demoPresent.slides.map((item, itemIndex) =>
+            itemIndex === index
+              ? { ...item, preview: { url, builtAtMs, stale: false } }
+              : item,
+          ),
         }
+        return { url, builtAtMs }
+      }
+
+      case 'set_present_slide_render': {
+        if (!demoPresent) fail('noPresent', 'build the Present deck first')
+        const file = String(args.slideFile)
+        const render = Boolean(args.render)
+        if (!demoPresent.slides.some((item) => item.file === file)) {
+          fail('badSlide', `the deck has no slide ${file}`)
+        }
+        demoPresent = {
+          ...demoPresent,
+          slides: demoPresent.slides.map((item) =>
+            item.file === file ? { ...item, render } : item,
+          ),
+          full: demoPresent.full
+            ? { ...demoPresent.full, stale: true }
+            : null,
+        }
+        return structuredClone(demoPresent)
       }
 
       case 'present_run':
@@ -1151,7 +1188,11 @@ function demoStamp(): string {
         }
 
         const builtAtMs = Date.now()
-        demoPresentFull = { url: '/demo-present.html', builtAtMs }
+        demoPresentFull = {
+          url: '/demo-present.html',
+          builtAtMs,
+          stale: false,
+        }
         demoPresent = { ...demoPresent, full: demoPresentFull }
         if (demoPresentRun) {
           demoPresentRun.deck = demoPresent
@@ -1241,8 +1282,13 @@ function demoStamp(): string {
             first.title = `${first.title} (revised)`
             first.qmd = first.qmd.replace(/^## .*$/m, `## ${first.title}`)
             first.qmd += '\n\nRevised after the chat request.'
+            first.preview = first.preview
+              ? { ...first.preview, stale: true }
+              : null
           }
           deck.builtAtMs = Date.now()
+          deck.full = null
+          demoPresentFull = null
           demoPresent = deck
           reply = 'Deck updated from the conversation.'
         } else {

@@ -435,24 +435,23 @@ pub async fn render_present_full(
     })
     .to_string();
 
-    let decision = decision_log::sign_new(
+    // Rendering is not a decision: sign an unlogged authorisation so the
+    // master check can reach the agent, but keep the Decisions panel clean.
+    let decision = decision_log::sign_unlogged(
         chapter,
         "decision",
         "Render the full Present deck",
         &parameters,
     )?;
-    let id = decision.id.clone().unwrap_or_default();
 
-    match present_live::render_full(&state, chapter, &decision).await {
-        Ok(result) => Ok(result),
-        Err(err) => Err(AppError::new(
-            err.code,
-            format!(
-                "decision {id} was signed, but the full Present render failed: {}",
-                err.message
-            ),
-        )),
-    }
+    present_live::render_full(&state, chapter, &decision)
+        .await
+        .map_err(|err| {
+            AppError::new(
+                err.code,
+                format!("the full Present render failed: {}", err.message),
+            )
+        })
 }
 
 /// Renders one generated slide with Quarto for the real slide preview.
@@ -469,6 +468,21 @@ pub async fn render_present_slide(
                 "presentPreview",
                 format!("the slide preview task stopped: {err}"),
             )
+        })?
+}
+
+/// Enables or disables one generated slide for Render-Full.
+#[tauri::command(async)]
+pub async fn set_present_slide_render(
+    chapter_path: String,
+    slide_file: String,
+    render: bool,
+) -> AppResult<PresentDeck> {
+    let chapter = Path::new(&chapter_path).to_path_buf();
+    tokio::task::spawn_blocking(move || present::set_slide_render(&chapter, &slide_file, render))
+        .await
+        .map_err(|err| {
+            AppError::new("io", format!("the slide toggle task stopped: {err}"))
         })?
 }
 

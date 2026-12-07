@@ -470,6 +470,21 @@ pub fn sign_new(
     action: &str,
     parameters: &str,
 ) -> AppResult<Decision> {
+    let decision = sign_unlogged(chapter, kind, action, parameters)?;
+    append(chapter, &decision.raw)?;
+    Ok(decision)
+}
+
+/// Signs a decision that authorises one agent run but is **not** appended to
+/// `decisions.qmd`. Renders use this: they need a verified authorisation to
+/// reach the agent, but pressing Render is not a decision the scientist made,
+/// so it must not appear in the Decisions panel.
+pub fn sign_unlogged(
+    _chapter: &Path,
+    kind: &str,
+    action: &str,
+    parameters: &str,
+) -> AppResult<Decision> {
     let kind = normalize_kind(kind)?;
     let action = one_line(action);
     let parameters = one_line(parameters);
@@ -497,8 +512,6 @@ pub fn sign_new(
     let block = format!(
         "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}"
     );
-
-    append(chapter, &block)?;
 
     Ok(Decision {
         kind,
@@ -801,6 +814,26 @@ mod tests {
         assert_eq!(listed[0].id, decision.id);
         assert!(listed[0].verified);
         assert_eq!(listed[0].status, "SIGNED");
+    }
+
+    #[test]
+    fn an_unlogged_signature_does_not_touch_the_decisions_log() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        fs::write(chapter.join(DECISIONS_FILE), "# Workbench\n").unwrap();
+
+        let decision =
+            sign_unlogged(&chapter, "decision", "Render the full Present deck", "{}").unwrap();
+
+        assert_eq!(decision.status, "SIGNED");
+        assert!(verify(&decision));
+        assert_eq!(
+            fs::read_to_string(chapter.join(DECISIONS_FILE)).unwrap(),
+            "# Workbench\n",
+            "an unlogged render must not appear in decisions.qmd"
+        );
+        assert!(list_decisions(&chapter).unwrap().is_empty());
     }
 
     #[test]

@@ -781,7 +781,24 @@ async fn render_full_inner(
         .iter()
         .map(|slide| (slide.file.clone(), slide.title.clone()))
         .collect();
+    let manifest_slides: Vec<(String, String, bool)> = deck
+        .slides
+        .iter()
+        .map(|slide| (slide.file.clone(), slide.title.clone(), slide.render))
+        .collect();
     let files: Vec<String> = deck.slides.iter().map(|slide| slide.file.clone()).collect();
+    let enabled: Vec<String> = deck
+        .slides
+        .iter()
+        .filter(|slide| slide.render)
+        .map(|slide| slide.file.clone())
+        .collect();
+    if enabled.is_empty() {
+        return Err(AppError::new(
+            "badPresent",
+            "enable at least one slide before Render-Full",
+        ));
+    }
 
     let api = Api::connect().await?;
     let session = session_for(&api, run, chapter, "Present master check").await?;
@@ -829,7 +846,7 @@ async fn render_full_inner(
                             )
                         },
                     )?;
-                    present::write_manifest_ordered(&site, &deck.title, &slides, &order)?;
+                    present::write_manifest_ordered(&site, &deck.title, &manifest_slides, &order)?;
                     checked = Some(agent_run(
                         decision,
                         "Check the Present master",
@@ -850,28 +867,8 @@ async fn render_full_inner(
                     ));
                 }
             }
-            append_live_log(
-                chapter,
-                decision,
-                "master",
-                "ok",
-                &session,
-                None,
-                &message.text,
-                run,
-            )?;
         }
         Terminal::Interrupted => {
-            append_live_log(
-                chapter,
-                decision,
-                "master",
-                "cancelled",
-                &session,
-                None,
-                "",
-                run,
-            )?;
             return Err(cancelled("the master check was cancelled"));
         }
         Terminal::TimedOut => {
@@ -879,32 +876,12 @@ async fn render_full_inner(
             warning = Some(
                 "the master check timed out; the previous master was rendered".to_string(),
             );
-            append_live_log(
-                chapter,
-                decision,
-                "master",
-                "failed",
-                &session,
-                None,
-                "the master check timed out",
-                run,
-            )?;
         }
         Terminal::Failed(message) => {
             warning = Some(format!(
                 "the master check failed ({}); the previous master was rendered",
                 message
             ));
-            append_live_log(
-                chapter,
-                decision,
-                "master",
-                "failed",
-                &session,
-                None,
-                &message,
-                run,
-            )?;
         }
     }
 
@@ -912,10 +889,13 @@ async fn render_full_inner(
     let run_for_render = run.clone();
     let run_for_cancel = run.clone();
     let chapter_for_render = chapter.to_path_buf();
+    let site_for_render = site.clone();
+    let enabled_for_render = enabled.clone();
     let render = tokio::task::spawn_blocking(move || {
         present::run_quarto_with(
-            &site,
+            &site_for_render,
             &chapter_for_render,
+            &enabled_for_render,
             &|message| set_phase(&run_for_render, message),
             &|| {
                 run_for_cancel
@@ -934,21 +914,11 @@ async fn render_full_inner(
     })?;
 
     if let Err(err) = render {
-        let cancelled = err.code == "cancelled";
-        append_live_log(
-            chapter,
-            decision,
-            "render",
-            if cancelled { "cancelled" } else { "failed" },
-            &session,
-            None,
-            &err.message,
-            run,
-        )?;
         return Err(err);
     }
 
-    let built_at_ms = now_ms();
+    let built_at_ms = present::file_ms(&site.join(present::MASTER_HTML));
+    present::write_full_manifest(&site, &enabled, built_at_ms)?;
     let full = PresentFull {
         decision: decision.clone(),
         run: checked.clone(),
@@ -1999,6 +1969,8 @@ mod tests {
                 file: "present-slides-1.qmd".to_string(),
                 title: "One".to_string(),
                 qmd: "## One\n\nbody".to_string(),
+                render: true,
+                preview: None,
             }],
             built_at_ms: 0,
             full: None,

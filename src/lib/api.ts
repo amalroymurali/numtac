@@ -222,12 +222,25 @@ export interface AgentInsert {
   insertion: string
 }
 
+/** One slide's rendered HTML and whether it still matches the deck. */
+export interface PresentSlideView {
+  /** Path relative to the loopback preview server. */
+  url: string
+  builtAtMs: number
+  /** The slide or the master changed since this render. */
+  stale: boolean
+}
+
 /** One generated slide under `_site/<chapter>/`. */
 export interface PresentSlide {
   /** Bare file name, e.g. `present-slides-1.qmd`. */
   file: string
   title: string
   qmd: string
+  /** Included when Render-Full renders the deck. */
+  render: boolean
+  /** The last explicit Quarto render of this slide, if any. */
+  preview: PresentSlideView | null
 }
 
 /** The generated master plus its slides. */
@@ -245,6 +258,8 @@ export interface PresentFullView {
   /** Path relative to the loopback preview server. */
   url: string
   builtAtMs: number
+  /** The master or the enabled slide selection changed since this render. */
+  stale: boolean
 }
 
 export interface PresentBuild {
@@ -318,7 +333,6 @@ export interface PresentSlidePreview {
   /** Path relative to the loopback preview server. */
   url: string
   builtAtMs: number
-  cached: boolean
 }
 
 /** Builds present-master.qmd + present-slides-N.qmd from present.qmd. */
@@ -344,6 +358,19 @@ export async function renderPresentSlide(
   return invoke<PresentSlidePreview>('render_present_slide', {
     chapterPath,
     slideIndex,
+  })
+}
+
+/** Includes or excludes one slide from Render-Full. */
+export async function setPresentSlideRender(
+  chapterPath: string,
+  slideFile: string,
+  render: boolean,
+): Promise<PresentDeck> {
+  return invoke<PresentDeck>('set_present_slide_render', {
+    chapterPath,
+    slideFile,
+    render,
   })
 }
 

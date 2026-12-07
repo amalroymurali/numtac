@@ -34,11 +34,14 @@ fn present_deck_uses_camel_case_keys() {
             file: "present-slides-1.qmd".into(),
             title: "One".into(),
             qmd: "## One\n".into(),
+            render: true,
+            preview: None,
         }],
         built_at_ms: 1_700_000_000_000,
         full: Some(PresentFullView {
             url: "/present/chapter-01/present-master.html".into(),
             built_at_ms: 1_700_000_000_001,
+            stale: false,
         }),
     };
 
@@ -48,8 +51,11 @@ fn present_deck_uses_camel_case_keys() {
     }
     assert!(json.get("master_path").is_none());
     assert!(json["slides"][0].get("file").is_some());
+    assert_eq!(json["slides"][0]["render"], true);
+    assert!(json["slides"][0]["preview"].is_null());
     assert!(json["full"].get("builtAtMs").is_some());
     assert!(json["full"].get("url").is_some());
+    assert_eq!(json["full"]["stale"], false);
 }
 
 #[test]

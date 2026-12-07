@@ -162,7 +162,7 @@ async fn builds_a_slow_real_chapter_without_cutting_the_stream() {
     // has its own _quarto.yml.
     let preview =
         present::render_slide_preview(&chapter, 0).expect("the Quarto slide preview failed");
-    let preview_html = std::fs::read_to_string(study.join("_site/chapter02/present-preview.html"))
+    let preview_html = std::fs::read_to_string(study.join("_site/chapter02/present-preview-1.html"))
         .expect("the preview HTML is missing");
     assert!(
         preview_html.contains("PPrime") || preview_html.contains("Introduction"),
@@ -172,7 +172,7 @@ async fn builds_a_slow_real_chapter_without_cutting_the_stream() {
         !preview_html.contains("title-slide"),
         "the preview added a title slide"
     );
-    println!("preview: {} (cached={})", preview.url, preview.cached);
+    println!("preview: {}", preview.url);
 
     // Render-Full must also survive the parent project's chapter*/*.qmd scan.
     let parameters = serde_json::json!({
