@@ -382,70 +382,6 @@
 </script>
 
 <div class="present">
-  <aside class="slides" aria-label="Presentation slides">
-    <header class="side-head">
-      <span>Slides</span>
-      <span class="count">{deck?.slides.length ?? 0}</span>
-    </header>
-
-    {#if loading}
-      <p class="side-state">Loading…</p>
-    {:else if deck}
-      <button
-        type="button"
-        class="slide-item full"
-        class:active={selected === 'full'}
-        onclick={() => select('full')}
-      >
-        <span class="glyph" aria-hidden="true">▣</span>
-        <span class="label">Full deck</span>
-        {#if full}<span class="ready" title="A Reveal.js render exists">●</span>{/if}
-      </button>
-      <div class="slide-list">
-        {#each deck.slides as item, index (item.file)}
-          <button
-            type="button"
-            class="slide-item"
-            class:active={selected === index}
-            title={item.title}
-            onclick={() => select(index)}
-          >
-            <span class="num">{index + 1}</span>
-            <span class="label">{item.title}</span>
-          </button>
-        {/each}
-      </div>
-    {:else}
-      <p class="side-state">
-        No deck yet. Save <code>present.qmd</code> or press Build deck.
-      </p>
-    {/if}
-
-    <footer class="side-foot">
-      <button
-        type="button"
-        class="build"
-        disabled={building || loading || activeRun}
-        onclick={() => void buildDeck()}
-      >{building ? 'Building…' : 'Build deck'}</button>
-      <button
-        type="button"
-        class="console"
-        title="Open the live build console"
-        onclick={openConsole}
-      >Console</button>
-      {#if activeRun}
-        <button
-          type="button"
-          class="stop"
-          title="Stop the active run"
-          onclick={() => void cancelRun()}
-        >Stop</button>
-      {/if}
-      {#if dirty}<span class="stale">unsaved</span>{/if}
-    </footer>
-  </aside>
-
   <div
     class="workspace"
     bind:this={splitEl}
@@ -471,27 +407,93 @@
     ></div>
 
     <div class="pane preview">
-      <PresentPreview
-        {deck}
-        {slide}
-        {selected}
-        {fullUrl}
-        chapterId={chapter.id}
-        {building}
-        {fullBuilding}
-        {dirty}
-        {error}
-        {fullError}
-        {notice}
-        {run}
-        {slidePreviewUrl}
-        {slidePreviewLoading}
-        {slidePreviewError}
-        onrebuild={() => void buildDeck()}
-        onrenderfull={() => void renderFull()}
-        onopenconsole={openConsole}
-        oncancel={() => void cancelRun()}
-      />
+      <aside class="slides" aria-label="Presentation slides">
+        <header class="side-head">
+          <span>Slides</span>
+          <span class="count">{deck?.slides.length ?? 0}</span>
+        </header>
+
+        {#if loading}
+          <p class="side-state">Loading…</p>
+        {:else if deck}
+          <button
+            type="button"
+            class="slide-item full"
+            class:active={selected === 'full'}
+            onclick={() => select('full')}
+          >
+            <span class="glyph" aria-hidden="true">▣</span>
+            <span class="label">Full deck</span>
+            {#if full}<span class="ready" title="A Reveal.js render exists">●</span>{/if}
+          </button>
+          <div class="slide-list">
+            {#each deck.slides as item, index (item.file)}
+              <button
+                type="button"
+                class="slide-item"
+                class:active={selected === index}
+                title={item.title}
+                onclick={() => select(index)}
+              >
+                <span class="num">{index + 1}</span>
+                <span class="label">{item.title}</span>
+              </button>
+            {/each}
+          </div>
+        {:else}
+          <p class="side-state">
+            No deck yet. Save <code>present.qmd</code> or press Build deck.
+          </p>
+        {/if}
+
+        <footer class="side-foot">
+          <button
+            type="button"
+            class="build"
+            disabled={building || loading || activeRun}
+            onclick={() => void buildDeck()}
+          >{building ? 'Building…' : 'Build deck'}</button>
+          <button
+            type="button"
+            class="console"
+            title="Open the live build console"
+            onclick={openConsole}
+          >Console</button>
+          {#if activeRun}
+            <button
+              type="button"
+              class="stop"
+              title="Stop the active run"
+              onclick={() => void cancelRun()}
+            >Stop</button>
+          {/if}
+          {#if dirty}<span class="stale">unsaved</span>{/if}
+        </footer>
+      </aside>
+
+      <div class="preview-body">
+        <PresentPreview
+          {deck}
+          {slide}
+          {selected}
+          {fullUrl}
+          chapterId={chapter.id}
+          {building}
+          {fullBuilding}
+          {dirty}
+          {error}
+          {fullError}
+          {notice}
+          {run}
+          {slidePreviewUrl}
+          {slidePreviewLoading}
+          {slidePreviewError}
+          onrebuild={() => void buildDeck()}
+          onrenderfull={() => void renderFull()}
+          onopenconsole={openConsole}
+          oncancel={() => void cancelRun()}
+        />
+      </div>
     </div>
   </div>
 
@@ -719,6 +721,15 @@
   }
 
   .pane.preview {
+    display: flex;
+    flex-direction: row;
+    overflow: hidden;
+  }
+
+  .preview-body {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;

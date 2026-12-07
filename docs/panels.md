@@ -115,19 +115,22 @@ pipeline lands.
 
 ## Present
 
-The Present panel is a three-part workspace:
+The Present panel is a two-part workspace: the `present.qmd` editor on the
+left, and the preview area on the right. The preview area is itself split, with
+the slide list as its left pane and the rendered deck beside it.
 
-- **Left — Slides** — the generated slide list, with a **Full deck** entry.
-  Clicking a slide renders **that slide with Quarto**, using the generated
-  master's frontmatter so the theme, CSS and layout match the real deck. The
-  result is cached under `_site/<chapter>/present-preview.html`, so repeated
-  views are instant; it does not call the model. If Quarto fails, the quick
-  Markdown canvas is shown as a fallback.
-- **Centre — `present.qmd`** — the full `ProseStage` editor, exactly like the
+- **Left — `present.qmd`** — the full `ProseStage` editor, exactly like the
   ScratchPad editor: live Markdown, the format bar, outline, plots/images, maths
   and **✦ Agent at cursor**. This is the scientist's content and layout intent,
   not Quarto syntax.
-- **Right — Preview** — the selected slide, or the rendered Reveal.js deck.
+- **Right, left pane — Slides** — the generated slide list, with a **Full deck**
+  entry. Clicking a slide renders **that slide with Quarto**, using the
+  generated master's frontmatter so the theme, CSS and layout match the real
+  deck. The result is cached under `_site/<chapter>/present-preview.html`, so
+  repeated views are instant; it does not call the model. If Quarto fails, the
+  quick Markdown canvas is shown as a fallback.
+- **Right, main pane — Preview** — the selected slide, or the rendered
+  Reveal.js deck. **Full screen** presents it full screen; Esc leaves it.
 
 `present.qmd` is **not rendered directly**. Saving it (⌘S or the Save button)
 bumps the document's save epoch; the panel then asks the local model to turn
