@@ -160,18 +160,26 @@
 
   /** A decision is one line: take the gist of the reply, not the whole essay. */
   function condense(text: string): string {
+    const paragraphs = text
+      .split(/\n\s*\n/)
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0)
+    const clean = (part: string): string =>
+      part
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^[-*+]\s+/, '')
+        .replace(/^\d+[.)]\s+/, '')
+        .replace(/^>\s+/, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    // Skip a bare heading such as "## Summary"; the decision needs the gist.
     const first =
-      text
-        .split(/\n\s*\n/)
-        .map((part) => part.trim())
-        .find((part) => part.length > 0) ?? text.trim()
-    const cleaned = first
-      .replace(/^#{1,6}\s+/, '')
-      .replace(/^[-*+]\s+/, '')
-      .replace(/^\d+[.)]\s+/, '')
-      .replace(/^>\s+/, '')
-      .replace(/\s+/g, ' ')
-      .trim()
+      paragraphs.find(
+        (part) => !/^#{1,6}\s+[^\n]*$/.test(part) && clean(part).length >= 12,
+      ) ??
+      paragraphs[0] ??
+      text.trim()
+    const cleaned = clean(first)
     return cleaned.length > 240 ? `${cleaned.slice(0, 239)}…` : cleaned
   }
 
