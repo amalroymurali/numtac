@@ -600,6 +600,9 @@ pub(crate) fn write_deck(chapter: &Path, raw: &str) -> AppResult<PresentDeck> {
     let _ = fs::remove_file(site.join(MASTER_HTML));
     let _ = fs::remove_file(site.join(FULL_MANIFEST_FILE));
     let _ = fs::remove_file(site.join(RENDER_MASTER_FILE));
+    for folder in ["present-render_files", "present-master_files"] {
+        let _ = fs::remove_dir_all(site.join(folder));
+    }
     // Older builds used one shared preview file.
     let _ = fs::remove_file(site.join("present-preview.qmd"));
     let _ = fs::remove_file(site.join("present-preview.html"));
@@ -864,6 +867,7 @@ fn clean_old_slides(site: &Path, keep: &[String]) -> AppResult<()> {
                 for extension in ["qmd", "html", "json"] {
                     let _ = fs::remove_file(site.join(format!("{PREVIEW_PREFIX}{stem}.{extension}")));
                 }
+                let _ = fs::remove_dir_all(site.join(format!("{PREVIEW_PREFIX}{stem}_files")));
             }
         }
     }
@@ -943,7 +947,7 @@ fn ensure_site_project(site: &Path) -> AppResult<()> {
 /// title metadata so Quarto does not add a title slide before the selected one.
 fn preview_frontmatter(master: &str) -> String {
     let Some((frontmatter, _)) = split_frontmatter(master) else {
-        return "format: revealjs\nembed-resources: true".to_string();
+        return "format: revealjs\nembed-resources: false".to_string();
     };
 
     let drop = ["title:", "subtitle:", "author:", "institute:", "date:"];
@@ -958,9 +962,28 @@ fn preview_frontmatter(master: &str) -> String {
     if !result.to_ascii_lowercase().contains("revealjs") {
         result.push_str("\nformat: revealjs");
     }
-    if !result.to_ascii_lowercase().contains("embed-resources") {
-        result.push_str("\nembed-resources: true");
+    embed_false(&result)
+}
+
+/// The in-app preview must not inline every plot as a base64 data URI. A 98 MB
+/// single document is re-parsed by WebKit on every load; the loopback server
+/// already serves `plots/` and the generated support folder.
+fn embed_false(frontmatter: &str) -> String {
+    let kept: Vec<&str> = frontmatter
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            let top_level = trimmed.len() == line.len();
+            !(top_level
+                && (trimmed.to_ascii_lowercase().starts_with("embed-resources:")
+                    || trimmed.to_ascii_lowercase().starts_with("self-contained:")))
+        })
+        .collect();
+    let mut result = kept.join("\n").trim().to_string();
+    if !result.is_empty() {
+        result.push('\n');
     }
+    result.push_str("embed-resources: false");
     result
 }
 
@@ -1017,20 +1040,8 @@ pub(crate) fn run_quarto_with(
     let master = fs::read_to_string(site.join(MASTER_FILE)).map_err(|err| {
         AppError::new("badPresent", format!("cannot read {MASTER_FILE}: {err}"))
     })?;
-    let (_, body) = split_frontmatter(&master)
-        .ok_or_else(|| AppError::new("badPresent", "the master has no frontmatter"))?;
-    let includes = parse_includes(body)
-        .ok_or_else(|| AppError::new("badPresent", "the master has an invalid include"))?;
-
-    let all_enabled = includes
-        .iter()
-        .all(|file| enabled.iter().any(|name| name == file));
-    if all_enabled {
-        return run_quarto_file(site, chapter, MASTER_FILE, MASTER_HTML, progress, cancelled);
-    }
-
-    let filtered = filter_master_includes(&master, enabled)?;
-    atomic_write(&site.join(RENDER_MASTER_FILE), filtered.as_bytes())?;
+    let render = render_master_text(&master, enabled)?;
+    atomic_write(&site.join(RENDER_MASTER_FILE), render.as_bytes())?;
     run_quarto_file(
         site,
         chapter,
@@ -1041,11 +1052,22 @@ pub(crate) fn run_quarto_with(
     )
 }
 
-/// Keeps the master's frontmatter and any non-include body content (title and
-/// section slides), but drops the includes of disabled slides.
-fn filter_master_includes(master: &str, enabled: &[String]) -> AppResult<String> {
+/// The render copy always sets `embed-resources: false`, even when the master
+/// asks for a self-contained deck. Inlining plots produced 98 MB HTML files
+/// that WebKit re-parsed on every load; the loopback server serves the plot
+/// files and the generated support folder instead.
+fn render_master_text(master: &str, enabled: &[String]) -> AppResult<String> {
     let (frontmatter, body) = split_frontmatter(master)
         .ok_or_else(|| AppError::new("badPresent", "the master has no frontmatter"))?;
+    let body = filter_body_includes(body, enabled)?;
+    Ok(format!(
+        "---\n{}\n---\n\n{}",
+        embed_false(frontmatter),
+        body.trim_end()
+    ))
+}
+
+fn filter_body_includes(body: &str, enabled: &[String]) -> AppResult<String> {
     for file in enabled {
         if !body
             .lines()
@@ -1058,9 +1080,7 @@ fn filter_master_includes(master: &str, enabled: &[String]) -> AppResult<String>
         }
     }
 
-    let mut out = String::from("---\n");
-    out.push_str(frontmatter.trim_end());
-    out.push_str("\n---\n\n");
+    let mut out = String::new();
     for line in body.lines() {
         if let Some(file) = include_file(line) {
             if !enabled.iter().any(|name| name == &file) {
@@ -1208,10 +1228,61 @@ fn run_quarto_file(
     })?;
     let chapter_name = chapter_name(chapter)?;
     let rewritten = rewrite_plot_paths(&html, &chapter_name);
+    let rewritten = if output == MASTER_HTML {
+        inject_reveal_bridge(&rewritten)
+    } else {
+        rewritten
+    };
     atomic_write(&html_path, rewritten.as_bytes())?;
     progress(&format!("Rendered {output}"));
 
     Ok(())
+}
+
+/// Lets the app navigate the already-loaded full deck instead of reloading a
+/// separate HTML document for every slide selection.
+const REVEAL_BRIDGE: &str = r#"<script id="numtac-reveal-bridge">
+(function () {
+  function normalise(text) {
+    return String(text || '').replace(/\s+/g, ' ').trim();
+  }
+  function goToSlide(index, title) {
+    if (typeof Reveal === 'undefined' || !Reveal.getSlides) return;
+    var slides = Reveal.getSlides();
+    var wanted = normalise(title);
+    var found = -1;
+    if (wanted) {
+      for (var i = 0; i < slides.length; i += 1) {
+        var heading = slides[i].querySelector('h1, h2, h3, h4, h5, h6');
+        if (heading && normalise(heading.textContent) === wanted) {
+          found = i;
+          break;
+        }
+      }
+    }
+    if (found < 0) {
+      var numeric = Number(index);
+      if (isFinite(numeric)) {
+        found = Math.min(Math.max(numeric, 0), slides.length - 1);
+      }
+    }
+    if (found >= 0) Reveal.slide(found);
+  }
+  window.addEventListener('message', function (event) {
+    var data = event.data;
+    if (!data || data.type !== 'numtac:reveal-slide') return;
+    goToSlide(data.index, data.title);
+  });
+  window.numtacGoToSlide = goToSlide;
+})();
+</script>"#;
+
+fn inject_reveal_bridge(html: &str) -> String {
+    if let Some(index) = html.rfind("</body>") {
+        format!("{}{}{}", &html[..index], REVEAL_BRIDGE, &html[index..])
+    } else {
+        format!("{html}{REVEAL_BRIDGE}")
+    }
 }
 
 /// The rendered HTML must fetch `plots/…` from the preview server's plot route,
@@ -1498,11 +1569,22 @@ mod tests {
     #[test]
     fn filtering_the_master_keeps_the_title_slides() {
         let master = "---\nformat: revealjs\nembed-resources: true\n---\n\n# Welcome\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
-        let out = filter_master_includes(master, &["present-slides-2.qmd".to_string()]).unwrap();
+        let out = render_master_text(master, &["present-slides-2.qmd".to_string()]).unwrap();
         assert!(out.contains("# Welcome"));
         assert!(!out.contains("present-slides-1.qmd"));
         assert!(out.contains("present-slides-2.qmd"));
         assert!(out.starts_with("---\n"));
+        assert!(out.contains("embed-resources: false"));
+        assert!(!out.contains("embed-resources: true"));
+    }
+
+    #[test]
+    fn the_full_deck_gets_the_reveal_bridge() {
+        let html = "<html><body><div class=\"reveal\"></div></body></html>";
+        let out = inject_reveal_bridge(html);
+        assert!(out.contains("numtac-reveal-bridge"));
+        assert!(out.contains("numtac:reveal-slide"));
+        assert!(out.find("numtac-reveal-bridge").unwrap() < out.find("</body>").unwrap());
     }
 
     #[test]
@@ -1612,14 +1694,15 @@ mod tests {
             );
         }
         assert!(frontmatter.contains("format: revealjs"));
-        assert!(frontmatter.contains("embed-resources: true"));
+        assert!(frontmatter.contains("embed-resources: false"));
+        assert!(!frontmatter.contains("embed-resources: true"));
         assert!(frontmatter.contains("slide-number: true"));
     }
 
     #[test]
     fn the_preview_frontmatter_adds_the_required_keys() {
         let frontmatter = preview_frontmatter("---\nformat: revealjs\n---\n");
-        assert!(frontmatter.contains("embed-resources: true"));
+        assert!(frontmatter.contains("embed-resources: false"));
     }
 
     #[test]

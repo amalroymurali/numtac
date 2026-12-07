@@ -45,11 +45,21 @@
   <body>
     <main>
       <h1>Demo full deck</h1>
+      <p id="position">All slides</p>
       <p>
         This static page stands in for the Quarto Reveal.js render in the UI
         harness. The production app serves the real
         <code>present-master.html</code> from the loopback preview server.
       </p>
     </main>
+    <script>
+      window.addEventListener('message', (event) => {
+        const data = event.data
+        if (!data || data.type !== 'numtac:reveal-slide') return
+        document.body.dataset.slide = String(data.index)
+        document.getElementById('position').textContent =
+          `Slide ${Number(data.index) + 1}: ${data.title || ''}`
+      })
+    </script>
   </body>
 </html>

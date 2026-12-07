@@ -346,9 +346,11 @@ renderPresentSlide(chapterPath, slideIndex): Promise<PresentSlidePreview>
 title metadata removed, plus a single `{{< include present-slides-N.qmd >}}` —
 and renders it with `quarto render … --no-execute --output
 present-preview-N.html`. The title metadata is removed so Quarto does not add a
-title slide before the selected one. The result is cached per slide by a
-SHA-256 of the preview master and the slide qmd; a cache hit returns the
-existing URL.
+title slide before the selected one. `embed-resources` is forced to `false`, so
+the HTML is small and the Reveal.js libraries live in `present-preview-N_files/`
+while plots are served from `/plots/<chapter>/…`. The result is cached per
+slide by a SHA-256 of the preview master and the slide qmd; a cache hit returns
+the existing URL.
 
 Rendering is explicit: selecting a slide never calls this command. The deck
 payload carries each slide's `preview` (`{ url, builtAtMs, stale }`) so the app
@@ -435,15 +437,19 @@ an **unlogged** decision with `mode: "present-full"` — enough to authorise the
 read-only master check, but deliberately not appended to `decisions.qmd`, so a
 render never appears in the Decisions panel. It asks the model to review
 `present-master.qmd` through the same streaming session and validates the
-includes. Only the slides enabled in the list are rendered: when the selection
-covers every slide it runs
+includes. It then writes `present-render.qmd` with the disabled includes removed
+(title and section slides stay) and `embed-resources: false` forced, and runs:
 
 ```sh
-quarto render present-master.qmd --to revealjs --no-execute --output present-master.html
+quarto render present-render.qmd --to revealjs --no-execute --output present-master.html
 ```
 
-otherwise it writes `present-render.qmd` with the disabled includes removed
-(title and section slides stay) and renders that to `present-master.html`.
+Forcing `embed-resources: false` is the difference between a ~50 KB deck plus a
+served support folder and a 98 MB single HTML file that WebKit re-parses on
+every load. The Reveal.js libraries live in `present-render_files/` and the
+plots are fetched from `/plots/<chapter>/…`; both are served by the loopback
+preview server. The full-deck HTML also gets a small `postMessage` bridge so the
+app can call `Reveal.slide(...)` on the already-loaded document.
 
 `--no-execute` is mandatory. The HTML is served at
 `/present/<chapter>/present-master.html` by the loopback preview server, so the
@@ -570,7 +576,15 @@ Bound to `127.0.0.1` on an ephemeral port; never exposed to the network.
 | Route | Behaviour |
 | ----- | --------- |
 | `GET /health` | `200 ok` |
-| `GET /plots/{chapter}/{*path}` | the file, with `Content-Type` by extension, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` |
+| `GET /plots/{chapter}/{*path}` | the file, with `Content-Type` by extension, `Cache-Control: no-cache`, an `ETag`, and `X-Content-Type-Options: nosniff` |
+| `GET /present/{chapter}/{*path}` | the generated deck, support folder or slide preview, with the same validators |
+| `GET /dashboard/{chapter}` | the chapter dashboard, with the same validators |
+
+`no-cache` means “revalidate before reuse”, not “do not store”: an unchanged
+file answers `304 Not Modified` from its `ETag`, so WebKit keeps the parsed
+document and decoded images instead of downloading them again. A new render
+changes the file's size or mtime, the `ETag` changes, and the next request gets
+the new bytes.
 
 `resolve_plot` canonicalises `<root>/<chapter>/plots/<path>` and requires the
 result to stay inside that plots folder. Symlinks are followed by

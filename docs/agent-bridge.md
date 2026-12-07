@@ -119,9 +119,10 @@ The Present panel has two agent runs, both text-only (`--auto` is never passed):
   the files under `_site/<chapter>/`. The model never writes a file.
 - **Render-Full** (`mode: "present-full"`) sends the current master and the
   slide titles back to the model, asks for a corrected master, validates the
-  includes, then runs `quarto render --to revealjs --no-execute`. The generated
-  HTML is served by the loopback preview server at
-  `/present/<chapter>/present-master.html`.
+  includes, then renders a non-embedded copy (`embed-resources: false`) with
+  `quarto render --to revealjs --no-execute`. The small HTML, its support
+  folder and the plots are served by the loopback preview server at
+  `/present/<chapter>/…` and `/plots/<chapter>/…`.
 
 Build and chat runs append `### Agent … [present build …]` / `[present chat …]`
 blocks with the decision id and a capped copy of the answer. They are signed

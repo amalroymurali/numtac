@@ -304,6 +304,32 @@ assert.equal(
   'the full deck is not marked current',
 )
 
+// Selecting a slide must navigate the loaded full deck, not reload another
+// HTML document.
+await evaluate(`window.__fullFrame = document.querySelector('iframe.deck')`)
+await evaluate(`(() => {
+  const row = [...document.querySelectorAll('.slide-row')]
+    .find((candidate) => candidate.innerText.includes('Details'))
+  if (!row) throw new Error('Details row is missing')
+  row.querySelector('.slide-item').click()
+})()`)
+await waitFor(
+  `document.querySelector('iframe.deck')?.contentDocument?.body?.dataset.slide === '1'`,
+  5_000,
+  'the full deck to navigate to Details',
+)
+assert.equal(
+  await evaluate(`document.querySelector('iframe.deck') === window.__fullFrame`),
+  true,
+  'the full deck iframe was replaced instead of navigated',
+)
+assert.ok(
+  (await evaluate(`document.querySelector('iframe.deck')?.src ?? ''`)).includes(
+    '/demo-present.html',
+  ),
+  'the slide selection reloaded a single-slide document',
+)
+
 const shot = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(shot.data, 'base64'))
 console.log('present: full ProseStage editor (format bar, agent, outline)')
@@ -315,5 +341,6 @@ console.log('render toggle: excludes a slide from Render-Full')
 console.log('full screen: enters and leaves the preview')
 console.log('source toggle: shows the slide qmd')
 console.log('Render-Full: iframe loads the full deck')
+console.log('slide selection: navigates inside the loaded full deck')
 console.log(`screenshot: ${out}`)
 socket.close()

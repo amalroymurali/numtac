@@ -25,10 +25,17 @@ fn study() -> tempfile::TempDir {
     )
     .unwrap();
     let site = tmp.path().join("_site").join("chapter-01");
-    std::fs::create_dir_all(&site).unwrap();
+    std::fs::create_dir_all(site.join("present-render_files").join("libs")).unwrap();
     std::fs::write(
         site.join("present-master.html"),
         "<html><title>deck</title></html>",
+    )
+    .unwrap();
+    std::fs::write(
+        site.join("present-render_files")
+            .join("libs")
+            .join("reveal.js"),
+        "reveal",
     )
     .unwrap();
     tmp
@@ -52,8 +59,17 @@ async fn spawn_server(root: PathBuf) -> (SocketAddr, oneshot::Sender<()>) {
 }
 
 async fn get(address: SocketAddr, path: &str) -> String {
+    get_with(address, path, &[]).await
+}
+
+async fn get_with(address: SocketAddr, path: &str, headers: &[(&str, &str)]) -> String {
     let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
-    let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    let extra: String = headers
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}\r\n"))
+        .collect();
+    let request =
+        format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n{extra}Connection: close\r\n\r\n");
     stream.write_all(request.as_bytes()).await.unwrap();
 
     let mut buffer = Vec::new();
@@ -99,6 +115,52 @@ async fn serves_the_generated_present_deck() {
         "{response}"
     );
     assert!(response.contains("<title>deck</title>"), "{response}");
+}
+
+#[tokio::test]
+async fn serves_the_present_support_folder() {
+    let tmp = study();
+    let (address, _shutdown) = spawn_server(tmp.path().to_path_buf()).await;
+
+    let response = get(
+        address,
+        "/present/chapter-01/present-render_files/libs/reveal.js",
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(
+        response
+            .to_ascii_lowercase()
+            .contains("content-type: text/javascript"),
+        "{response}"
+    );
+    assert!(response.ends_with("reveal"), "{response}");
+}
+
+#[tokio::test]
+async fn revalidates_an_unchanged_present_file_with_an_etag() {
+    let tmp = study();
+    let (address, _shutdown) = spawn_server(tmp.path().to_path_buf()).await;
+
+    let first = get(address, "/present/chapter-01/present-master.html").await;
+    assert!(first.starts_with("HTTP/1.1 200 OK"), "{first}");
+    assert!(
+        first.to_ascii_lowercase().contains("cache-control: no-cache"),
+        "{first}"
+    );
+    let etag = first
+        .lines()
+        .find(|line| line.to_ascii_lowercase().starts_with("etag:"))
+        .and_then(|line| line.split_once(':').map(|(_, value)| value.trim().to_string()))
+        .expect("the present file has no ETag");
+
+    let second = get_with(
+        address,
+        "/present/chapter-01/present-master.html",
+        &[("If-None-Match", &etag)],
+    )
+    .await;
+    assert!(second.starts_with("HTTP/1.1 304"), "{second}");
 }
 
 #[tokio::test]

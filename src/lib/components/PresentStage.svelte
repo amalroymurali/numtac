@@ -562,6 +562,7 @@
           {slide}
           {selected}
           {fullUrl}
+          fullStale={full?.stale ?? false}
           {building}
           {fullBuilding}
           {dirty}

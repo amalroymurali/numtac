@@ -12,7 +12,7 @@ use std::time::UNIX_EPOCH;
 
 use axum::{
     extract::{Path as AxumPath, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
     Router,
@@ -178,6 +178,7 @@ async fn health() -> &'static str {
 async fn dashboard(
     State(state): State<Arc<ServerState>>,
     AxumPath(chapter): AxumPath<String>,
+    request: HeaderMap,
 ) -> Response {
     let file = match resolve_dashboard(&state.root, &chapter) {
         Ok(file) => file,
@@ -185,20 +186,7 @@ async fn dashboard(
     };
 
     match tokio::fs::read(&file).await {
-        Ok(bytes) => {
-            let mut response = bytes.into_response();
-            let headers = response.headers_mut();
-            headers.insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/html; charset=utf-8"),
-            );
-            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            headers.insert(
-                header::X_CONTENT_TYPE_OPTIONS,
-                HeaderValue::from_static("nosniff"),
-            );
-            response
-        }
+        Ok(bytes) => file_response(&file, bytes, &request),
         Err(err) => (
             StatusCode::NOT_FOUND,
             format!("cannot read dashboard: {err}"),
@@ -233,6 +221,7 @@ pub fn resolve_dashboard(root: &Path, chapter: &str) -> Result<PathBuf, StatusCo
 async fn present_file(
     State(state): State<Arc<ServerState>>,
     AxumPath((chapter, path)): AxumPath<(String, String)>,
+    request: HeaderMap,
 ) -> Response {
     let file = match resolve_present(&state.root, &chapter, &path) {
         Ok(file) => file,
@@ -240,20 +229,7 @@ async fn present_file(
     };
 
     match tokio::fs::read(&file).await {
-        Ok(bytes) => {
-            let mut response = bytes.into_response();
-            let headers = response.headers_mut();
-            headers.insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static(content_type(&file)),
-            );
-            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            headers.insert(
-                header::X_CONTENT_TYPE_OPTIONS,
-                HeaderValue::from_static("nosniff"),
-            );
-            response
-        }
+        Ok(bytes) => file_response(&file, bytes, &request),
         Err(err) => (
             StatusCode::NOT_FOUND,
             format!("cannot read present file: {err}"),
@@ -291,6 +267,7 @@ pub fn resolve_present(root: &Path, chapter: &str, relative: &str) -> Result<Pat
 async fn plot(
     State(state): State<Arc<ServerState>>,
     AxumPath((chapter, path)): AxumPath<(String, String)>,
+    request: HeaderMap,
 ) -> Response {
     let file = match resolve_plot(&state.root, &chapter, &path) {
         Ok(file) => file,
@@ -298,26 +275,61 @@ async fn plot(
     };
 
     match tokio::fs::read(&file).await {
-        Ok(bytes) => {
-            let mut response = bytes.into_response();
-            let headers = response.headers_mut();
-            headers.insert(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static(content_type(&file)),
-            );
-            headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            headers.insert(
-                header::X_CONTENT_TYPE_OPTIONS,
-                HeaderValue::from_static("nosniff"),
-            );
-            response
-        }
+        Ok(bytes) => file_response(&file, bytes, &request),
         Err(err) => (
             StatusCode::NOT_FOUND,
             format!("cannot read plot: {err}"),
         )
             .into_response(),
     }
+}
+
+/// Serves a file with a validator so WebKit can reuse the parsed document and
+/// decoded images. `no-cache` forces a revalidation, but an unchanged file
+/// answers `304` instead of re-downloading megabytes.
+fn file_response(file: &Path, bytes: Vec<u8>, request: &HeaderMap) -> Response {
+    let etag = etag_for(file);
+    if request
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        == Some(etag.as_str())
+    {
+        let mut response = StatusCode::NOT_MODIFIED.into_response();
+        let headers = response.headers_mut();
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        if let Ok(value) = HeaderValue::from_str(&etag) {
+            headers.insert(header::ETAG, value);
+        }
+        return response;
+    }
+
+    let mut response = bytes.into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(content_type(file)),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if let Ok(value) = HeaderValue::from_str(&etag) {
+        headers.insert(header::ETAG, value);
+    }
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
+}
+
+fn etag_for(file: &Path) -> String {
+    let metadata = std::fs::metadata(file).ok();
+    let len = metadata.as_ref().map(|meta| meta.len()).unwrap_or(0);
+    let modified = metadata
+        .as_ref()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    format!("\"{len:x}-{modified:x}\"")
 }
 
 /// Resolves `<root>/<chapter>/plots/<path>` and proves it stays inside that

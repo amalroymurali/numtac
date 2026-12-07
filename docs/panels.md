@@ -124,17 +124,19 @@ the slide list as its left pane and the rendered deck beside it.
   and **✦ Agent at cursor**. This is the scientist's content and layout intent,
   not Quarto syntax.
 - **Right, left pane — Slides** — the generated slide list, with a **Full deck**
-  entry. Clicking a slide **never runs Quarto**: it opens the last render of
-  that slide if one exists, so a heavy slide costs nothing to inspect. The
-  status dot shows whether that render is current (green), stale (amber, the
-  slide or the master changed since it was rendered) or absent (hollow). The
-  **Render slide** button renders the selected slide explicitly, using the
-  generated master's frontmatter so the theme, CSS and layout match the real
-  deck; the result is cached under `_site/<chapter>/present-preview-N.html`.
-  The checkbox on each row includes or excludes the slide from **Render-Full**,
-  so a scientist can iterate on a subset without rendering the whole deck.
-- **Right, main pane — Preview** — the selected slide, or the rendered
-  Reveal.js deck. **Full screen** presents it full screen; Esc leaves it.
+  entry. Clicking a slide **never runs Quarto**. Once a full deck exists, the
+  click navigates the already-loaded Reveal.js document with a `postMessage`
+  and `Reveal.slide(...)`; no HTML is reloaded. Before the first Render-Full,
+  the click opens that slide's last isolated render, and the status dot shows
+  whether it is current (green), stale (amber, the slide or the master changed
+  since it was rendered) or absent (hollow). The **Render slide** button
+  renders the selected slide explicitly; the result is cached under
+  `_site/<chapter>/present-preview-N.html`. The checkbox on each row includes
+  or excludes the slide from **Render-Full**, so a scientist can iterate on a
+  subset without rendering the whole deck.
+- **Right, main pane — Preview** — the selected slide or the rendered Reveal.js
+  deck in a single iframe. **Full screen** presents it full screen; Esc leaves
+  it.
 
 `present.qmd` is **not rendered directly**. Saving it (⌘S or the Save button)
 bumps the document's save epoch; the panel then asks the local model to turn
@@ -147,14 +149,23 @@ the notes into:
   present-slides-2.qmd
   …
   present-manifest.json     # app index; per-slide render toggles
-  present-master.html       # Render-Full output; generated
+  present-render.qmd        # render copy; disabled includes removed, no embed
+  present-master.html       # Render-Full output; small, not self-contained
+  present-render_files/     # Reveal.js libraries for the full deck; generated
   present-preview-1.qmd     # one-slide master for slide 1; generated on demand
   present-preview-1.html    # cached Quarto slide 1 render; generated on demand
   present-preview-1.json    # slide 1 preview cache key; generated on demand
+  present-preview-1_files/  # slide 1 support folder; generated on demand
   …
   present-full.json         # enabled selection of the last Render-Full
   _quarto.yml               # keeps the generated folder its own Quarto project
 ```
+
+Renders always force `embed-resources: false`: the deck HTML stays small, the
+Reveal.js libraries live in the support folder, and plots are fetched from the
+loopback `/plots/<chapter>/…` route. The preview server sends `no-cache` plus an
+`ETag`, so an unchanged deck answers `304` and WebKit keeps the parsed document
+and decoded images.
 
 The chapter root stays closed — the generated files live under `_site`, never
 next to `present.qmd`. The model returns JSON; the backend validates it,
@@ -192,10 +203,9 @@ its phase and a **Stop** button instead. The session is archived, so it does
 not clutter the OpenCode session list, and it survives while the app is open.
 
 **Render-Full** asks the model to check `present-master.qmd` (it may reorder
-slides or add title/section slides), then renders only the enabled slides. When
-the selection covers every slide it renders the master directly; otherwise it
-writes `present-render.qmd` with the disabled includes removed (title and
-section slides stay) and runs:
+slides or add title/section slides), then writes `present-render.qmd` with the
+disabled includes removed (title and section slides stay) and
+`embed-resources: false` forced, and runs:
 
 ```sh
 quarto render present-render.qmd --to revealjs --no-execute --output present-master.html
@@ -203,10 +213,11 @@ quarto render present-render.qmd --to revealjs --no-execute --output present-mas
 
 The real Reveal.js deck is served by the loopback preview server at
 `/present/<chapter>/present-master.html` and embedded in the right pane. The
-Full deck row shows `N/M` when a subset is active and a green or amber dot for
-a current or stale render. `--no-execute` is mandatory: the model's Markdown
-must never run code. The **Source** toggle shows the generated master or the
-selected slide qmd.
+full-deck HTML carries a small `postMessage` bridge, so selecting a slide
+navigates the loaded document instead of reloading it. The Full deck row shows
+`N/M` when a subset is active and a green or amber dot for a current or stale
+render. `--no-execute` is mandatory: the model's Markdown must never run code.
+The **Source** toggle shows the generated master or the selected slide qmd.
 
 The generated `_site/<chapter>/_quarto.yml` makes that folder its own Quarto
 project (`output-dir: .`, render only `present-master.qmd`). Without it, a

@@ -11,6 +11,7 @@
     slide,
     selected,
     fullUrl,
+    fullStale,
     building,
     fullBuilding,
     dirty,
@@ -33,6 +34,7 @@
     slide: PresentSlide | null
     selected: number | 'full'
     fullUrl: string | null
+    fullStale: boolean
     building: boolean
     fullBuilding: boolean
     dirty: boolean
@@ -57,11 +59,48 @@
   let previewEl = $state<HTMLDivElement>()
   let isFullscreen = $state(false)
   let maximized = $state(false)
+  let fullFrame = $state<HTMLIFrameElement>()
+  let fullFrameReady = $state(false)
 
   let canFullscreen = $derived(
     !showSource && Boolean(fullUrl || slidePreviewUrl),
   )
   let fullscreen = $derived(isFullscreen || maximized)
+
+  // Once a full deck exists it is the presentation surface: selecting a slide
+  // navigates the loaded Reveal.js document instead of loading another HTML
+  // file. The isolated slide render is only used before the first Render-Full.
+  let showingFull = $derived(
+    !showSource &&
+      fullUrl !== null &&
+      (selected === 'full' || typeof selected === 'number'),
+  )
+
+  $effect(() => {
+    fullUrl
+    fullFrameReady = false
+  })
+
+  function navigateFull(): void {
+    if (!showingFull || typeof selected !== 'number') return
+    const title = deck?.slides[selected]?.title ?? ''
+    fullFrame?.contentWindow?.postMessage(
+      { type: 'numtac:reveal-slide', index: selected, title },
+      '*',
+    )
+  }
+
+  function onFullDeckLoad(): void {
+    fullFrameReady = true
+    navigateFull()
+  }
+
+  $effect(() => {
+    const ready = fullFrameReady
+    const index = selected
+    if (!ready || !showingFull || typeof index !== 'number') return
+    navigateFull()
+  })
 
   $effect(() => {
     const sync = () => {
@@ -134,7 +173,9 @@
       {:else if dirty}
         <span class="badge stale">stale</span>
       {/if}
-      {#if typeof selected === 'number' && slidePreview?.stale}
+      {#if showingFull && fullStale}
+        <span class="badge stale">render stale</span>
+      {:else if typeof selected === 'number' && !fullUrl && slidePreview?.stale}
         <span class="badge stale">render stale</span>
       {/if}
     </div>
@@ -153,7 +194,7 @@
       title="Show the generated Quarto source"
       onclick={() => (showSource = !showSource)}
     >Source</button>
-    {#if typeof selected === 'number'}
+    {#if typeof selected === 'number' && !fullUrl}
       <button
         type="button"
         class="ghost"
@@ -215,36 +256,36 @@
   <div class="body">
     {#if showSource}
       <pre class="source">{source || 'No generated source yet.'}</pre>
+    {:else if showingFull}
+      <iframe
+        class="deck"
+        bind:this={fullFrame}
+        src={fullUrl ?? ''}
+        title="Present full deck"
+        sandbox="allow-scripts allow-same-origin allow-popups allow-downloads"
+        onload={onFullDeckLoad}
+      ></iframe>
     {:else if selected === 'full'}
-      {#if fullUrl}
-        <iframe
-          class="deck"
-          src={fullUrl}
-          title="Present full deck"
-          sandbox="allow-scripts allow-same-origin allow-popups allow-downloads"
-        ></iframe>
-      {:else}
-        <div class="empty">
-          <h3>Full deck</h3>
-          <p>
-            {deck
-              ? canRenderFull
-                ? 'The slide files are ready. Press Render-Full to check the master and render the enabled slides.'
-                : 'Enable at least one slide in the list, then press Render-Full.'
-              : 'Build the deck from present.qmd first.'}
-          </p>
-          {#if deck}
-            <button
-              type="button"
-              class="primary"
-              disabled={fullBuilding || running || !canRenderFull}
-              onclick={onrenderfull}
-            >
-              {fullBuilding ? 'Rendering…' : 'Render-Full'}
-            </button>
-          {/if}
-        </div>
-      {/if}
+      <div class="empty">
+        <h3>Full deck</h3>
+        <p>
+          {deck
+            ? canRenderFull
+              ? 'The slide files are ready. Press Render-Full to check the master and render the enabled slides.'
+              : 'Enable at least one slide in the list, then press Render-Full.'
+            : 'Build the deck from present.qmd first.'}
+        </p>
+        {#if deck}
+          <button
+            type="button"
+            class="primary"
+            disabled={fullBuilding || running || !canRenderFull}
+            onclick={onrenderfull}
+          >
+            {fullBuilding ? 'Rendering…' : 'Render-Full'}
+          </button>
+        {/if}
+      </div>
     {:else if slide}
       <div class="slide-preview">
         {#if slidePreviewUrl}
