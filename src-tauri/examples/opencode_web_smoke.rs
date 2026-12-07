@@ -27,6 +27,13 @@ async fn main() {
     println!("proxy: {proxy}");
     println!("session: {}", chat.session_id);
 
+    if std::env::args().any(|arg| arg == "--serve") {
+        println!("chat: {}", chat.url);
+        println!("serving for 1 hour; press Ctrl+C to stop");
+        tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+        return;
+    }
+
     let client = reqwest::Client::new();
 
     let html = client
