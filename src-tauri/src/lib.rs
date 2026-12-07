@@ -56,6 +56,7 @@ pub fn run() {
             commands::build_present,
             commands::load_present,
             commands::render_present_full,
+            commands::render_present_slide,
             commands::present_run,
             commands::cancel_present_run,
             commands::present_chat,

@@ -118,8 +118,11 @@ pipeline lands.
 The Present panel is a three-part workspace:
 
 - **Left — Slides** — the generated slide list, with a **Full deck** entry.
-  Clicking a slide previews only that slide; it is instant and does not call the
-  model.
+  Clicking a slide renders **that slide with Quarto**, using the generated
+  master's frontmatter so the theme, CSS and layout match the real deck. The
+  result is cached under `_site/<chapter>/present-preview.html`, so repeated
+  views are instant; it does not call the model. If Quarto fails, the quick
+  Markdown canvas is shown as a fallback.
 - **Centre — `present.qmd`** — the full `ProseStage` editor, exactly like the
   ScratchPad editor: live Markdown, the format bar, outline, plots/images, maths
   and **✦ Agent at cursor**. This is the scientist's content and layout intent,
@@ -138,6 +141,10 @@ the notes into:
   …
   present-manifest.json     # app index; generated
   present-master.html       # Render-Full output; generated
+  present-preview.qmd       # one-slide master for the slide preview; generated
+  present-preview.html      # cached Quarto slide preview; generated
+  present-preview.json      # preview cache key; generated
+  _quarto.yml               # keeps the generated folder its own Quarto project
 ```
 
 The chapter root stays closed — the generated files live under `_site`, never
@@ -186,6 +193,11 @@ The real Reveal.js deck is served by the loopback preview server at
 `/present/<chapter>/present-master.html` and embedded in the right pane.
 `--no-execute` is mandatory: the model's Markdown must never run code. The
 **Source** toggle shows the generated master or the selected slide qmd.
+
+The generated `_site/<chapter>/_quarto.yml` makes that folder its own Quarto
+project (`output-dir: .`, render only `present-master.qmd`). Without it, a
+study-root `_quarto.yml` that renders `chapter*/*.qmd` scans `decisions.qmd`
+and fails on an `{{< include >}}` in a logged deck.
 
 The convention is also packaged as the global **NumTacStudio Present** skill,
 so an interactive OpenCode session asked to work on a presentation follows the

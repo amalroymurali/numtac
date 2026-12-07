@@ -124,8 +124,15 @@ assert.ok(titles.some((title) => title.includes('Overview')), 'Overview slide is
 assert.ok(titles.some((title) => title.includes('Details')), 'Details slide is missing')
 assert.ok(titles.some((title) => title.includes('Thank you')), 'Thank you slide is missing')
 
+await waitFor(
+  `document.querySelector('iframe.deck')?.src.includes('demo-slide.html')`,
+  5_000,
+  'the Quarto slide preview',
+)
 assert.ok(
-  (await evaluate(`document.querySelector('.slide')?.innerText ?? ''`)).includes('Overview'),
+  (await evaluate(`document.querySelector('iframe.deck')?.src ?? ''`)).includes(
+    'title=Overview',
+  ),
   'the first slide preview is not Overview',
 )
 
@@ -164,10 +171,10 @@ await evaluate(`(() => {
   if (!item) throw new Error('Details slide is missing')
   item.click()
 })()`)
-await sleep(400)
-assert.ok(
-  (await evaluate(`document.querySelector('.slide')?.innerText ?? ''`)).includes('Details'),
-  'clicking Details did not update the slide preview',
+await waitFor(
+  `document.querySelector('iframe.deck')?.src.includes('title=Details')`,
+  5_000,
+  'the Details slide preview',
 )
 
 // The source toggle exposes the generated slide qmd.
@@ -198,7 +205,7 @@ await evaluate(`(() => {
   button.click()
 })()`)
 await waitFor(
-  `document.querySelector('iframe.deck') ? true : false`,
+  `document.querySelector('iframe.deck')?.src.includes('/demo-present.html')`,
   12_000,
   'the full deck iframe',
 )
@@ -215,7 +222,7 @@ const shot = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(shot.data, 'base64'))
 console.log('present: full ProseStage editor (format bar, agent, outline)')
 console.log('build deck: 3 slides + Full deck entry')
-console.log('click a slide: fast preview switches')
+console.log('click a slide: Quarto preview switches')
 console.log('source toggle: shows the slide qmd')
 console.log('Render-Full: iframe loads the full deck')
 console.log(`screenshot: ${out}`)

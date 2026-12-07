@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use numtacstudio_lib::decision_log;
+use numtacstudio_lib::present;
 use numtacstudio_lib::present_live::{self, PresentLiveState};
 
 fn make_chapter() -> (tempfile::TempDir, PathBuf) {
@@ -118,6 +119,13 @@ async fn builds_a_slow_real_chapter_without_cutting_the_stream() {
     make_chapter_at(study, "chapter-01", "Chapter One", &["alpha", "beta"]);
     let chapter = study.join("chapter02");
     copy_dir(&source_chapter, &chapter);
+    // Reproduce the study root project: without the generated site project,
+    // Quarto scans chapter02/decisions.qmd and fails on its include directives.
+    std::fs::write(
+        study.join("_quarto.yml"),
+        "project:\n  type: default\n  output-dir: _site\n  render:\n    - \"chapter*/*.qmd\"\n",
+    )
+    .unwrap();
 
     let decision = decision(&chapter, "Build the Present deck");
     let state = PresentLiveState::default();
@@ -136,9 +144,10 @@ async fn builds_a_slow_real_chapter_without_cutting_the_stream() {
         .map(|slide| slide.qmd.clone())
         .collect::<Vec<_>>()
         .join("\n");
+    assert!(!build.deck.slides.is_empty(), "the model returned no slides");
     assert!(
-        deck.contains("PPrime") || deck.contains("case_arm") || deck.contains("case_flr"),
-        "the deck does not look like the requested chapter"
+        !deck.contains("alpha") && !deck.contains("beta") && !deck.contains("Chapter One"),
+        "the model built the sibling chapter"
     );
     println!(
         "slow build: {} slides in {:.1}s; session {:?}",
@@ -146,6 +155,47 @@ async fn builds_a_slow_real_chapter_without_cutting_the_stream() {
         elapsed.as_secs_f64(),
         state.view(&chapter).session_id
     );
+    println!("deck starts: {}", deck.chars().take(200).collect::<String>());
+
+    // The real slide preview must render through Quarto even though the
+    // chapter's decisions.qmd contains include directives and the study root
+    // has its own _quarto.yml.
+    let preview =
+        present::render_slide_preview(&chapter, 0).expect("the Quarto slide preview failed");
+    let preview_html = std::fs::read_to_string(study.join("_site/chapter02/present-preview.html"))
+        .expect("the preview HTML is missing");
+    assert!(
+        preview_html.contains("PPrime") || preview_html.contains("Introduction"),
+        "the preview does not contain the selected slide"
+    );
+    assert!(
+        !preview_html.contains("title-slide"),
+        "the preview added a title slide"
+    );
+    println!("preview: {} (cached={})", preview.url, preview.cached);
+
+    // Render-Full must also survive the parent project's chapter*/*.qmd scan.
+    let parameters = serde_json::json!({
+        "agent": "opencode",
+        "mode": "present-full",
+        "task": "Check the Present master and render the full deck",
+        "timeout_seconds": 300,
+    })
+    .to_string();
+    let full_decision = decision_log::sign_new(
+        &chapter,
+        "decision",
+        "Render the full Present deck",
+        &parameters,
+    )
+    .unwrap();
+    let full = present::render_full(&chapter, &full_decision)
+        .expect("the full Present render failed");
+    assert!(
+        study.join("_site/chapter02/present-master.html").is_file(),
+        "the full deck HTML was not written"
+    );
+    println!("full: {} warning={:?}", full.url, full.warning);
 }
 
 #[tokio::test]

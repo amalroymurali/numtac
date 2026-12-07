@@ -9,6 +9,7 @@ import DOMPurify from 'dompurify'
 import MarkdownIt from 'markdown-it'
 import type { RendererRule } from 'markdown-it'
 import { calloutPlugin } from './callout'
+import { fencedDivPlugin } from './fenced-div'
 import { mathPlugin } from './math'
 
 export interface RenderOptions {
@@ -31,7 +32,7 @@ const md = new MarkdownIt({
   breaks: false,
 })
 
-md.use(mathPlugin).use(calloutPlugin)
+md.use(mathPlugin).use(calloutPlugin).use(fencedDivPlugin)
 
 // Stable ids on headings, so `#section` links and future TOCs work.
 md.core.ruler.push('heading_ids', (state: any) => {

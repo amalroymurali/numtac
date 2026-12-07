@@ -8,9 +8,10 @@
 //!   * `present-manifest.json` — the app's index of titles and order.
 //!
 //! The chapter root stays closed: nothing here is written next to
-//! `present.qmd`. The single-slide preview is rendered in the app from the
-//! slide qmd; **Render-Full** asks the model to check the master and then runs
-//! `quarto render --no-execute` to produce a real Reveal.js deck.
+//! `present.qmd`. The single-slide preview is a real Quarto render of the
+//! selected slide, using the master's frontmatter; **Render-Full** asks the
+//! model to check the master and then runs `quarto render --no-execute` to
+//! produce the real Reveal.js deck.
 //!
 //! The model never writes files. It returns JSON, and this module validates it,
 //! assigns the slide file names, and writes the deck atomically.
@@ -19,9 +20,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::agent_bridge::{self, AgentRun};
 use crate::agent_runner::{read_capped, tool_path};
@@ -32,12 +35,19 @@ pub(crate) const MANIFEST_FILE: &str = "present-manifest.json";
 pub(crate) const MASTER_FILE: &str = "present-master.qmd";
 pub(crate) const MASTER_HTML: &str = "present-master.html";
 pub(crate) const SLIDE_PREFIX: &str = "present-slides-";
+const PREVIEW_MASTER_FILE: &str = "present-preview.qmd";
+const PREVIEW_HTML: &str = "present-preview.html";
+const PREVIEW_MANIFEST_FILE: &str = "present-preview.json";
+const SITE_PROJECT_FILE: &str = "_quarto.yml";
+const SITE_PROJECT: &str = "project:\n  type: default\n  output-dir: .\n  render:\n    - present-master.qmd\n";
+const PREVIEW_CSS: &str = "<style id=\"numtac-slide-preview\">.reveal .controls,.reveal .progress,.reveal .slide-number{display:none!important}</style>";
 const MAX_SLIDES: usize = 40;
 const MAX_DECK_CHARS: usize = 200_000;
 const MAX_HTML_BYTES: u64 = 64 * 1024 * 1024;
 const RENDER_TIMEOUT_SECONDS: u64 = 180;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+static PREVIEW_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,6 +97,24 @@ pub struct PresentFull {
     /// Set when the model's master check failed and the existing master was
     /// rendered instead.
     pub warning: Option<String>,
+}
+
+/// One selected slide rendered by Quarto for the real slide preview.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresentSlidePreview {
+    /// Path relative to the loopback preview server.
+    pub url: String,
+    pub built_at_ms: u64,
+    pub cached: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewManifest {
+    slide: String,
+    fingerprint: String,
+    built_at_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -190,6 +218,89 @@ pub fn load(chapter: &Path) -> AppResult<Option<PresentDeck>> {
     }))
 }
 
+/// Renders one generated slide with Quarto, using the master's frontmatter so
+/// the preview matches the real deck. The title metadata is removed so Quarto
+/// does not create an extra title slide.
+///
+/// The result is cached under `_site/<chapter>/present-preview.html` and keyed
+/// by a hash of the preview master and the selected slide qmd.
+pub fn render_slide_preview(
+    chapter: &Path,
+    slide_index: usize,
+) -> AppResult<PresentSlidePreview> {
+    let _guard = PREVIEW_LOCK
+        .lock()
+        .map_err(|_| AppError::new("presentPreview", "the preview lock is poisoned"))?;
+
+    let deck = load(chapter)?
+        .ok_or_else(|| AppError::new("noPresent", "build the Present deck first"))?;
+    let slide = deck.slides.get(slide_index).ok_or_else(|| {
+        AppError::new(
+            "badSlide",
+            format!(
+                "slide {} does not exist; the deck has {} slide(s)",
+                slide_index + 1,
+                deck.slides.len()
+            ),
+        )
+    })?;
+    let site = site_dir(chapter)?;
+    let master = fs::read_to_string(site.join(MASTER_FILE)).map_err(|err| {
+        AppError::new(
+            "badPresent",
+            format!("cannot read {MASTER_FILE}: {err}"),
+        )
+    })?;
+
+    let frontmatter = preview_frontmatter(&master);
+    let preview_master = format!(
+        "---\n{}\n---\n\n{{{{< include {} >}}}}\n",
+        frontmatter.trim_end(),
+        slide.file
+    );
+    let fingerprint = preview_fingerprint(&preview_master, &slide.qmd);
+    let html_path = site.join(PREVIEW_HTML);
+    let manifest_path = site.join(PREVIEW_MANIFEST_FILE);
+
+    if html_path.is_file() {
+        if let Ok(text) = fs::read_to_string(&manifest_path) {
+            if let Ok(manifest) = serde_json::from_str::<PreviewManifest>(&text) {
+                if manifest.slide == slide.file && manifest.fingerprint == fingerprint {
+                    return Ok(PresentSlidePreview {
+                        url: format!(
+                            "{}?t={}",
+                            present_url(chapter, PREVIEW_HTML),
+                            manifest.built_at_ms
+                        ),
+                        built_at_ms: manifest.built_at_ms,
+                        cached: true,
+                    });
+                }
+            }
+        }
+    }
+
+    ensure_site_project(&site)?;
+    atomic_write(&site.join(PREVIEW_MASTER_FILE), preview_master.as_bytes())?;
+    run_quarto_preview(&site, chapter)?;
+
+    let built_at_ms = file_ms(&html_path);
+    let manifest = PreviewManifest {
+        slide: slide.file.clone(),
+        fingerprint,
+        built_at_ms,
+    };
+    let json = serde_json::to_vec_pretty(&manifest)
+        .map_err(|err| AppError::new("io", format!("cannot encode the preview manifest: {err}")))?;
+    atomic_write(&manifest_path, &json)?;
+
+    Ok(PresentSlidePreview {
+        url: format!("{}?t={built_at_ms}", present_url(chapter, PREVIEW_HTML)),
+        built_at_ms,
+        cached: false,
+    })
+}
+
 /// Asks the model to review the master, writes the corrected master, then
 /// renders the real Reveal.js deck with Quarto.
 pub fn render_full(chapter: &Path, decision: &Decision) -> AppResult<PresentFull> {
@@ -281,6 +392,9 @@ pub(crate) fn write_deck(chapter: &Path, raw: &str) -> AppResult<PresentDeck> {
     // The deck is now complete; remove files that belonged to the old deck.
     clean_old_slides(&site, &files)?;
     let _ = fs::remove_file(site.join(MASTER_HTML));
+    let _ = fs::remove_file(site.join(PREVIEW_MASTER_FILE));
+    let _ = fs::remove_file(site.join(PREVIEW_HTML));
+    let _ = fs::remove_file(site.join(PREVIEW_MANIFEST_FILE));
 
     Ok(PresentDeck {
         title,
@@ -623,6 +737,80 @@ pub(crate) fn write_manifest_ordered(
     Ok(())
 }
 
+/// The generated site is its own Quarto project. Without this, Quarto walks up
+/// to the study root's `_quarto.yml`, scans every `chapter*/*.qmd` (including
+/// the audit log) and fails on an `{{< include >}}` it finds in a logged deck.
+fn ensure_site_project(site: &Path) -> AppResult<()> {
+    let path = site.join(SITE_PROJECT_FILE);
+    let current = fs::read_to_string(&path).unwrap_or_default();
+    if current != SITE_PROJECT {
+        atomic_write(&path, SITE_PROJECT.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// The preview master keeps the deck's format, theme and CSS, but drops the
+/// title metadata so Quarto does not add a title slide before the selected one.
+fn preview_frontmatter(master: &str) -> String {
+    let Some((frontmatter, _)) = split_frontmatter(master) else {
+        return "format: revealjs\nembed-resources: true".to_string();
+    };
+
+    let drop = ["title:", "subtitle:", "author:", "institute:", "date:"];
+    let kept: Vec<&str> = frontmatter
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim_start().to_ascii_lowercase();
+            !drop.iter().any(|key| trimmed.starts_with(key))
+        })
+        .collect();
+    let mut result = kept.join("\n").trim().to_string();
+    if !result.to_ascii_lowercase().contains("revealjs") {
+        result.push_str("\nformat: revealjs");
+    }
+    if !result.to_ascii_lowercase().contains("embed-resources") {
+        result.push_str("\nembed-resources: true");
+    }
+    result
+}
+
+fn preview_fingerprint(master: &str, slide_qmd: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(master.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(slide_qmd.as_bytes());
+    format!("{:x}", hasher.finalize())
+}
+
+fn run_quarto_preview(site: &Path, chapter: &Path) -> AppResult<()> {
+    run_quarto_file(
+        site,
+        chapter,
+        PREVIEW_MASTER_FILE,
+        PREVIEW_HTML,
+        &|_| {},
+        &|| false,
+    )?;
+
+    let html_path = site.join(PREVIEW_HTML);
+    let html = fs::read_to_string(&html_path).map_err(|err| {
+        AppError::new(
+            "presentPreview",
+            format!("cannot read the rendered slide: {err}"),
+        )
+    })?;
+    let html = inject_preview_css(&html);
+    atomic_write(&html_path, html.as_bytes())
+}
+
+fn inject_preview_css(html: &str) -> String {
+    if let Some(index) = html.find("</head>") {
+        format!("{}{}{}", &html[..index], PREVIEW_CSS, &html[index..])
+    } else {
+        format!("{PREVIEW_CSS}{html}")
+    }
+}
+
 fn run_quarto(site: &Path, chapter: &Path) -> AppResult<()> {
     run_quarto_with(site, chapter, &|_| {}, &|| false)
 }
@@ -635,15 +823,34 @@ pub(crate) fn run_quarto_with(
     progress: &dyn Fn(&str),
     cancelled: &dyn Fn() -> bool,
 ) -> AppResult<()> {
+    run_quarto_file(
+        site,
+        chapter,
+        MASTER_FILE,
+        MASTER_HTML,
+        progress,
+        cancelled,
+    )
+}
+
+fn run_quarto_file(
+    site: &Path,
+    chapter: &Path,
+    input: &str,
+    output: &str,
+    progress: &dyn Fn(&str),
+    cancelled: &dyn Fn() -> bool,
+) -> AppResult<()> {
+    ensure_site_project(site)?;
     let mut command = Command::new("quarto");
     command
         .arg("render")
-        .arg(MASTER_FILE)
+        .arg(input)
         .arg("--to")
         .arg("revealjs")
         .arg("--no-execute")
         .arg("--output")
-        .arg(MASTER_HTML)
+        .arg(output)
         .arg("--log-level")
         .arg("warning")
         .current_dir(site)
@@ -730,7 +937,7 @@ pub(crate) fn run_quarto_with(
         ));
     }
 
-    let html_path = site.join(MASTER_HTML);
+    let html_path = site.join(output);
     let meta = fs::metadata(&html_path).map_err(|err| {
         AppError::new(
             "presentRender",
@@ -756,7 +963,7 @@ pub(crate) fn run_quarto_with(
     let chapter_name = chapter_name(chapter)?;
     let rewritten = rewrite_plot_paths(&html, &chapter_name);
     atomic_write(&html_path, rewritten.as_bytes())?;
-    progress("Rendered present-master.html");
+    progress(&format!("Rendered {output}"));
 
     Ok(())
 }
@@ -1042,5 +1249,58 @@ mod tests {
         let out = rewrite_plot_paths(html, "chapter-01");
         assert!(out.contains("src=\"/plots/chapter-01/a.png\""));
         assert!(out.contains("href=\"/plots/chapter-01/b.html\""));
+    }
+
+    #[test]
+    fn the_preview_frontmatter_drops_the_title_slide_metadata() {
+        let master = "---\ntitle: \"Talk\"\nsubtitle: \"Sub\"\nauthor: \"A\"\ninstitute: \"B\"\ndate: \"2026\"\nformat: revealjs\nembed-resources: true\nslide-number: true\n---\n\n{{< include present-slides-1.qmd >}}\n";
+        let frontmatter = preview_frontmatter(master);
+        for key in ["title:", "subtitle:", "author:", "institute:", "date:"] {
+            assert!(
+                !frontmatter
+                    .lines()
+                    .any(|line| line.trim_start().starts_with(key)),
+                "{key} must be removed"
+            );
+        }
+        assert!(frontmatter.contains("format: revealjs"));
+        assert!(frontmatter.contains("embed-resources: true"));
+        assert!(frontmatter.contains("slide-number: true"));
+    }
+
+    #[test]
+    fn the_preview_frontmatter_adds_the_required_keys() {
+        let frontmatter = preview_frontmatter("---\nformat: revealjs\n---\n");
+        assert!(frontmatter.contains("embed-resources: true"));
+    }
+
+    #[test]
+    fn the_preview_fingerprint_changes_with_the_slide() {
+        let master = "---\nformat: revealjs\n---\n";
+        assert_ne!(
+            preview_fingerprint(master, "## A"),
+            preview_fingerprint(master, "## B")
+        );
+    }
+
+    #[test]
+    fn the_site_project_is_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let site = tmp.path().join("_site").join("chapter-01");
+        fs::create_dir_all(&site).unwrap();
+        ensure_site_project(&site).unwrap();
+        let text = fs::read_to_string(site.join(SITE_PROJECT_FILE)).unwrap();
+        assert_eq!(text, SITE_PROJECT);
+        assert!(text.contains("present-master.qmd"));
+        assert!(text.contains("output-dir: ."));
+    }
+
+    #[test]
+    fn the_preview_css_hides_reveal_chrome() {
+        let html = "<html><head></head><body></body></html>";
+        let out = inject_preview_css(html);
+        assert!(out.contains("numtac-slide-preview"));
+        assert!(out.contains(".reveal .controls"));
+        assert!(out.find("numtac-slide-preview").unwrap() < out.find("</head>").unwrap());
     }
 }

@@ -7,10 +7,12 @@
     presentChat,
     presentRun,
     renderPresentFull,
+    renderPresentSlide,
     type ChapterEntry,
     type PresentDeck,
     type PresentFullView,
     type PresentRunView,
+    type PresentSlidePreview,
   } from '../api'
   import { docs } from '../docs.svelte'
   import { startColumnDrag } from '../drag'
@@ -36,6 +38,10 @@
   let consoleOpen = $state(false)
   let run = $state<PresentRunView | null>(null)
   let sending = $state(false)
+  let slidePreview = $state<PresentSlidePreview | null>(null)
+  let slidePreviewLoading = $state(false)
+  let slidePreviewError = $state<string | null>(null)
+  let previewSeq = 0
   let buildSeq = 0
   let loadSeq = 0
   let lastSaveEpoch = -1
@@ -103,11 +109,53 @@
     }
   })
 
+  // The selected slide is a real Quarto render, using the generated master's
+  // frontmatter. Debounce rapid clicks; the backend serialises and caches.
+  $effect(() => {
+    const target = chapter
+    const index = typeof selected === 'number' ? selected : null
+    if (index === null || !deck) {
+      slidePreview = null
+      slidePreviewLoading = false
+      slidePreviewError = null
+      return
+    }
+
+    const seq = ++previewSeq
+    slidePreviewLoading = true
+    slidePreviewError = null
+    let timer: ReturnType<typeof setTimeout> | undefined
+    timer = setTimeout(() => {
+      void (async () => {
+        try {
+          const result = await renderPresentSlide(target.path, index)
+          if (seq !== previewSeq || chapter.path !== target.path) return
+          slidePreview = result
+        } catch (cause) {
+          if (seq === previewSeq && chapter.path === target.path) {
+            slidePreview = null
+            slidePreviewError = describeError(cause)
+          }
+        } finally {
+          if (seq === previewSeq) slidePreviewLoading = false
+        }
+      })()
+    }, 120)
+
+    return () => {
+      if (timer) clearTimeout(timer)
+    }
+  })
+
   async function load(target: ChapterEntry): Promise<void> {
     const seq = ++loadSeq
     lastSaveEpoch = -1
     loading = true
     consoleOpen = false
+    previewSeq += 1
+    slidePreview = null
+    slidePreviewLoading = false
+    slidePreviewError = null
     deck = null
     full = null
     run = null
@@ -431,6 +479,9 @@
         {fullError}
         {notice}
         {run}
+        {slidePreview}
+        {slidePreviewLoading}
+        {slidePreviewError}
         onrebuild={() => void buildDeck()}
         onrenderfull={() => void renderFull()}
         onopenconsole={openConsole}

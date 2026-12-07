@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>NumTacStudio — demo Quarto slide</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: grid;
+        place-items: center;
+        background: #fff;
+        color: #1f2328;
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial,
+          sans-serif;
+      }
+      main {
+        width: min(92%, 980px);
+        aspect-ratio: 16 / 9;
+        box-sizing: border-box;
+        padding: 2.2rem 2.8rem;
+        border: 1px solid #e5e7eb;
+        border-radius: 8px;
+        background: #fff;
+        box-shadow: 0 18px 50px rgb(0 0 0 / 18%);
+      }
+      h1 {
+        margin: 0 0 1rem;
+        font-size: 2rem;
+        line-height: 1.2;
+      }
+      p {
+        margin: 0.5rem 0;
+        font-size: 1rem;
+        line-height: 1.6;
+        color: #4b5563;
+      }
+      .meta {
+        margin-top: 2rem;
+        font-size: 0.8rem;
+        color: #9ca3af;
+      }
+      .placeholder {
+        margin-top: 1.5rem;
+        padding: 2rem;
+        border: 2px dashed #9aa4b2;
+        border-radius: 10px;
+        background: #f7f9fc;
+        text-align: center;
+        color: #5b6472;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1 id="title">Demo slide</h1>
+      <p>
+        This static page stands in for the real Quarto single-slide render in
+        the UI harness.
+      </p>
+      <div class="placeholder" id="placeholder">
+        Quarto slide preview
+      </div>
+      <p class="meta" id="meta"></p>
+    </main>
+    <script>
+      const params = new URLSearchParams(location.search)
+      const title = params.get('title') || 'Demo slide'
+      const index = Number(params.get('index') || '1')
+      const count = Number(params.get('count') || '1')
+      document.getElementById('title').textContent = title
+      document.getElementById('meta').textContent =
+        `Slide ${index} of ${count} · rendered by Quarto in the app`
+    </script>
+  </body>
+</html>

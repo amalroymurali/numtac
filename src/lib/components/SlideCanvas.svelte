@@ -244,6 +244,31 @@
     margin-top: 0.2em;
   }
 
+  .slide :global(.columns) {
+    display: flex;
+    align-items: flex-start;
+    gap: 1rem;
+    margin: 0.6em 0;
+  }
+
+  .slide :global(.column) {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .slide :global(.cap) {
+    margin: 0.45em 0;
+    padding: 0.3rem 0.55rem;
+    border-left: 3px solid #d1d5db;
+    color: #4b5563;
+    font-size: 0.86em;
+    line-height: 1.4;
+  }
+
+  .slide :global(.notes) {
+    display: none;
+  }
+
   .failure {
     max-width: 46rem;
     margin: auto;

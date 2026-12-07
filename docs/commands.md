@@ -333,6 +333,25 @@ Returns `null` when `_site/<chapter>/present-manifest.json` does not exist.
 
 Errors: `badPresent`, `io`.
 
+## `render_present_slide`
+
+Renders one generated slide with Quarto for the real slide preview.
+
+```ts
+renderPresentSlide(chapterPath, slideIndex): Promise<PresentSlidePreview>
+```
+
+`PresentSlidePreview`: `{ url, builtAtMs, cached }`. The command writes
+`_site/<chapter>/present-preview.qmd` — the master's frontmatter with the title
+metadata removed, plus a single `{{< include present-slides-N.qmd >}}` — and
+renders it with `quarto render … --no-execute --output present-preview.html`.
+The title metadata is removed so Quarto does not add a title slide before the
+selected one. The result is cached by a SHA-256 of the preview master and the
+slide qmd; a cache hit returns the existing URL. The app embeds the HTML in an
+iframe; the quick Markdown canvas is only a fallback when Quarto fails.
+
+Errors: `noPresent`, `badSlide`, `presentRender`, `presentPreview`, `io`.
+
 ## `present_run`
 
 Reads the in-memory Present console state for one chapter.
@@ -405,6 +424,12 @@ frontend can embed it in an iframe. If the model's master check fails, times out
 or returns an unusable master, the previous master is rendered and `warning`
 explains why. The master check and the Quarto phase both appear in the console
 and can be stopped.
+
+Before rendering, the command writes a generated
+`_site/<chapter>/_quarto.yml` that makes the generated folder its own Quarto
+project (`output-dir: .`, render only `present-master.qmd`). Without it, a
+study-root `_quarto.yml` that renders `chapter*/*.qmd` scans the chapter's
+`decisions.qmd` and fails on an `{{< include >}}` in a logged deck.
 
 Errors: `noPresent`, `presentRender`, `presentTimeout`, `presentApi`,
 `cancelled`, `notSigned`, `badSignature`, `logTampered`, `io`.

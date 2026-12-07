@@ -14,7 +14,7 @@ use crate::chapter_index::{self, StudyIndex};
 use crate::error::{AppError, AppResult};
 use crate::fs_guard::{self, StageFile};
 use crate::opencode_web::{self, ChatSession, LastReply, OpenCodeWebState};
-use crate::present::{self, PresentBuild, PresentDeck, PresentFull};
+use crate::present::{self, PresentBuild, PresentDeck, PresentFull, PresentSlidePreview};
 use crate::present_live::{self, PresentChat, PresentLiveState, PresentRunView};
 use crate::preview_server::{self, PlotEntry, PreviewInfo, PreviewServer};
 use crate::provenance::{self, ProvenanceReport};
@@ -453,6 +453,23 @@ pub async fn render_present_full(
             ),
         )),
     }
+}
+
+/// Renders one generated slide with Quarto for the real slide preview.
+#[tauri::command(async)]
+pub async fn render_present_slide(
+    chapter_path: String,
+    slide_index: usize,
+) -> AppResult<PresentSlidePreview> {
+    let chapter = Path::new(&chapter_path).to_path_buf();
+    tokio::task::spawn_blocking(move || present::render_slide_preview(&chapter, slide_index))
+        .await
+        .map_err(|err| {
+            AppError::new(
+                "presentPreview",
+                format!("the slide preview task stopped: {err}"),
+            )
+        })?
 }
 
 /// The Present console's polling endpoint: phases, reasoning, tool calls,

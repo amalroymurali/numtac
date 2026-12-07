@@ -313,6 +313,14 @@ export interface PresentChat {
   warning: string | null
 }
 
+/** One generated slide rendered by Quarto for the real slide preview. */
+export interface PresentSlidePreview {
+  /** Path relative to the loopback preview server. */
+  url: string
+  builtAtMs: number
+  cached: boolean
+}
+
 /** Builds present-master.qmd + present-slides-N.qmd from present.qmd. */
 export async function buildPresent(chapterPath: string): Promise<PresentBuild> {
   return invoke<PresentBuild>('build_present', { chapterPath })
@@ -326,6 +334,17 @@ export async function loadPresent(chapterPath: string): Promise<PresentDeck | nu
 /** Checks the master with the model and renders the real Reveal.js deck. */
 export async function renderPresentFull(chapterPath: string): Promise<PresentFull> {
   return invoke<PresentFull>('render_present_full', { chapterPath })
+}
+
+/** Renders the selected generated slide with Quarto (real slide preview). */
+export async function renderPresentSlide(
+  chapterPath: string,
+  slideIndex: number,
+): Promise<PresentSlidePreview> {
+  return invoke<PresentSlidePreview>('render_present_slide', {
+    chapterPath,
+    slideIndex,
+  })
 }
 
 /** Reads the live Present console state (poll while a run is active). */

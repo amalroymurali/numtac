@@ -1,5 +1,10 @@
 <script lang="ts">
-  import type { PresentDeck, PresentRunView, PresentSlide } from '../api'
+  import type {
+    PresentDeck,
+    PresentRunView,
+    PresentSlide,
+    PresentSlidePreview,
+  } from '../api'
   import SlideCanvas from './SlideCanvas.svelte'
 
   let {
@@ -15,6 +20,9 @@
     fullError,
     notice,
     run,
+    slidePreview,
+    slidePreviewLoading,
+    slidePreviewError,
     onrebuild,
     onrenderfull,
     onopenconsole,
@@ -32,6 +40,9 @@
     fullError: string | null
     notice: string | null
     run: PresentRunView | null
+    slidePreview: PresentSlidePreview | null
+    slidePreviewLoading: boolean
+    slidePreviewError: string | null
     onrebuild: () => void
     onrenderfull: () => void
     onopenconsole: () => void
@@ -159,7 +170,31 @@
         </div>
       {/if}
     {:else if slide}
-      <SlideCanvas text={slide.qmd} {chapterId} />
+      <div class="slide-preview">
+        {#if slidePreview}
+          <iframe
+            class="deck"
+            src={slidePreview.url}
+            title="Quarto slide preview"
+            sandbox="allow-scripts allow-same-origin allow-popups allow-downloads"
+          ></iframe>
+        {:else if slidePreviewLoading}
+          <div class="slide-state">
+            <span class="spinner" aria-hidden="true"></span>
+            <p>Rendering the slide with Quarto…</p>
+          </div>
+        {:else}
+          <div class="slide-state">
+            <p>
+              Quarto slide preview unavailable{slidePreviewError
+                ? `: ${slidePreviewError}`
+                : '.'}
+            </p>
+            <p class="hint">Showing the quick fallback until the deck is rebuilt.</p>
+            <SlideCanvas text={slide.qmd} {chapterId} />
+          </div>
+        {/if}
+      </div>
     {:else}
       <div class="empty">
         <h3>No slides yet</h3>
@@ -337,6 +372,43 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+  }
+
+  .slide-preview {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+  }
+
+  .slide-state {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    padding: 1.5rem;
+    overflow: auto;
+    text-align: center;
+    color: var(--muted);
+    font-size: 0.82rem;
+  }
+
+  .slide-state p {
+    margin: 0;
+    max-width: 40rem;
+    line-height: 1.5;
+  }
+
+  .slide-state .hint {
+    font-size: 0.74rem;
+  }
+
+  .slide-state :global(.frame) {
+    width: 100%;
   }
 
   .deck {

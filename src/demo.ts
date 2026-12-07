@@ -1012,6 +1012,20 @@ function demoStamp(): string {
       case 'load_present':
         return demoPresent ? structuredClone(demoPresent) : null
 
+      case 'render_present_slide': {
+        if (!demoPresent) fail('noPresent', 'build the Present deck first')
+        const index = Number(args.slideIndex ?? 0)
+        const slide = demoPresent.slides[index]
+        if (!slide) fail('badSlide', `slide ${index + 1} does not exist`)
+        return {
+          url:
+            `/demo-slide.html?title=${encodeURIComponent(slide.title)}` +
+            `&index=${index + 1}&count=${demoPresent.slides.length}`,
+          builtAtMs: Date.now(),
+          cached: false,
+        }
+      }
+
       case 'present_run':
         return structuredClone(
           demoPresentRun ?? demoIdlePresentRun(String(args.chapterPath)),
