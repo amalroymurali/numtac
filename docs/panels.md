@@ -90,12 +90,14 @@ append-only `decisions.qmd`:
 - **EXECUTE n** opens the **Build agent** console and runs every signed,
   verified build decision that has no successful agent execution yet. It calls
   the build agent sequentially, so each decision gets its own `### Agent …`
-  post-execute entry with the tool calls and the final update. Execution stops
-  on the first failure; the remaining decisions stay queued. The console
-  streams the model's reasoning, tool calls, tool outputs and stderr as they
-  happen; a failure is shown in the activity log, in the conversation and in a
-  banner, so the model's own error message reaches the scientist instead of
-  being hidden behind the final exit code.
+  post-execute entry with the tool calls and the final update. A per-decision
+  failure does **not** stop the queue: the console marks that item `failed`,
+  records the error, and continues with the next decision; the run finishes as
+  `failed` with a summary, and the failed decisions stay queued for a retry.
+  The console streams the model's reasoning, tool calls, tool outputs and stderr
+  as they happen; a failure is shown in the activity log, in the conversation
+  and in a banner, so the model's own error message reaches the scientist
+  instead of being hidden behind the final exit code.
 - **Console** reopens the last Execute run without starting a new one, so the
   reasoning and tool calls can be inspected after the run finished. The
   console's **Brief** list shows every chapter document embedded in the prompt

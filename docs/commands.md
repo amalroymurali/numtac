@@ -190,9 +190,12 @@ The command validates every id up front, then starts a background thread and
 returns the first snapshot immediately. Each decision is run with `opencode run
 --format json --thinking --auto`, so the model's reasoning, tool calls, text and
 stderr stream into `AgentRunView` while it works. Execution is sequential and
-stops on the first failure; the remaining decisions stay queued. There is **no
-default time limit**: a post-processing run may take as long as it needs, and
-**Stop** kills the child. A decision that explicitly sets
+continues after a per-decision failure: the console marks each queue item
+`done` or `failed`, the successful decisions are logged, and the failed ones
+stay queued for a retry. The run finishes as `failed` with a summary such as
+`1 decision(s) failed`. Cancellation and the log-tamper guard stop the queue.
+There is **no default time limit**: a post-processing run may take as long as it
+needs, and **Stop** kills the child. A decision that explicitly sets
 `parameters.timeout_seconds` still gets that deadline; the console reports it as
 `timeoutMs`. A run that exits non-zero or emits an `error` event sets `error` to
 the model's message (for example `Model unavailable: …`) and adds an `error`

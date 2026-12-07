@@ -122,6 +122,65 @@ fn the_live_prompt_carries_instruct_qmd() {
 
 #[test]
 #[ignore = "starts the real OpenCode CLI"]
+fn continues_the_queue_after_a_failed_decision() {
+    with_test_key();
+    let chapter = chapter("continue");
+    let bad_parameters = serde_json::json!({
+        "agent": "opencode",
+        "model": "no-such-provider/no-such-model",
+        "task": "Say hello.",
+    })
+    .to_string();
+    let bad =
+        decision_log::sign_new(&chapter, "decision", "Queue failure test", &bad_parameters)
+            .unwrap();
+    let good_parameters = serde_json::json!({
+        "agent": "opencode",
+        "task": "Reply with exactly: second-ok. Do not write any file.",
+    })
+    .to_string();
+    let good =
+        decision_log::sign_new(&chapter, "decision", "Queue success test", &good_parameters)
+            .unwrap();
+
+    let state = AgentLiveState::default();
+    numtacstudio_lib::agent_live::start(&state, &chapter, vec![bad, good]).unwrap();
+
+    let view = wait_for_terminal(&state, &chapter);
+    println!(
+        "continue: status={} done={}/{} queue={:?} text={:?} error={:?}",
+        view.status,
+        view.queue_done,
+        view.queue_total,
+        view.queue
+            .iter()
+            .map(|item| (item.id.clone(), item.status.clone()))
+            .collect::<Vec<_>>(),
+        view.text,
+        view.error
+    );
+    assert_eq!(view.status, "failed");
+    assert_eq!(view.queue_done, 2);
+    assert_eq!(view.queue_total, 2);
+    assert_eq!(view.queue[0].status, "failed");
+    assert_eq!(view.queue[1].status, "done");
+    assert!(
+        view.error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("1 decision(s) failed"),
+        "the summary is missing: {:?}",
+        view.error
+    );
+    assert!(
+        view.text.to_ascii_uppercase().contains("SECOND-OK"),
+        "the second decision did not run: {:?}",
+        view.text
+    );
+}
+
+#[test]
+#[ignore = "starts the real OpenCode CLI"]
 fn surfaces_a_model_error_to_the_console() {
     with_test_key();
     let chapter = chapter("failure");

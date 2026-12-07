@@ -542,6 +542,8 @@ fn run_queue(
     chapter: &Path,
     decisions: &[Decision],
 ) -> AppResult<()> {
+    let mut failures: Vec<String> = Vec::new();
+
     for (index, decision) in decisions.iter().enumerate() {
         if cancel_requested(run) {
             return Err(cancelled("the execute queue was stopped"));
@@ -555,6 +557,8 @@ fn run_queue(
             guard.timeout_ms = timeout_of(decision);
             guard.current_decision = Some(id.clone());
             guard.current_task = Some(task.clone());
+            // A previous decision's error must not mark this one as failed.
+            guard.error = None;
             if let Some(item) = guard.queue.get_mut(index) {
                 item.status = "running".to_string();
             }
@@ -570,13 +574,14 @@ fn run_queue(
         let cancel = lock(run)?.cancel.clone();
         let result = agent_bridge::run_live(chapter, decision, observer, cancel);
 
+        let mut guard = lock(run)?;
+        guard.queue_done += 1;
+
         match result {
             Ok(agent_run) => {
-                let mut guard = lock(run)?;
                 let failed = agent_run.timed_out
                     || agent_run.exit_code != Some(0)
                     || guard.error.is_some();
-                guard.queue_done += 1;
                 if let Some(item) = guard.queue.get_mut(index) {
                     item.status = if failed {
                         "failed".to_string()
@@ -590,15 +595,6 @@ fn run_queue(
                 if let Some(cost) = agent_run.cost {
                     guard.cost = Some(guard.cost.unwrap_or(0.0) + cost);
                 }
-                guard.push(
-                    "status",
-                    if failed {
-                        "Decision failed"
-                    } else {
-                        "Decision executed"
-                    },
-                    id.clone(),
-                );
 
                 if failed {
                     let reason = if agent_run.timed_out {
@@ -617,23 +613,22 @@ fn run_queue(
                         .clone()
                         .map(|error| format!(": {error}"))
                         .unwrap_or_default();
-                    let message = format!(
-                        "Decision {id} failed ({reason}){detail}; the remaining signed decisions stay queued."
-                    );
+                    let message = format!("Decision {id} failed ({reason}){detail}.");
                     guard.error = Some(message.clone());
                     guard.push("error", "Execution failed", message.clone());
-                    return Err(AppError::new("agentFailed", message));
-                }
-
-                let summary = if agent_run.output.trim().is_empty() {
-                    format!("Decision {id} finished cleanly.")
+                    guard.turn("assistant", "error", message.clone());
+                    failures.push(message);
                 } else {
-                    agent_run.output.clone()
-                };
-                guard.turn("assistant", "result", summary);
+                    guard.push("status", "Decision executed", id.clone());
+                    let summary = if agent_run.output.trim().is_empty() {
+                        format!("Decision {id} finished cleanly.")
+                    } else {
+                        agent_run.output.clone()
+                    };
+                    guard.turn("assistant", "result", summary);
+                }
             }
             Err(err) => {
-                let mut guard = lock(run)?;
                 if let Some(item) = guard.queue.get_mut(index) {
                     item.status = if err.code == "cancelled" {
                         "cancelled".to_string()
@@ -641,17 +636,32 @@ fn run_queue(
                         "failed".to_string()
                     };
                 }
-                if err.code == "cancelled" {
+                if err.code == "cancelled" || err.code == "logTampered" {
                     return Err(err);
                 }
                 let message = format!("Decision {id} failed: {}", err.message);
                 guard.error = Some(message.clone());
                 guard.push("error", "Execution failed", message.clone());
-                return Err(AppError::new(err.code, message));
+                guard.turn("assistant", "error", message.clone());
+                failures.push(message);
             }
         }
     }
-    Ok(())
+
+    if failures.is_empty() {
+        return Ok(());
+    }
+
+    let summary = format!(
+        "{} decision(s) failed; the successful decisions are logged and the failed ones stay queued.",
+        failures.len()
+    );
+    {
+        let mut guard = lock(run)?;
+        guard.error = Some(summary.clone());
+        guard.push("status", "Queue finished with failures", summary.clone());
+    }
+    Err(AppError::new("agentFailed", summary))
 }
 
 fn chat_run(

@@ -158,7 +158,7 @@
             <div class="field-head">
               <span class="label">Execute queue</span>
               <span class="meta">
-                {#if queueTotal > 0}{queueDone}/{queueTotal} done{:else}no run yet{/if}
+                {#if queueTotal > 0}{queueDone}/{queueTotal} {status === 'failed' ? 'attempted' : 'done'}{:else}no run yet{/if}
               </span>
             </div>
             {#if queue.length === 0}
