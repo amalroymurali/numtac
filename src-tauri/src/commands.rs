@@ -191,7 +191,6 @@ pub async fn agent_chat(
         "mode": "agent-chat",
         "session": session,
         "task": text,
-        "timeout_seconds": 900,
     })
     .to_string();
     let action = format!(

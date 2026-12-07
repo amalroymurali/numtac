@@ -103,8 +103,10 @@ append-only `decisions.qmd`:
   separately and is not part of the prose brief. The **Ask or refine** box
   continues the same OpenCode session: the follow-up is signed as an
   `agent-chat` decision, the agent keeps the chapter context, and its reply is
-  appended to the log. **Stop** kills the running child; the remaining queue
-  items stay queued.
+  appended to the log. There is no default time limit — a long post-processing
+  run keeps going — and **Stop** kills the running child; the remaining queue
+  items stay queued. A decision that sets `parameters.timeout_seconds` still
+  gets that explicit deadline.
 - **Exec** on each row shows the post-execute entries (`agent`, `run`, `chat`,
   `job`). Click it to expand the update, its tool calls and its output.
 - **Run cmd** runs a decision's allow-listed shell command; **Submit** sends a

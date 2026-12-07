@@ -190,10 +190,13 @@ The command validates every id up front, then starts a background thread and
 returns the first snapshot immediately. Each decision is run with `opencode run
 --format json --thinking --auto`, so the model's reasoning, tool calls, text and
 stderr stream into `AgentRunView` while it works. Execution is sequential and
-stops on the first failure; the remaining decisions stay queued. A run that
-times out, exits non-zero or emits an `error` event sets `error` to the model's
-message (for example `Model unavailable: …`) and adds an `error` activity row, an
-error conversation turn and a visible banner.
+stops on the first failure; the remaining decisions stay queued. There is **no
+default time limit**: a post-processing run may take as long as it needs, and
+**Stop** kills the child. A decision that explicitly sets
+`parameters.timeout_seconds` still gets that deadline; the console reports it as
+`timeoutMs`. A run that exits non-zero or emits an `error` event sets `error` to
+the model's message (for example `Model unavailable: …`) and adds an `error`
+activity row, an error conversation turn and a visible banner.
 
 Errors: `emptyQueue`, `unknownDecision`, `notSigned`, `agentBusy`, `agentState`,
 `io`.
@@ -207,9 +210,10 @@ agentRunView(chapterPath): Promise<AgentRunView>
 ```
 
 `AgentRunView`: `{ chapterPath, status, phase, sessionId, startedAtMs,
-elapsedMs, events, reasoning, text, stderr, toolCalls, turns, queue, brief,
-queueTotal, queueDone, currentDecision, currentTask, model, cost, error,
-warning, canCancel }`. `queue` is the list of signed decisions with `pending`,
+elapsedMs, timeoutMs, events, reasoning, text, stderr, toolCalls, turns, queue,
+brief, queueTotal, queueDone, currentDecision, currentTask, model, cost, error,
+warning, canCancel }`. `timeoutMs` is `null` unless the current decision set an
+explicit `parameters.timeout_seconds`. `queue` is the list of signed decisions with `pending`,
 `running`, `done`, `failed` or `cancelled`; `turns` is the conversation;
 `brief` is the list of `{ file, bytes }` chapter documents embedded in the
 build prompt (`instruct.qmd`, `decisions.qmd`, … but not `dashboard.html`,

@@ -223,6 +223,11 @@
                 Current: <code>{run.currentDecision}</code>
               </p>
             {/if}
+            {#if run?.timeoutMs}
+              <p class="hint">Time limit: {formatDuration(run.timeoutMs)}</p>
+            {:else}
+              <p class="hint">No default time limit; press Stop to end the run.</p>
+            {/if}
           </section>
 
           <section class="field grow">

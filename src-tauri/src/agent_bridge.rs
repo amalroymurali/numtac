@@ -181,7 +181,7 @@ pub fn run_live(
         &prompt,
         &format!("numtac-agent-{id}.md"),
         true,
-        parameters.timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS),
+        parameters.timeout_seconds.map(Duration::from_secs),
         "Work through the attached NumTacStudio brief and carry out its task.",
         observer,
         cancel,
@@ -234,7 +234,7 @@ pub fn chat_live(
         session_id,
         &prompt,
         true,
-        parameters.timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS),
+        parameters.timeout_seconds.map(Duration::from_secs),
         observer,
         cancel,
     )?;
@@ -741,7 +741,7 @@ fn execute_streaming(
     prompt: &str,
     prompt_name: &str,
     auto_tools: bool,
-    timeout_seconds: u64,
+    timeout: Option<Duration>,
     final_message: &str,
     observer: StreamObserver,
     cancel: Arc<AtomicBool>,
@@ -771,7 +771,7 @@ fn execute_streaming(
         command,
         chapter,
         agent,
-        timeout_seconds,
+        timeout,
         Some(observer),
         cancel,
     );
@@ -787,7 +787,7 @@ fn execute_session_streaming(
     session_id: &str,
     prompt: &str,
     auto_tools: bool,
-    timeout_seconds: u64,
+    timeout: Option<Duration>,
     observer: StreamObserver,
     cancel: Arc<AtomicBool>,
 ) -> AppResult<Spawned> {
@@ -812,7 +812,7 @@ fn execute_session_streaming(
         command,
         chapter,
         agent,
-        timeout_seconds,
+        timeout,
         Some(observer),
         cancel,
     )
@@ -876,7 +876,7 @@ fn spawn_agent(
         command,
         chapter,
         agent,
-        timeout_seconds,
+        Some(Duration::from_secs(timeout_seconds)),
         None,
         Arc::new(AtomicBool::new(false)),
     )
@@ -891,7 +891,7 @@ fn spawn_agent_streaming(
     mut command: Command,
     chapter: &Path,
     agent: &str,
-    timeout_seconds: u64,
+    timeout: Option<Duration>,
     observer: Option<StreamObserver>,
     cancel: Arc<AtomicBool>,
 ) -> AppResult<Spawned> {
@@ -918,7 +918,6 @@ fn spawn_agent_streaming(
     let out_handle = std::thread::spawn(move || read_lines(stdout_pipe, false, out_observer));
     let err_handle = std::thread::spawn(move || read_lines(stderr_pipe, true, err_observer));
 
-    let timeout = Duration::from_secs(timeout_seconds);
     let mut timed_out = false;
     let mut cancelled = false;
 
@@ -932,7 +931,10 @@ fn spawn_agent_streaming(
                     cancelled = true;
                     break None;
                 }
-                if started.elapsed() > timeout {
+                if timeout
+                    .map(|limit| started.elapsed() > limit)
+                    .unwrap_or(false)
+                {
                     let _ = child.kill();
                     let _ = child.wait();
                     timed_out = true;
@@ -2329,7 +2331,7 @@ mod tests {
             command,
             &chapter,
             "sh",
-            5,
+            Some(Duration::from_secs(5)),
             Some(observer),
             Arc::new(AtomicBool::new(false)),
         )
@@ -2342,6 +2344,36 @@ mod tests {
         assert!(seen
             .iter()
             .any(|(is_err, line)| !*is_err && line.contains("\"text\":\"hello\"")));
+    }
+
+    #[test]
+    fn no_timeout_does_not_set_timed_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = tmp.path().join("chapter-01");
+        std::fs::create_dir_all(&chapter).unwrap();
+        std::fs::write(chapter.join(crate::fs_guard::DECISIONS_FILE), "# Decisions\n").unwrap();
+
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("printf '%s\\n' '{\"type\":\"text\",\"part\":{\"text\":\"quick\"}}'")
+            .current_dir(&chapter)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let spawned = spawn_agent_streaming(
+            command,
+            &chapter,
+            "sh",
+            None,
+            None,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        assert!(!spawned.timed_out);
+        assert!(!spawned.cancelled);
+        assert_eq!(spawned.exit_code, Some(0));
+        assert_eq!(spawned.parsed.text, "quick");
     }
 
     #[test]
@@ -2367,8 +2399,15 @@ mod tests {
         });
 
         let started = Instant::now();
-        let spawned =
-            spawn_agent_streaming(command, &chapter, "sh", 20, None, cancel).unwrap();
+        let spawned = spawn_agent_streaming(
+            command,
+            &chapter,
+            "sh",
+            Some(Duration::from_secs(20)),
+            None,
+            cancel,
+        )
+        .unwrap();
         assert!(spawned.cancelled);
         assert!(
             started.elapsed() < Duration::from_secs(5),

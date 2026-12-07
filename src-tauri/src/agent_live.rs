@@ -82,6 +82,9 @@ pub struct AgentRunView {
     pub session_id: Option<String>,
     pub started_at_ms: u64,
     pub elapsed_ms: u64,
+    /// The current decision's explicit timeout, if it set one. `None` means
+    /// the run has no default time limit; Stop ends it.
+    pub timeout_ms: Option<u64>,
     pub events: Vec<AgentEvent>,
     pub reasoning: String,
     pub text: String,
@@ -111,6 +114,7 @@ impl AgentRunView {
             session_id: None,
             started_at_ms: 0,
             elapsed_ms: 0,
+            timeout_ms: None,
             events: Vec::new(),
             reasoning: String::new(),
             text: String::new(),
@@ -139,6 +143,7 @@ struct Run {
     session_id: Option<String>,
     started_at_ms: u64,
     ended_at_ms: Option<u64>,
+    timeout_ms: Option<u64>,
     events: Vec<AgentEvent>,
     reasoning: String,
     text: String,
@@ -170,6 +175,7 @@ impl Run {
             session_id: None,
             started_at_ms: 0,
             ended_at_ms: None,
+            timeout_ms: None,
             events: Vec::new(),
             reasoning: String::new(),
             text: String::new(),
@@ -199,6 +205,7 @@ impl Run {
         self.phase = phase.to_string();
         self.started_at_ms = now_ms();
         self.ended_at_ms = None;
+        self.timeout_ms = None;
         self.events.clear();
         self.reasoning.clear();
         self.text.clear();
@@ -230,6 +237,7 @@ impl Run {
             session_id: self.session_id.clone(),
             started_at_ms: self.started_at_ms,
             elapsed_ms: self.elapsed_ms(),
+            timeout_ms: self.timeout_ms,
             events: self.events.clone(),
             reasoning: self.reasoning.clone(),
             text: self.text.clone(),
@@ -331,6 +339,7 @@ impl AgentLiveState {
             ));
         }
         guard.begin("Starting");
+        guard.timeout_ms = decisions.first().and_then(timeout_of);
         guard.brief = agent_bridge::brief_inventory(chapter)
             .into_iter()
             .map(|(file, bytes)| AgentBriefItem { file, bytes })
@@ -391,6 +400,7 @@ impl AgentLiveState {
             ));
         }
         guard.begin("Reading the chapter");
+        guard.timeout_ms = timeout_of(decision);
         guard.current_decision = decision.id.clone();
         guard.current_task = Some(message.to_string());
         guard.turn("user", "chat", message);
@@ -542,6 +552,7 @@ fn run_queue(
         {
             let mut guard = lock(run)?;
             guard.phase = format!("Decision {} of {}", index + 1, decisions.len());
+            guard.timeout_ms = timeout_of(decision);
             guard.current_decision = Some(id.clone());
             guard.current_task = Some(task.clone());
             if let Some(item) = guard.queue.get_mut(index) {
@@ -934,6 +945,17 @@ fn summarise_input(value: &Value) -> String {
     }
 }
 
+/// The explicit time limit a decision asks for, if any. `None` means the
+/// live run has no default deadline.
+fn timeout_of(decision: &Decision) -> Option<u64> {
+    decision
+        .parameters
+        .as_deref()
+        .and_then(|parameters| serde_json::from_str::<Value>(parameters).ok())
+        .and_then(|value| value.get("timeout_seconds").and_then(Value::as_u64))
+        .map(|seconds| seconds.saturating_mul(1000))
+}
+
 fn task_of(decision: &Decision) -> String {
     decision
         .parameters
@@ -1003,6 +1025,34 @@ mod tests {
 
     fn run() -> Arc<Mutex<Run>> {
         Arc::new(Mutex::new(Run::new("/tmp/chapter-01".to_string())))
+    }
+
+    fn decision(parameters: &str) -> Decision {
+        Decision {
+            kind: "decision".to_string(),
+            id: Some("test-decision".to_string()),
+            heading: String::new(),
+            timestamp: None,
+            status: "SIGNED".to_string(),
+            action: Some("task".to_string()),
+            parameters: Some(parameters.to_string()),
+            signature: None,
+            signed_by: None,
+            signed_at: None,
+            line: 0,
+            raw: String::new(),
+            verified: true,
+            history_count: 1,
+        }
+    }
+
+    #[test]
+    fn only_an_explicit_timeout_sets_a_deadline() {
+        assert_eq!(timeout_of(&decision("{}")), None);
+        assert_eq!(
+            timeout_of(&decision(r#"{"timeout_seconds":900}"#)),
+            Some(900_000)
+        );
     }
 
     #[test]

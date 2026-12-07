@@ -149,6 +149,10 @@ assert.ok(
   !brief.includes('dashboard.html'),
   'dashboard.html should not be in the prose brief',
 )
+assert.ok(
+  (await evaluate(`${panel}?.innerText ?? ''`)).includes('No default time limit'),
+  'the no-default-timeout hint is missing',
+)
 
 // Chat: the same session answers and the reply appears in the conversation.
 await evaluate(`(() => {

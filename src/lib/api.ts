@@ -375,6 +375,8 @@ export interface AgentRunView {
   sessionId: string | null
   startedAtMs: number
   elapsedMs: number
+  /** The current decision's explicit timeout; `null` means no default limit. */
+  timeoutMs: number | null
   events: AgentRunEvent[]
   reasoning: string
   text: string
