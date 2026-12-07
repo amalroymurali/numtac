@@ -231,7 +231,7 @@ tests and a future native surface.
 
 ## `opencode_chat_url`
 
-Opens (or creates) the read-only OpenCode chat shown in the ScratchPad split.
+Opens (or creates) the OpenCode chat shown in the ScratchPad split.
 
 ```ts
 opencodeChatUrl(title, directory?, fresh?): Promise<OpenCodeChat>
@@ -242,10 +242,12 @@ the session directly in the embedded web UI. The backend starts the loopback
 proxy on first use, seeds `opencode.global.dat:server` in the proxied HTML, and
 forces the `plan` agent with a session permission ruleset that denies `edit`,
 `write`, `shell`, `bash`, `execute`, `terminal`, `task`, `subagent` and
-`browser`. A new session is scoped to `directory` (the study root) so the
-agent can read the chapter with ordinary relative paths. With `fresh: true` it
-always creates a new session; otherwise it reuses the session whose title
-matches exactly.
+`browser`. The global `shell` MCP server (`shell_run`) is deliberately not
+denied: it is the audited escape hatch for cluster inspection, and every call
+is logged under `~/.local/state/oc-shell/` with capped returned text. A new
+session is scoped to `directory` (the study root) so the agent can read the
+chapter with ordinary relative paths. With `fresh: true` it always creates a
+new session; otherwise it reuses the session whose title matches exactly.
 
 Errors: `opencodeWeb` (service discovery, proxy bind, session creation).
 
@@ -275,7 +277,7 @@ agentInsert(chapterPath, stage, instruction, document, agent?, model?): Promise<
 `<!-- NUMTAC_INSERT -->` at the insertion point; the other five documents are
 added as context by the backend. The stage must be one of `instruct`, `results`,
 `draft`, `publish`, `present` — never `scratchpad`, `decisions` or `dashboard`.
-The ScratchPad is reserved for the read-only chat.
+The ScratchPad editor is not an agent-insert target.
 
 The decision is signed and appended first. The agent runs without `--auto`, so it
 can only answer with text. The reply is cleaned and returned; the caller inserts

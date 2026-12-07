@@ -45,9 +45,16 @@ A resizable split, not a tab switch:
 - **Right — OpenCode** — the real OpenCode web UI in an iframe. The app runs a
   loopback proxy that seeds the connection in localStorage and forwards the
   UI's assets, JSON API and SSE event stream to the shared `opencode service`.
-  The proxy forces every chat onto the read-only `plan` agent with a session
-  permission ruleset that denies edits, shell commands and the browser. The
-  chat can read and discuss the chapter, but it cannot write a file.
+  The proxy forces every chat onto the `plan` agent and denies the built-in
+  edit, shell and browser tools. The global **`shell` MCP server** is
+  deliberately allowed as the audited escape hatch: its `run` tool can execute
+  commands (including `ssh calypso`) but every call is appended to
+  `~/.local/state/oc-shell/audit.log`, full stdout/stderr goes to a log file
+  in the same directory, the returned text is capped at 64 KB, and long
+  commands use `background: true` instead of holding the turn. This is a
+  deliberate exception to the old read-only chat: the editor is still the
+  only place a reply is inserted, and the build agent is still reachable only
+  from Decisions.
 
 Chat is **free conversation**: nothing is appended to `decisions.qmd` when a
 message is sent. Two promotion buttons act on the newest assistant reply in
@@ -60,10 +67,10 @@ the chat that is currently open:
   signed automatically: the scientist reviews the text, presses **Add
   proposal**, then **Sign**.
 
-**New chat** starts a fresh read-only session. The first open of a chapter
-reuses the session titled `ScratchPad · <study> · <chapter>`, so the
-conversation survives a restart. The build agent is still reachable only from
-the Decisions panel.
+**New chat** starts a fresh session. The first open of a chapter reuses the
+session titled `ScratchPad · <study> · <chapter>`, so the conversation
+survives a restart. The build agent is still reachable only from the Decisions
+panel.
 
 ## Decisions
 

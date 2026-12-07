@@ -235,7 +235,7 @@
       <header class="chatbar">
         <span class="chat-title">OpenCode</span>
         <span class="badge">free chat</span>
-        <span class="hint">read-only · Plan agent</span>
+        <span class="hint">Plan agent · audited shell</span>
         {#if sessionId}
           <span class="session" title={sessionId}>{short(sessionId)}</span>
         {/if}

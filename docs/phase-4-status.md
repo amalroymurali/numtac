@@ -94,11 +94,14 @@ detected.
 
 The ScratchPad is a split: the `scratchpad.qmd` editor on the left and the real
 OpenCode web UI on the right. A loopback proxy seeds the web UI's connection and
-forces the `plan` agent with a read-only session ruleset (no edit, shell or
-browser). The chat is free conversation and is not written to `decisions.qmd`.
-**Add to ScratchPad** inserts the newest reply into the editor buffer, and
-**Make decision** fills the Decisions composer; neither signs anything. The
-build agent is only reachable from Decisions.
+forces the `plan` agent with a session ruleset that denies the built-in edit,
+shell and browser tools. The global `shell` MCP server is deliberately allowed
+as the audited escape hatch: every `run` call is logged under
+`~/.local/state/oc-shell/`, full output goes to a log file, and returned text is
+capped at 64 KB. The chat is free conversation and is not written to
+`decisions.qmd`. **Add to ScratchPad** inserts the newest reply into the editor
+buffer, and **Make decision** fills the Decisions composer; neither signs
+anything. The build agent is only reachable from Decisions.
 
 The Decisions panel now proposes unsigned entries, signs them through the row's
 Sign/Reject/Postpone buttons, and queues every signed, verified build decision.

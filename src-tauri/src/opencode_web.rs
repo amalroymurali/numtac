@@ -700,8 +700,15 @@ fn bootstrap_script(origin: &str, password: &str) -> String {
         .replace("__PASSWORD__", &password)
 }
 
-/// The Plan agent already denies edits; this ruleset also removes shell and
-/// browser access, so a prompt cannot write through a command or a web app.
+/// The Plan agent already denies edits; this ruleset also removes the built-in
+/// shell and browser tools, so a prompt cannot write through a command or a web
+/// app.
+///
+/// The global `shell` MCP server (`shell_run`) is intentionally not denied: it
+/// is the audited escape hatch for cluster inspection (`ssh calypso`, `squeue`,
+/// `sacct`). The server appends every call to
+/// `~/.local/state/oc-shell/audit.log`, writes full output to a log file, and
+/// caps the text returned to the model at 64 KB.
 fn read_only_permissions() -> Value {
     // OpenCode matches permission actions against the real tool names, and the
     // toolset varies by model. Deny every write-capable alias we know about:
