@@ -78,6 +78,43 @@ fn wait_for_terminal(state: &AgentLiveState, chapter: &Path) -> numtacstudio_lib
 }
 
 #[test]
+#[ignore = "starts the real OpenCode model and costs tokens"]
+fn the_live_prompt_carries_instruct_qmd() {
+    with_test_key();
+    let chapter = chapter("instruct");
+    std::fs::write(
+        chapter.join("instruct.qmd"),
+        "# Instructions\n\nSecret marker: ORBITAL-FLAMINGO-42\n\nThis sentence exists only in instruct.qmd.\n",
+    )
+    .unwrap();
+
+    let parameters = serde_json::json!({
+        "agent": "opencode",
+        "task": "What is the value after 'Secret marker:' in instruct.qmd? Reply with exactly that value and nothing else.",
+        "timeout_seconds": 300,
+    })
+    .to_string();
+    let decision =
+        decision_log::sign_new(&chapter, "decision", "Live instruct.qmd test", &parameters)
+            .unwrap();
+
+    let state = AgentLiveState::default();
+    numtacstudio_lib::agent_live::start(&state, &chapter, vec![decision]).unwrap();
+
+    let view = wait_for_terminal(&state, &chapter);
+    println!(
+        "instruct: status={} text={:?} tools={}",
+        view.status, view.text, view.tool_calls.len()
+    );
+    assert_eq!(view.status, "done", "error: {:?}", view.error);
+    assert!(
+        view.text.to_ascii_uppercase().contains("ORBITAL-FLAMINGO-42"),
+        "the model did not receive instruct.qmd: {:?}",
+        view.text
+    );
+}
+
+#[test]
 #[ignore = "starts the real OpenCode CLI"]
 fn surfaces_a_model_error_to_the_console() {
     with_test_key();

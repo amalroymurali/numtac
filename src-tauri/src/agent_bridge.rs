@@ -2360,6 +2360,28 @@ mod tests {
     }
 
     #[test]
+    fn the_brief_reads_the_requested_chapter_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let one = tmp.path().join("chapter-01");
+        let two = tmp.path().join("chapter-02");
+        for chapter in [&one, &two] {
+            std::fs::create_dir_all(chapter).unwrap();
+            for file in crate::fs_guard::CHAPTER_FILES {
+                std::fs::write(chapter.join(file), "placeholder\n").unwrap();
+            }
+        }
+        std::fs::write(one.join("instruct.qmd"), "MARKER-ONE\n").unwrap();
+        std::fs::write(two.join("instruct.qmd"), "MARKER-TWO\n").unwrap();
+
+        let prompt = build_prompt(&one, "Summarise the chapter").unwrap();
+        assert!(prompt.contains("MARKER-ONE"), "the requested chapter is missing");
+        assert!(
+            !prompt.contains("MARKER-TWO"),
+            "the brief leaked the other chapter's instruct.qmd"
+        );
+    }
+
+    #[test]
     fn builds_a_brief_with_every_document() {
         let tmp = tempfile::tempdir().unwrap();
         let chapter = tmp.path().join("chapter-01");
