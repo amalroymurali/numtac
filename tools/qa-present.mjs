@@ -177,6 +177,30 @@ await waitFor(
   'the Details slide preview',
 )
 
+// Full screen must present the preview and leave again.
+await evaluate(`(() => {
+  const button = [...document.querySelectorAll('button')]
+    .find((candidate) => candidate.textContent.trim() === 'Full screen')
+  if (!button) throw new Error('Full screen button is missing')
+  button.click()
+})()`)
+await waitFor(
+  `[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Exit full screen')`,
+  3_000,
+  'the full screen mode',
+)
+await evaluate(`(() => {
+  const button = [...document.querySelectorAll('button')]
+    .find((candidate) => candidate.textContent.trim() === 'Exit full screen')
+  if (!button) throw new Error('Exit full screen button is missing')
+  button.click()
+})()`)
+await waitFor(
+  `[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Full screen')`,
+  3_000,
+  'leaving full screen',
+)
+
 // The source toggle exposes the generated slide qmd.
 await evaluate(`(() => {
   const button = [...document.querySelectorAll('button')]
@@ -223,6 +247,7 @@ writeFileSync(out, Buffer.from(shot.data, 'base64'))
 console.log('present: full ProseStage editor (format bar, agent, outline)')
 console.log('build deck: 3 slides + Full deck entry')
 console.log('click a slide: Quarto preview switches')
+console.log('full screen: enters and leaves the preview')
 console.log('source toggle: shows the slide qmd')
 console.log('Render-Full: iframe loads the full deck')
 console.log(`screenshot: ${out}`)
