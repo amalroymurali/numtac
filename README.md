@@ -24,6 +24,10 @@ That document is authoritative; this README only records the state of the build.
 | 5a | Eight-panel studio: Instructions, Decisions, ScratchPad, Dashboard, Results, Draft, Publish, Present | **complete** |
 | 6 | Hardening and packaging | not started |
 
+Product plans that are not part of the phase table live in
+[`docs/roadmap.md`](docs/roadmap.md): v2 plans the Agent-at-cursor live thinking
+window, v3 reserves true streaming insertion into the buffer.
+
 ## Stack (locked)
 
 - Tauri v2 (Rust backend, system WebView)
