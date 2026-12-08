@@ -131,12 +131,15 @@ The Present panel has two agent runs, both text-only (`--auto` is never passed):
 - **Build** (`mode: "present"`) reads `present.qmd` plus the chapter context and
   asks the model for one JSON object: a deck title, a `master` qmd and an array
   of `{title, qmd}` slides. The backend assigns `present-slides-N.qmd` names,
-  validates the master's includes, rejects executable code chunks and writes
-  the files under `_site/<chapter>/`. The model never writes a file.
+  validates the master's includes, rejects executable code chunks, derives the
+  deck template from the master frontmatter and writes every slide as a
+  complete standalone document (template + body) under `_site/<chapter>/`. The
+  model returns bodies and never writes a file.
 - **Render-Full** (`mode: "present-full"`) sends the current master and the
   slide titles back to the model, asks for a corrected master, validates the
-  includes, then renders a non-embedded copy (`embed-resources: false`) with
-  `quarto render --to revealjs --no-execute`. The small HTML, its support
+  includes, rewrites every slide's frontmatter from the checked template
+  (body preserved), then renders a non-embedded copy (`embed-resources: false`)
+  with `quarto render --to revealjs --no-execute`. The small HTML, its support
   folder and the plots are served by the loopback preview server at
   `/present/<chapter>/…` and `/plots/<chapter>/…`.
 

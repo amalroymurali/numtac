@@ -467,6 +467,10 @@
           <span>Slides</span>
           <span class="count">{deck?.slides.length ?? 0}</span>
         </header>
+        <p
+          class="side-note"
+          title="Every slide file is a complete Quarto document with the deck template; the isolated preview is the slide as it appears in the full deck."
+        >Each slide carries the deck template.</p>
 
         {#if loading}
           <p class="side-state">Loading…</p>
@@ -810,6 +814,15 @@
     font-size: 0.62rem;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
+  }
+
+  .side-note {
+    margin: 0;
+    padding: 0.35rem 0.6rem 0.4rem;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.66rem;
+    line-height: 1.35;
+    color: var(--muted);
   }
 
   .side-state {

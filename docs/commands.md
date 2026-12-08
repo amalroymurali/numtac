@@ -409,6 +409,15 @@ chapter root is never touched. Executable code chunks and nested
 `{{< include >}}` shortcodes in a slide are rejected. A missing, duplicate or
 non-slide include in the master falls back to a deterministic master.
 
+Every slide file is a complete Quarto document. The app copies the master's
+frontmatter into it — format/theme, CSS, fonts, logo, footer, `include-in-*`,
+slide number and every other reveal.js option — removes only the title-slide
+keys (`title`, `subtitle`, `author`, `institute`, `date`) so the include cannot
+override the deck title, and forces `embed-resources: false`. Quarto merges the
+identical frontmatter when the master includes the slides, so the full deck and
+a standalone slide render share one template. The model returns slide bodies;
+any YAML in its `qmd` is replaced.
+
 Errors: `emptyPresent`, `badPresent`, `presentTooLarge`, `presentBusy`,
 `presentTimeout`, `presentApi`, `cancelled`, `logTampered`, `io`.
 
@@ -434,25 +443,23 @@ Renders one generated slide with Quarto for the real slide preview.
 renderPresentSlide(chapterPath, slideIndex): Promise<PresentSlidePreview>
 ```
 
-`PresentSlidePreview`: `{ url, builtAtMs }`. The command writes
-`_site/<chapter>/present-preview-N.qmd` — the master's frontmatter with the
-title metadata removed, plus a single `{{< include present-slides-N.qmd >}}` —
-and renders it with `quarto render … --no-execute --output
-present-preview-N.html`. The title metadata is removed so Quarto does not add a
-title slide before the selected one. `embed-resources` is forced to `false`, so
-the HTML is small and the Reveal.js libraries live in `present-preview-N_files/`
-while plots are served from `/plots/<chapter>/…`. The result is cached per
-slide by a SHA-256 of the preview master and the slide qmd; a cache hit returns
-the existing URL.
+`PresentSlidePreview`: `{ url, builtAtMs }`. The command syncs the slide file
+with the current master template (keeping its body) and renders that very file:
+`quarto render present-slides-N.qmd --no-execute --output
+present-preview-N.html`. The slide is already a complete document, so this is
+the slide exactly as it appears in the full deck; no one-slide master is
+generated. `embed-resources` is forced to `false`, so the HTML is small and the
+Reveal.js libraries live in `present-slides-N_files/` while plots are served
+from `/plots/<chapter>/…`. The result is cached per slide by a SHA-256 of the
+deck template and the slide qmd; a cache hit returns the existing URL.
 
 Rendering is explicit: selecting a slide never calls this command. The deck
 payload carries each slide's `preview` (`{ url, builtAtMs, stale, embedded }`)
 so the app opens the last render, marks it stale when the fingerprint no longer
 matches the slide or master, and shows a **Render slide** button. `embedded` is
-true for renders from the old self-contained format (no
-`present-preview-N_files/` support folder); those URLs are not opened because a
-26 MB HTML document would freeze the preview. Rendering a slide is not a
-decision entry.
+true for renders from the old self-contained format (no support folder); those
+URLs are not opened because a 26 MB HTML document would freeze the preview.
+Rendering a slide is not a decision entry.
 
 Errors: `noPresent`, `badSlide`, `presentRender`, `presentPreview`, `io`.
 
@@ -533,8 +540,11 @@ an **unlogged** decision with `mode: "present-full"` — enough to authorise the
 read-only master check, but deliberately not appended to `decisions.qmd`, so a
 render never appears in the Decisions panel. It asks the model to review
 `present-master.qmd` through the same streaming session and validates the
-includes. It then writes `present-render.qmd` with the disabled includes removed
-(title and section slides stay) and `embed-resources: false` forced, and runs:
+includes. It rewrites every slide file's frontmatter from the checked master
+template (body preserved), so a master check that changes the theme or CSS also
+changes the standalone slide renders. It then writes `present-render.qmd` with
+the disabled includes removed (title and section slides stay) and
+`embed-resources: false` forced, and runs:
 
 ```sh
 quarto render present-render.qmd --to revealjs --no-execute --output present-master.html

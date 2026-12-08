@@ -166,10 +166,10 @@ the slide list as its left pane and the rendered deck beside it.
   (amber, the slide or the master changed since it was rendered) or absent
   (hollow). A current full deck marks every included slide green even when its
   isolated preview is older, because Render-Full rendered that slide too. The
-  **Render slide** button renders the selected slide explicitly; the result is
-  cached under `_site/<chapter>/present-preview-N.html`. The checkbox on each
-  row includes or excludes the slide from **Render-Full**, so a scientist can
-  iterate on a subset without rendering the whole deck.
+  **Render slide** button renders the selected slide explicitly from its own
+  qmd; the result is cached under `_site/<chapter>/present-preview-N.html`. The
+  checkbox on each row includes or excludes the slide from **Render-Full**, so
+  a scientist can iterate on a subset without rendering the whole deck.
 - **Right, main pane — Preview** — the selected slide's isolated render, or the
   rendered Reveal.js deck for the **Full deck** row, in a single iframe. A
   **stale** full deck is not loaded at all: the pane asks for Render-Full
@@ -185,22 +185,41 @@ the notes into:
 
 ```
 <study>/_site/<chapter>/
-  present-master.qmd        # reveal.js master, includes every slide
-  present-slides-1.qmd      # one slide per file
+  present-master.qmd        # reveal.js master, includes every complete slide
+  present-slides-1.qmd      # complete standalone document: template + slide
   present-slides-2.qmd
   …
   present-manifest.json     # app index; per-slide render toggles
   present-render.qmd        # render copy; disabled includes removed, no embed
   present-master.html       # Render-Full output; small, not self-contained
   present-render_files/     # Reveal.js libraries for the full deck; generated
-  present-preview-1.qmd     # one-slide master for slide 1; generated on demand
-  present-preview-1.html    # cached Quarto slide 1 render; generated on demand
-  present-preview-1.json    # slide 1 preview cache key; generated on demand
-  present-preview-1_files/  # slide 1 support folder; generated on demand
+  present-preview-1.html    # cached render of present-slides-1.qmd
+  present-preview-1.json    # slide 1 preview cache key
+  present-slides-1_files/   # slide 1 support folder; generated on demand
   …
   present-full.json         # enabled selection of the last Render-Full
   _quarto.yml               # keeps the generated folder its own Quarto project
 ```
+
+**One template, complete slide files.** Every `present-slides-N.qmd` is a
+complete Quarto document, not a fragment. The app derives the deck template
+from the master's YAML frontmatter — `format`/`theme`, CSS, fonts, logo, footer,
+`include-in-*`, slide number and every other reveal.js option — removes only the
+title-slide keys (`title`, `subtitle`, `author`, `institute`, `date`) so an
+included slide cannot override the deck title, and forces
+`embed-resources: false`. It then writes that same template into every slide.
+Quarto merges the identical frontmatter when the master includes the files, so
+the full deck and a standalone slide render use one template. This is a design
+choice: a single-slide preview is the slide exactly as it appears in the deck.
+
+The model returns slide bodies; the app writes the template. When the Render-Full
+master check changes the template, the app rewrites every slide's frontmatter
+before rendering, preserving the body. **Render slide** renders the slide file
+itself, so it also picks up a manually edited master. Deck-level body content
+(title, section and divider slides) stays in the master; per-slide content
+stays in the slide file. The isolated preview hides only Reveal's navigation
+chrome (controls, progress bar, slide number), because a lone slide would show
+the wrong number.
 
 Renders always force `embed-resources: false`: the deck HTML stays small, the
 Reveal.js libraries live in the support folder, and plots are fetched from the

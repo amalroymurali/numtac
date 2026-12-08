@@ -1629,7 +1629,12 @@ fn build_refinement_prompt(
         if budget == 0 {
             break;
         }
-        let qmd = truncate(slide.qmd.trim_end(), (budget / 4).min(MAX_REFINE_CHARS / 8));
+        // The complete slide repeats the master template; show only the body so
+        // the prompt spends its budget on content.
+        let qmd = truncate(
+            present::slide_body(slide.qmd.trim_end()),
+            (budget / 4).min(MAX_REFINE_CHARS / 8),
+        );
         budget = budget.saturating_sub(qmd.chars().count());
         prompt.push_str(&format!("### {}\n\n~~~markdown\n{}\n~~~\n\n", slide.file, qmd));
     }
@@ -1641,7 +1646,7 @@ fn build_refinement_prompt(
          - If the message is a question or a comment, answer in prose, briefly. Do not return JSON.\n\
          - Do not write any file. The app writes the files from your JSON.\n\
          - Preserve the scientist's wording, numbers and claims. Never invent a result, citation or value.\n\
-         - Each slide qmd starts with `## <slide title>`. The master must include every slide exactly once with `{{< include present-slides-N.qmd >}}`.\n",
+         - Each slide `qmd` starts with `## <slide title>` and is only the body: the app writes the complete standalone document by copying the master frontmatter into every slide. The master must include every slide exactly once with `{{< include present-slides-N.qmd >}}`.\n",
     );
     Ok(prompt)
 }
@@ -1968,7 +1973,8 @@ mod tests {
             slides: vec![PresentSlide {
                 file: "present-slides-1.qmd".to_string(),
                 title: "One".to_string(),
-                qmd: "## One\n\nbody".to_string(),
+                qmd: "---\nformat: revealjs\nembed-resources: false\n---\n\n## One\n\nbody"
+                    .to_string(),
                 render: true,
                 preview: None,
             }],
@@ -1978,6 +1984,11 @@ mod tests {
         let prompt = build_refinement_prompt(&chapter, &deck, "make slide 1 shorter").unwrap();
         assert!(prompt.contains("present-master.qmd"));
         assert!(prompt.contains("present-slides-1.qmd"));
+        assert!(prompt.contains("## One\n\nbody"));
+        assert!(
+            !prompt.contains("embed-resources: false"),
+            "the refinement prompt repeats the template in every slide"
+        );
         assert!(prompt.contains("make slide 1 shorter"));
         assert!(prompt.contains("Do not write any file"));
     }

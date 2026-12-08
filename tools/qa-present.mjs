@@ -238,9 +238,17 @@ await evaluate(`(() => {
   button.click()
 })()`)
 await sleep(300)
+const slideSource = await evaluate(
+  `document.querySelector('pre.source')?.innerText ?? ''`,
+)
 assert.ok(
-  (await evaluate(`document.querySelector('pre.source')?.innerText ?? ''`)).includes('## Details'),
+  slideSource.includes('## Details'),
   'the source view does not show the selected slide qmd',
+)
+assert.ok(
+  slideSource.includes('format: revealjs') &&
+    slideSource.includes('embed-resources: false'),
+  'the slide qmd is not a complete standalone document with the deck template',
 )
 await evaluate(`(() => {
   const button = [...document.querySelectorAll('button')]

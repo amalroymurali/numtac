@@ -216,7 +216,7 @@ pub fn load(chapter: &Path) -> AppResult<Option<PresentDeck>> {
     let master = fs::read_to_string(site.join(MASTER_FILE)).map_err(|err| {
         AppError::new("badPresent", format!("cannot read {MASTER_FILE}: {err}"))
     })?;
-    let frontmatter = preview_frontmatter(&master);
+    let template = slide_template(&master);
 
     let mut slides = Vec::with_capacity(manifest.slides.len());
     for entry in &manifest.slides {
@@ -224,7 +224,7 @@ pub fn load(chapter: &Path) -> AppResult<Option<PresentDeck>> {
         let qmd = fs::read_to_string(site.join(&file)).map_err(|err| {
             AppError::new("badPresent", format!("cannot read {file}: {err}"))
         })?;
-        let preview = load_slide_preview(chapter, &site, &frontmatter, &file, &qmd)?;
+        let preview = load_slide_preview(chapter, &site, &template, &file, &qmd)?;
         slides.push(PresentSlide {
             file,
             title: entry.title.clone(),
@@ -322,25 +322,55 @@ fn preview_names(slide_file: &str) -> AppResult<(String, String)> {
     ))
 }
 
-fn preview_master_name(slide_file: &str) -> AppResult<String> {
-    let stem = preview_stem(slide_file)?;
-    Ok(format!("{PREVIEW_PREFIX}{stem}.qmd"))
+/// Wraps a slide body in the deck template. Every slide file is a complete
+/// Quarto document, not a fragment: opening or rendering it alone must produce
+/// the same slide as the master render.
+fn slide_document(template: &str, body: &str) -> String {
+    format!(
+        "---\n{}\n---\n\n{}\n",
+        template.trim_end(),
+        body.trim()
+    )
 }
 
-/// The one-slide master keeps the deck's frontmatter but drops the title
-/// metadata, so Quarto does not add a title slide before the selected one.
-fn preview_master_text(frontmatter: &str, slide_file: &str) -> String {
-    format!(
-        "---\n{}\n---\n\n{{{{< include {} >}}}}\n",
-        frontmatter.trim_end(),
-        slide_file
-    )
+/// Returns the slide body, dropping any frontmatter the model or an older
+/// build put in the file.
+pub(crate) fn slide_body(qmd: &str) -> &str {
+    split_frontmatter(qmd)
+        .map(|(_, body)| body)
+        .unwrap_or(qmd)
+        .trim()
+}
+
+/// Rewrites a slide with the current deck template while keeping its body.
+fn sync_slide_document(qmd: &str, template: &str) -> String {
+    slide_document(template, slide_body(qmd))
+}
+
+/// Makes every slide file carry the current master template. This runs before
+/// Render-Full so a master check that changes the theme, CSS or reveal options
+/// also changes the standalone slide renders.
+fn sync_slide_templates(site: &Path, template: &str, files: &[String]) -> AppResult<()> {
+    for file in files {
+        let path = site.join(file);
+        let qmd = fs::read_to_string(&path).map_err(|err| {
+            AppError::new(
+                "badPresent",
+                format!("cannot read the slide {file}: {err}"),
+            )
+        })?;
+        let synced = sync_slide_document(&qmd, template);
+        if synced != qmd {
+            atomic_write(&path, synced.as_bytes())?;
+        }
+    }
+    Ok(())
 }
 
 fn load_slide_preview(
     chapter: &Path,
     site: &Path,
-    frontmatter: &str,
+    template: &str,
     slide_file: &str,
     qmd: &str,
 ) -> AppResult<Option<PresentSlideView>> {
@@ -350,15 +380,21 @@ fn load_slide_preview(
         return Ok(None);
     }
 
-    let preview_master = preview_master_text(frontmatter, slide_file);
-    let fingerprint = preview_fingerprint(&preview_master, qmd);
+    let fingerprint = preview_fingerprint(template, qmd);
     let manifest = fs::read_to_string(site.join(&manifest_name))
         .ok()
         .and_then(|text| serde_json::from_str::<PreviewManifest>(&text).ok());
     let stem = preview_stem(slide_file)?;
+    // New previews render the slide file itself, so Quarto writes
+    // `present-slides-N_files`. Older previews used a generated
+    // `present-preview-N.qmd` and `present-preview-N_files`; accept either when
+    // deciding whether an HTML file is self-contained.
     let embedded = !site
-        .join(format!("{PREVIEW_PREFIX}{stem}_files"))
-        .is_dir();
+        .join(format!("{SLIDE_PREFIX}{stem}_files"))
+        .is_dir()
+        && !site
+            .join(format!("{PREVIEW_PREFIX}{stem}_files"))
+            .is_dir();
 
     Ok(Some(match manifest {
         Some(manifest) if manifest.slide == slide_file => PresentSlideView {
@@ -417,12 +453,13 @@ pub(crate) fn write_full_manifest(
     atomic_write(&site.join(FULL_MANIFEST_FILE), &json)
 }
 
-/// Renders one generated slide with Quarto, using the master's frontmatter so
-/// the preview matches the real deck. Rendering is explicit: selecting a slide
-/// never calls this function.
+/// Renders one generated slide with Quarto. The slide file is a complete
+/// document carrying the deck template, so this render is exactly the slide as
+/// it appears in the full deck. Rendering is explicit: selecting a slide never
+/// calls this function.
 ///
 /// The result is cached per slide under `_site/<chapter>/present-preview-N.html`
-/// and keyed by a hash of the preview master and the slide qmd.
+/// and keyed by a hash of the deck template and the slide qmd.
 pub fn render_slide_preview(
     chapter: &Path,
     slide_index: usize,
@@ -451,13 +488,21 @@ pub fn render_slide_preview(
         )
     })?;
 
-    let frontmatter = preview_frontmatter(&master);
-    let preview_master = preview_master_text(&frontmatter, &slide.file);
-    let fingerprint = preview_fingerprint(&preview_master, &slide.qmd);
+    // Keep the standalone slide in step with a master that was edited since the
+    // build, then render that very file.
+    let template = slide_template(&master);
+    let qmd = sync_slide_document(&slide.qmd, &template);
+    let fingerprint = preview_fingerprint(&template, &qmd);
     let (html_name, manifest_name) = preview_names(&slide.file)?;
-    let preview_qmd = preview_master_name(&slide.file)?;
     let html_path = site.join(&html_name);
     let manifest_path = site.join(&manifest_name);
+
+    // The slide file itself is the preview source: upgrade an older fragment
+    // even when its cached HTML happens to be current.
+    let slide_path = site.join(&slide.file);
+    if qmd != slide.qmd {
+        atomic_write(&slide_path, qmd.as_bytes())?;
+    }
 
     if html_path.is_file() {
         if let Ok(text) = fs::read_to_string(&manifest_path) {
@@ -474,8 +519,7 @@ pub fn render_slide_preview(
     }
 
     ensure_site_project(&site)?;
-    atomic_write(&site.join(&preview_qmd), preview_master.as_bytes())?;
-    run_quarto_preview(&site, chapter, &preview_qmd, &html_name)?;
+    run_quarto_preview(&site, chapter, &slide.file, &html_name)?;
 
     let built_at_ms = file_ms(&html_path);
     let manifest = PreviewManifest {
@@ -614,6 +658,7 @@ pub(crate) fn write_deck(chapter: &Path, raw: &str) -> AppResult<PresentDeck> {
 
     // The deck is now complete; remove files that belonged to the old deck.
     clean_old_slides(&site, &files)?;
+    clean_legacy_preview_sources(&site);
     let _ = fs::remove_file(site.join(MASTER_HTML));
     let _ = fs::remove_file(site.join(FULL_MANIFEST_FILE));
     let _ = fs::remove_file(site.join(RENDER_MASTER_FILE));
@@ -680,11 +725,11 @@ fn parse_deck(raw: &str, chapter: &Path) -> AppResult<(String, String, Vec<Prese
         .or_else(|| chapter_title(chapter))
         .unwrap_or_else(|| "Present".to_string());
 
-    let mut slides = Vec::with_capacity(deck.slides.len());
+    let mut bodies = Vec::with_capacity(deck.slides.len());
 
     for (index, llm) in deck.slides.into_iter().enumerate() {
-        let mut qmd = strip_frontmatter(llm.qmd.trim()).trim().to_string();
-        if qmd.is_empty() {
+        let mut body = strip_frontmatter(llm.qmd.trim()).trim().to_string();
+        if body.is_empty() {
             return Err(AppError::new(
                 "emptyPresent",
                 format!("slide {} is empty; nothing was written", index + 1),
@@ -695,13 +740,13 @@ fn parse_deck(raw: &str, chapter: &Path) -> AppResult<(String, String, Vec<Prese
             .title
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
-            .or_else(|| heading_title(&qmd))
+            .or_else(|| heading_title(&body))
             .unwrap_or_else(|| format!("Slide {}", index + 1));
 
-        if !qmd.starts_with('#') {
-            qmd = format!("## {slide_title}\n\n{qmd}");
+        if !body.starts_with('#') {
+            body = format!("## {slide_title}\n\n{body}");
         }
-        if qmd.contains("{{< include") {
+        if body.contains("{{< include") {
             return Err(AppError::new(
                 "badPresent",
                 format!(
@@ -710,7 +755,7 @@ fn parse_deck(raw: &str, chapter: &Path) -> AppResult<(String, String, Vec<Prese
                 ),
             ));
         }
-        if has_executable_chunk(&qmd) {
+        if has_executable_chunk(&body) {
             return Err(AppError::new(
                 "badPresent",
                 format!(
@@ -720,18 +765,30 @@ fn parse_deck(raw: &str, chapter: &Path) -> AppResult<(String, String, Vec<Prese
             ));
         }
 
-        slides.push(PresentSlide {
-            file: format!("{SLIDE_PREFIX}{}.qmd", index + 1),
-            title: slide_title,
-            qmd,
-            render: true,
-            preview: None,
-        });
+        bodies.push((slide_title, body));
     }
 
-    let files: Vec<String> = slides.iter().map(|slide| slide.file.clone()).collect();
+    let files: Vec<String> = (1..=bodies.len())
+        .map(|number| format!("{SLIDE_PREFIX}{number}.qmd"))
+        .collect();
     let (master, order) =
         normalise_master(deck.master.as_deref().unwrap_or_default(), &title, &files)?;
+    let template = slide_template(&master);
+
+    // Every slide is written as a complete document with the master's template.
+    // The master includes the same files; Quarto merges the identical
+    // frontmatter, so the deck and the standalone render share one template.
+    let mut slides: Vec<PresentSlide> = bodies
+        .into_iter()
+        .enumerate()
+        .map(|(index, (slide_title, body))| PresentSlide {
+            file: files[index].clone(),
+            title: slide_title,
+            qmd: slide_document(&template, &body),
+            render: true,
+            preview: None,
+        })
+        .collect();
 
     // Keep the slide list in the same order as the master's includes.
     let mut ordered = Vec::with_capacity(slides.len());
@@ -753,8 +810,10 @@ fn parse_deck(raw: &str, chapter: &Path) -> AppResult<(String, String, Vec<Prese
 /// Returns a valid master and the slide order it includes.
 ///
 /// The model is allowed to write the master, but the app is the last gate:
-/// missing frontmatter, missing `embed-resources`, missing/duplicate includes
-/// or non-slide includes fall back to a deterministic master.
+/// missing frontmatter, missing `format: revealjs`, missing/duplicate includes
+/// or non-slide includes fall back to a deterministic master. `embed-resources`
+/// is always forced to `false`, and every slide is rewritten with this
+/// frontmatter afterwards.
 pub(crate) fn normalise_master(
     master: &str,
     title: &str,
@@ -775,16 +834,10 @@ pub(crate) fn normalise_master(
         return Ok((fallback(), expected));
     }
 
-    let mut frontmatter = frontmatter.to_string();
-    if !frontmatter
-        .to_ascii_lowercase()
-        .contains("embed-resources")
-    {
-        if !frontmatter.ends_with('\n') {
-            frontmatter.push('\n');
-        }
-        frontmatter.push_str("embed-resources: true\n");
-    }
+    // The in-app deck is never self-contained: a 98 MB HTML file is re-parsed
+    // on every load. The master and every slide share `embed-resources: false`
+    // so a manual master render and a standalone slide render behave alike.
+    let frontmatter = embed_false(frontmatter);
 
     let order = match parse_includes(body) {
         Some(order) if order.len() == expected.len() => {
@@ -814,7 +867,7 @@ fn fallback_master(title: &str, files: &[String]) -> String {
     let mut out = String::from("---\n");
     out.push_str(&format!("title: {}\n", yaml_string(title)));
     out.push_str("format: revealjs\n");
-    out.push_str("embed-resources: true\n");
+    out.push_str("embed-resources: false\n");
     out.push_str("---\n\n");
     for file in files {
         out.push_str(&format!("{{{{< include {file} >}}}}\n\n"));
@@ -871,6 +924,27 @@ fn safe_slide_file(name: &str) -> AppResult<String> {
     }
 }
 
+/// Older builds rendered a generated `present-preview-N.qmd` instead of the
+/// slide file. Remove those sources and their support folders; the HTML and its
+/// manifest stay until they are re-rendered and are marked stale by the new
+/// fingerprint.
+fn clean_legacy_preview_sources(site: &Path) {
+    let Ok(entries) = fs::read_dir(site) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(PREVIEW_PREFIX) {
+            continue;
+        }
+        if name.ends_with(".qmd") {
+            let _ = fs::remove_file(entry.path());
+        } else if name.ends_with("_files") {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 fn clean_old_slides(site: &Path, keep: &[String]) -> AppResult<()> {
     let entries = match fs::read_dir(site) {
         Ok(entries) => entries,
@@ -885,6 +959,7 @@ fn clean_old_slides(site: &Path, keep: &[String]) -> AppResult<()> {
                     let _ = fs::remove_file(site.join(format!("{PREVIEW_PREFIX}{stem}.{extension}")));
                 }
                 let _ = fs::remove_dir_all(site.join(format!("{PREVIEW_PREFIX}{stem}_files")));
+                let _ = fs::remove_dir_all(site.join(format!("{SLIDE_PREFIX}{stem}_files")));
             }
         }
     }
@@ -960,26 +1035,61 @@ fn ensure_site_project(site: &Path) -> AppResult<()> {
     Ok(())
 }
 
-/// The preview master keeps the deck's format, theme and CSS, but drops the
-/// title metadata so Quarto does not add a title slide before the selected one.
-fn preview_frontmatter(master: &str) -> String {
+/// The template every slide carries. It is the master's frontmatter without the
+/// title-slide keys — those belong to the deck, and an included `title` would
+/// override the master's title slide — and with inlining disabled for the
+/// in-app render. Everything else (format, theme, CSS, includes, reveal
+/// options) is copied verbatim, so a slide rendered alone uses exactly the same
+/// template as the full deck.
+fn slide_template(master: &str) -> String {
     let Some((frontmatter, _)) = split_frontmatter(master) else {
         return "format: revealjs\nembed-resources: false".to_string();
     };
 
-    let drop = ["title:", "subtitle:", "author:", "institute:", "date:"];
-    let kept: Vec<&str> = frontmatter
-        .lines()
-        .filter(|line| {
-            let trimmed = line.trim_start().to_ascii_lowercase();
-            !drop.iter().any(|key| trimmed.starts_with(key))
-        })
-        .collect();
+    let kept = strip_title_slide_keys(frontmatter);
     let mut result = kept.join("\n").trim().to_string();
     if !result.to_ascii_lowercase().contains("revealjs") {
-        result.push_str("\nformat: revealjs");
+        if !result.is_empty() {
+            result.push('\n');
+        }
+        result.push_str("format: revealjs");
     }
     embed_false(&result)
+}
+
+/// Only a top-level key starts the title slide. A nested `title:` (for example
+/// inside a `format` block) must stay in the template.
+fn is_title_slide_key(line: &str) -> bool {
+    if line.trim_start().len() != line.len() {
+        return false;
+    }
+    let key = line
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    matches!(
+        key.as_str(),
+        "title" | "subtitle" | "author" | "institute" | "date"
+    )
+}
+
+/// Removes the title-slide keys and their YAML continuation lines (a list of
+/// authors, a `|` block scalar, …). Only top-level keys start a new entry; an
+/// indented line belongs to the key above it.
+fn strip_title_slide_keys(frontmatter: &str) -> Vec<&str> {
+    let mut kept = Vec::new();
+    let mut skipping = false;
+    for line in frontmatter.lines() {
+        if !line.trim().is_empty() && line.trim_start().len() == line.len() {
+            skipping = is_title_slide_key(line);
+        }
+        if !skipping {
+            kept.push(line);
+        }
+    }
+    kept
 }
 
 /// The in-app preview must not inline every plot as a base64 data URI. A 98 MB
@@ -1057,6 +1167,20 @@ pub(crate) fn run_quarto_with(
     let master = fs::read_to_string(site.join(MASTER_FILE)).map_err(|err| {
         AppError::new("badPresent", format!("cannot read {MASTER_FILE}: {err}"))
     })?;
+
+    // The master may have been rewritten by the master check (or by hand)
+    // since the build. Bring every slide file onto the current template before
+    // the deck includes them, so the full render and the standalone renders
+    // cannot disagree.
+    let manifest = read_manifest(site)?
+        .ok_or_else(|| AppError::new("noPresent", "build the Present deck first"))?;
+    let files: Vec<String> = manifest
+        .slides
+        .iter()
+        .map(|entry| safe_slide_file(&entry.file))
+        .collect::<AppResult<Vec<_>>>()?;
+    sync_slide_templates(site, &slide_template(&master), &files)?;
+
     let render = render_master_text(&master, enabled)?;
     atomic_write(&site.join(RENDER_MASTER_FILE), render.as_bytes())?;
     run_quarto_file(
@@ -1529,6 +1653,9 @@ mod tests {
         assert_eq!(slides[0].file, "present-slides-1.qmd");
         assert_eq!(slides[1].file, "present-slides-2.qmd");
         assert!(master.contains("present-slides-2.qmd"));
+        assert!(slides[0].qmd.starts_with("---\n"));
+        assert!(slides[0].qmd.contains("format: revealjs"));
+        assert!(slides[0].qmd.contains("## One"));
     }
 
     #[test]
@@ -1539,7 +1666,7 @@ mod tests {
         let (_, master, slides) = parse_deck(&deck_json(master), &chapter).unwrap();
         assert_eq!(slides.len(), 2);
         assert!(master.contains("present-slides-2.qmd"));
-        assert!(master.contains("embed-resources: true"));
+        assert!(master.contains("embed-resources: false"));
     }
 
     #[test]
@@ -1580,12 +1707,11 @@ mod tests {
         write_deck(&chapter, &deck_json(master)).unwrap();
         let site = site_dir(&chapter).unwrap();
         let master_text = fs::read_to_string(site.join(MASTER_FILE)).unwrap();
-        let frontmatter = preview_frontmatter(&master_text);
+        let template = slide_template(&master_text);
         let qmd = fs::read_to_string(site.join("present-slides-1.qmd")).unwrap();
-        let preview_master = preview_master_text(&frontmatter, "present-slides-1.qmd");
-        let fingerprint = preview_fingerprint(&preview_master, &qmd);
+        let fingerprint = preview_fingerprint(&template, &qmd);
         let (html_name, manifest_name) = preview_names("present-slides-1.qmd").unwrap();
-        fs::create_dir_all(site.join("present-preview-1_files")).unwrap();
+        fs::create_dir_all(site.join("present-slides-1_files")).unwrap();
         fs::write(site.join(&html_name), "<html></html>").unwrap();
         fs::write(
             site.join(&manifest_name),
@@ -1605,7 +1731,7 @@ mod tests {
 
         fs::write(
             site.join("present-slides-1.qmd"),
-            "## One\n\nChanged after the render.",
+            slide_document(&template, "## One\n\nChanged after the render."),
         )
         .unwrap();
         let stale = load(&chapter).unwrap().unwrap();
@@ -1790,27 +1916,99 @@ mod tests {
     }
 
     #[test]
-    fn the_preview_frontmatter_drops_the_title_slide_metadata() {
-        let master = "---\ntitle: \"Talk\"\nsubtitle: \"Sub\"\nauthor: \"A\"\ninstitute: \"B\"\ndate: \"2026\"\nformat: revealjs\nembed-resources: true\nslide-number: true\n---\n\n{{< include present-slides-1.qmd >}}\n";
-        let frontmatter = preview_frontmatter(master);
+    fn the_slide_template_drops_only_the_title_slide_metadata() {
+        let master = "---\ntitle: \"Talk\"\nsubtitle: \"Sub\"\nauthor: \"A\"\ninstitute: \"B\"\ndate: \"2026\"\nformat:\n  revealjs:\n    theme: dark\n    title: nested-format-title\nembed-resources: true\nslide-number: true\n---\n\n{{< include present-slides-1.qmd >}}\n";
+        let template = slide_template(master);
         for key in ["title:", "subtitle:", "author:", "institute:", "date:"] {
             assert!(
-                !frontmatter
+                !template
                     .lines()
-                    .any(|line| line.trim_start().starts_with(key)),
-                "{key} must be removed"
+                    .any(|line| line.trim_start().len() == line.len()
+                        && line.starts_with(key)),
+                "{key} must be removed at the top level"
             );
         }
-        assert!(frontmatter.contains("format: revealjs"));
-        assert!(frontmatter.contains("embed-resources: false"));
-        assert!(!frontmatter.contains("embed-resources: true"));
-        assert!(frontmatter.contains("slide-number: true"));
+        assert!(template.contains("format:"));
+        assert!(template.contains("theme: dark"));
+        assert!(
+            template.contains("title: nested-format-title"),
+            "a nested title key must stay in the template"
+        );
+        assert!(template.contains("embed-resources: false"));
+        assert!(!template.contains("embed-resources: true"));
+        assert!(template.contains("slide-number: true"));
     }
 
     #[test]
-    fn the_preview_frontmatter_adds_the_required_keys() {
-        let frontmatter = preview_frontmatter("---\nformat: revealjs\n---\n");
-        assert!(frontmatter.contains("embed-resources: false"));
+    fn the_slide_template_drops_multiline_title_blocks() {
+        let master = "---\ntitle: |\n  A long title\nsubtitle: Sub\nauthor:\n  - Alice\n  - Bob\nformat: revealjs\n---\n";
+        let template = slide_template(master);
+        assert!(!template.contains("A long title"));
+        assert!(!template.contains("Alice"));
+        assert!(!template.contains("Bob"));
+        assert!(template.contains("format: revealjs"));
+    }
+
+    #[test]
+    fn the_slide_template_adds_the_required_keys() {
+        let template = slide_template("---\nformat: revealjs\n---\n");
+        assert!(template.contains("format: revealjs"));
+        assert!(template.contains("embed-resources: false"));
+    }
+
+    #[test]
+    fn slides_are_complete_documents_with_the_master_template() {
+        let tmp = chapter();
+        let chapter = tmp.path().join("chapter-01");
+        let master = "---\ntitle: My deck\nsubtitle: A talk\nauthor: CERFACS\nformat:\n  revealjs:\n    theme: dark\n    css: custom.css\nembed-resources: true\nslide-number: true\n---\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
+        write_deck(&chapter, &deck_json(master)).unwrap();
+        let site = site_dir(&chapter).unwrap();
+        for file in ["present-slides-1.qmd", "present-slides-2.qmd"] {
+            let qmd = fs::read_to_string(site.join(file)).unwrap();
+            assert!(qmd.starts_with("---\n"), "{file} has no frontmatter");
+            assert!(qmd.contains("theme: dark"), "{file} lost the theme");
+            assert!(qmd.contains("css: custom.css"), "{file} lost the CSS");
+            assert!(
+                qmd.contains("slide-number: true"),
+                "{file} lost a reveal option"
+            );
+            assert!(
+                qmd.contains("embed-resources: false"),
+                "{file} would inline its resources"
+            );
+            assert!(
+                !qmd.lines().any(|line| line.starts_with("title:")),
+                "{file} would override the deck title"
+            );
+            assert!(
+                qmd.contains("## One") || qmd.contains("## Two"),
+                "{file} lost its body"
+            );
+        }
+    }
+
+    #[test]
+    fn sync_slide_templates_keeps_the_body_and_updates_the_template() {
+        let tmp = chapter();
+        let chapter = tmp.path().join("chapter-01");
+        let master = "---\ntitle: My deck\nformat: revealjs\nembed-resources: true\n---\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
+        write_deck(&chapter, &deck_json(master)).unwrap();
+        let site = site_dir(&chapter).unwrap();
+        let files = vec![
+            "present-slides-1.qmd".to_string(),
+            "present-slides-2.qmd".to_string(),
+        ];
+
+        let updated = "---\ntitle: My deck\nformat: revealjs\nembed-resources: true\ntheme: dark\n---\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
+        sync_slide_templates(&site, &slide_template(updated), &files).unwrap();
+        for file in files {
+            let qmd = fs::read_to_string(site.join(&file)).unwrap();
+            assert!(qmd.contains("theme: dark"), "{file} did not get the theme");
+            assert!(
+                qmd.contains("Hello **world**.") || qmd.contains("- a\n- b"),
+                "{file} lost its body"
+            );
+        }
     }
 
     #[test]

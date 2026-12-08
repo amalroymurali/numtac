@@ -1164,15 +1164,17 @@ pub(crate) fn build_present_prompt(chapter: &Path) -> AppResult<String> {
          Read the `numtac-present` skill first. Then return ONE JSON object and nothing else. No code fence, no commentary.\n\n\
          {\n\
            \"title\": \"deck title\",\n\
-           \"master\": \"---\\ntitle: ...\\nformat: revealjs\\nembed-resources: true\\n---\\n\\n{{< include present-slides-1.qmd >}}\\n...\",\n\
+           \"master\": \"---\\ntitle: ...\\nformat:\\n  revealjs:\\n    theme: ...\\nembed-resources: false\\n---\\n\\n{{< include present-slides-1.qmd >}}\\n...\",\n\
            \"slides\": [\n\
              {\"title\": \"slide title\", \"qmd\": \"## slide title\\n\\nslide content\"}\n\
            ]\n\
          }\n\n\
          ## Rules\n\n\
          - The app writes your slides as `present-slides-1.qmd`, `present-slides-2.qmd`, ... in the order you return them, and writes `present-master.qmd` from the `master` field.\n\
-         - `master` must start with YAML frontmatter containing `format: revealjs` and `embed-resources: true`, and must include every slide exactly once with `{{< include present-slides-N.qmd >}}`.\n\
-         - Each slide qmd starts with `## <slide title>` and contains only that slide. No YAML frontmatter, no `{{< include >}}`, no executable code chunks.\n\
+         - `master` must start with YAML frontmatter containing `format: revealjs` and `embed-resources: false`, and must include every slide exactly once with `{{< include present-slides-N.qmd >}}`.\n\
+         - Put the whole deck template in the master frontmatter: theme, CSS, fonts, logo, footer, slide number and any other reveal.js option. The app copies that frontmatter verbatim into every slide file, so the template must be complete there and must not depend on a per-slide setting.\n\
+         - Every `present-slides-N.qmd` is written as a complete standalone Quarto document: the same frontmatter as the master, with the title-slide keys (`title`, `subtitle`, `author`, `institute`, `date`) removed and `embed-resources: false`. This is what makes a single-slide preview identical to that slide in the full deck. You only return the slide body; any YAML you put in `qmd` is replaced by the app's template.\n\
+         - Each slide body starts with `## <slide title>` and contains only that slide. No `{{< include >}}`, no executable code chunks.\n\
          - Quarto creates the opening title slide from the master's YAML `title`, `subtitle`, `author`, `institute` and `date`. Put the title-slide text there; do not duplicate it as the first entry of `slides`. Start `slides` with the first content slide unless the scientist explicitly asks for a second opening slide.\n\
          - Use Quarto reveal.js layout: `::: {.columns}` / `::: {.column width=\"50%\"}` for columns, callouts, `$...$`/`$$...$$` maths.\n\
          - For an interactive HTML plot (`plots/<file>.html`), embed it as raw HTML: `<iframe src=\"plots/<file>.html\" width=\"100%\" height=\"420\" style=\"border:0\"></iframe>`. For a static image (`plots/<file>.png|jpg|svg`), use `![caption](plots/<file>){#fig-<id>}`.\n\
@@ -1199,7 +1201,8 @@ pub(crate) fn build_master_prompt(master: &str, slides: &[(String, String)]) -> 
         "\n## What to return\n\n\
          Return ONLY the corrected `present-master.qmd`. No code fence, no commentary.\n\n\
          ## Rules\n\n\
-         - Keep the YAML frontmatter and make sure it contains `format: revealjs` and `embed-resources: true`.\n\
+         - Keep the YAML frontmatter and make sure it contains `format: revealjs` and `embed-resources: false`.\n\
+         - The app copies this frontmatter into every slide file, so keep the complete deck template here: theme, CSS, fonts, logo, footer, slide number and reveal.js options.\n\
          - Include every slide file exactly once, in the best presentation order, with `{{< include present-slides-N.qmd >}}`.\n\
          - You may add title, section or divider slides in the master, but do not change the slide files.\n\
          - Do not use `{{< include >}}` for anything except the listed `present-slides-N.qmd` files.\n\

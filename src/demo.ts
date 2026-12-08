@@ -453,13 +453,20 @@ function demoBuildPresent(): PresentDeck {
     lines.find((line) => line.startsWith('#'))?.replace(/^#+\s*/, '') ||
     'Present'
   const body = lines.filter((line) => !line.startsWith('#'))
+  const template = 'format: revealjs\nembed-resources: false\nslide-number: true'
+  const complete = (slideBody: string): string =>
+    `---\n${template}\n---\n\n${slideBody.trim()}\n`
   const previous = demoPresent
-  const slide = (file: string, slideTitle: string, qmd: string): PresentSlide => {
+  const slide = (
+    file: string,
+    slideTitle: string,
+    slideBody: string,
+  ): PresentSlide => {
     const old = previous?.slides.find((item) => item.file === file)
     return {
       file,
       title: slideTitle,
-      qmd,
+      qmd: complete(slideBody),
       render: old?.render ?? true,
       preview: old?.preview
         ? { ...old.preview, stale: true, embedded: false }
@@ -479,7 +486,7 @@ function demoBuildPresent(): PresentDeck {
     ),
     slide('present-slides-3.qmd', 'Thank you', '## Thank you\n\nCERFACS'),
   ]
-  const master = `---\ntitle: "${title}"\nformat: revealjs\nembed-resources: true\n---\n\n${slides
+  const master = `---\ntitle: "${title}"\n${template}\n---\n\n${slides
     .map((slide) => `{{< include ${slide.file} >}}`)
     .join('\n\n')}\n`
   demoPresentFull = null
