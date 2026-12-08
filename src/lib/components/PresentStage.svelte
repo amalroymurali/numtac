@@ -15,6 +15,7 @@
     type PresentRunView,
     type PresentSlide,
   } from '../api'
+  import { activity } from '../activity.svelte'
   import { docs } from '../docs.svelte'
   import { startColumnDrag } from '../drag'
   import { describeError, errorCode } from '../errors'
@@ -47,6 +48,14 @@
   let splitEl = $state<HTMLDivElement>()
 
   let activeRun = $derived(run?.status === 'running')
+  let busyIndicator = $derived(
+    building || fullBuilding || renderingSlide || sending || activeRun,
+  )
+
+  $effect(() => {
+    if (!busyIndicator) return
+    return activity.begin('present')
+  })
 
   let entry = $derived(docs.peek(chapter.id, 'present'))
   let dirty = $derived(entry?.dirty ?? false)
@@ -58,6 +67,9 @@
       ? `${study.previewBaseUrl}${full.url}?t=${full.builtAtMs}`
       : null,
   )
+  // A fresh full deck already contains every enabled slide. The isolated
+  // per-slide preview may be older, but the slide itself has been rendered.
+  let fullFresh = $derived(full !== null && !full.stale)
   let slidePreview = $derived(slide?.preview ?? null)
   let slidePreviewUrl = $derived(
     slidePreview && !slidePreview.embedded && study.previewBaseUrl !== null
@@ -486,6 +498,10 @@
           </button>
           <div class="slide-list">
             {#each deck.slides as item, index (item.file)}
+              {@const inFullDeck = fullFresh && item.render}
+              {@const previewStale = item.preview?.stale ?? false}
+              {@const rendered = inFullDeck || item.preview !== null}
+              {@const current = inFullDeck || (item.preview !== null && !previewStale)}
               <div class="slide-row" class:active={selected === index}>
                 <button
                   type="button"
@@ -495,14 +511,18 @@
                 >
                   <span class="num">{index + 1}</span>
                   <span class="label">{item.title}</span>
-                  {#if item.preview}
+                  {#if rendered}
                     <span
                       class="mark"
-                      class:latest={!item.preview.stale}
-                      class:stale={item.preview.stale}
-                      title={item.preview.stale
-                        ? 'Rendered before the last deck change; render again to refresh'
-                        : 'Rendered and current'}
+                      class:latest={current}
+                      class:stale={!current}
+                      title={current
+                        ? inFullDeck
+                          ? previewStale
+                            ? 'Rendered in the current full deck; the per-slide preview is older'
+                            : 'Rendered in the current full deck'
+                          : 'Rendered and current'
+                        : 'Rendered before the last deck change; render again to refresh'}
                     ></span>
                   {:else}
                     <span class="mark none" title="Not rendered yet"></span>

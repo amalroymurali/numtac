@@ -17,6 +17,7 @@
     type Decision,
     type ExecutionEntry,
   } from '../api'
+  import { activity } from '../activity.svelte'
   import { docs } from '../docs.svelte'
   import { describeError } from '../errors'
   import { promote } from '../promote.svelte'
@@ -64,6 +65,14 @@
   let locked = $derived(
     busy !== null || agentRunning || agentStarting || composing || drafting,
   )
+  let busyIndicator = $derived(
+    busy !== null || agentRunning || agentStarting || agentSending || drafting,
+  )
+
+  $effect(() => {
+    if (!busyIndicator) return
+    return activity.begin('decisions')
+  })
 
   let entry = $derived(docs.peek(chapter.id, 'decisions'))
 

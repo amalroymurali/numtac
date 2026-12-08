@@ -93,7 +93,18 @@ assert.equal(
 await evaluate(`document.querySelector('.side-foot .build').click()`)
 await waitFor(`${panel} ? true : false`, 2_000, 'the build console to open')
 assert.equal(await evaluate(status), 'running', 'the run did not start')
+const presentTabSpinner = `document.querySelector('.tabs button[aria-label^="Present"] .spinner')`
+await waitFor(
+  `${presentTabSpinner} ? true : false`,
+  2_000,
+  'the Present tab spinner',
+)
 await waitFor(`(${status}) === 'done'`, 10_000, 'the build to finish')
+await waitFor(
+  `!(${presentTabSpinner} ? true : false)`,
+  3_000,
+  'the Present tab spinner to clear',
+)
 
 const labels = await evaluate(
   `[...document.querySelectorAll('.event .event-label')].map((node) => node.textContent.trim())`,

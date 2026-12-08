@@ -146,7 +146,9 @@ the slide list as its left pane and the rendered deck beside it.
   and `Reveal.slide(...)`; no HTML is reloaded. Before the first Render-Full,
   the click opens that slide's last isolated render, and the status dot shows
   whether it is current (green), stale (amber, the slide or the master changed
-  since it was rendered) or absent (hollow). The **Render slide** button
+  since it was rendered) or absent (hollow). A current full deck marks every
+  included slide green even when its isolated preview is older, because
+  Render-Full rendered that slide too. The **Render slide** button
   renders the selected slide explicitly; the result is cached under
   `_site/<chapter>/present-preview-N.html`. The checkbox on each row includes
   or excludes the slide from **Render-Full**, so a scientist can iterate on a

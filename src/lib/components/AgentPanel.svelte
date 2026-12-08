@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
+  import { activity } from '../activity.svelte'
   import { dispatchAgent, type AgentRun } from '../api'
   import { docs } from '../docs.svelte'
   import { describeError } from '../errors'
@@ -21,6 +22,11 @@
   let result = $state<AgentRun | null>(null)
   let elapsed = $state(0)
   let textarea = $state<HTMLTextAreaElement>()
+
+  $effect(() => {
+    if (!running) return
+    return activity.begin('decisions')
+  })
 
   let chapter = $derived(study.selected)
 

@@ -304,6 +304,22 @@ assert.equal(
   'the full deck is not marked current',
 )
 
+// Every slide included in the fresh full deck was rendered with it, even if
+// its isolated preview predates the rebuild.
+const slideMarkers = await evaluate(
+  `[...document.querySelectorAll('.slide-row')].map((row) => ({
+    title: row.querySelector('.slide-item .label')?.textContent ?? '',
+    latest: row.querySelector('.slide-item .mark')?.classList.contains('latest') ?? false,
+    stale: row.querySelector('.slide-item .mark')?.classList.contains('stale') ?? false,
+  }))`,
+)
+assert.ok(slideMarkers.length > 0, 'the slide list is empty')
+assert.deepEqual(
+  slideMarkers.map((marker) => marker.latest),
+  slideMarkers.map(() => true),
+  `individual slides still show stale after Render-Full: ${JSON.stringify(slideMarkers)}`,
+)
+
 // Selecting a slide must navigate the loaded full deck, not reload another
 // HTML document.
 await evaluate(`window.__fullFrame = document.querySelector('iframe.deck')`)

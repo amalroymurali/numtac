@@ -109,6 +109,12 @@ await waitFor(
 await evaluate(`document.querySelector('button.execute').click()`)
 await waitFor(`${panel} ? true : false`, 3_000, 'the Execute console to open')
 await waitFor(`(${status}) === 'running'`, 3_000, 'the execute run to start')
+const decisionsTabSpinner = `document.querySelector('.tabs button[aria-label^="Decisions"] .spinner')`
+await waitFor(
+  `${decisionsTabSpinner} ? true : false`,
+  2_000,
+  'the Decisions tab spinner',
+)
 await waitFor(
   `(document.querySelector('.reasoning')?.textContent ?? '').includes('read the chapter documents')`,
   5_000,
@@ -120,6 +126,11 @@ await waitFor(
   'the shell tool call',
 )
 await waitFor(`(${status}) === 'done'`, 6_000, 'the execute run to finish')
+await waitFor(
+  `!(${decisionsTabSpinner} ? true : false)`,
+  3_000,
+  'the Decisions tab spinner to clear',
+)
 
 const labels = await evaluate(
   `[...document.querySelectorAll('.event .event-label')].map((node) => node.textContent.trim())`,
