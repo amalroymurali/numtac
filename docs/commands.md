@@ -545,7 +545,8 @@ served support folder and a 98 MB single HTML file that WebKit re-parses on
 every load. The Reveal.js libraries live in `present-render_files/` and the
 plots are fetched from `/plots/<chapter>/…`; both are served by the loopback
 preview server. The full-deck HTML also gets a small `postMessage` bridge so the
-app can call `Reveal.slide(...)` on the already-loaded document.
+app can call `Reveal.slide(...)` on the already-loaded document; if a manual or
+agent render removed the bridge, the preview server injects it while serving.
 
 `--no-execute` is mandatory. The HTML is served at
 `/present/<chapter>/present-master.html` by the loopback preview server, so the

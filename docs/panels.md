@@ -255,9 +255,11 @@ quarto render present-render.qmd --to revealjs --no-execute --output present-mas
 ```
 
 The real Reveal.js deck is served by the loopback preview server at
-`/present/<chapter>/present-master.html` and embedded in the right pane. The
-full-deck HTML carries a small `postMessage` bridge, so selecting a slide
-navigates the loaded document instead of reloading it. The Full deck row shows
+`/present/<chapter>/present-master.html` and embedded in the right pane for the
+**Full deck** row; an individual slide opens its own isolated render. The
+full-deck HTML carries a small `postMessage` bridge, and the preview server
+injects it when a manual render overwrote it, so the deck always accepts
+`Reveal.slide(...)`. The Full deck row shows
 `N/M` when a subset is active and a green or amber dot for a current or stale
 render. `--no-execute` is mandatory: the model's Markdown must never run code.
 The **Source** toggle shows the generated master or the selected slide qmd.
