@@ -43,6 +43,9 @@ const MAX_TOOL_LINES: usize = 40;
 /// Raw fallback output kept for the non-streaming callers. The live console
 /// parses every line, so this cap does not truncate its event stream.
 const STREAM_CAP: usize = 64 * 1024;
+/// A Present answer is the JSON deck, which is also written under `_site/`;
+/// the log keeps a capped copy. Cursor insertions have no such cap.
+const MAX_PRESENT_LOG_CHARS: usize = 8000;
 /// A decisions/surprises entry is a line, not a paragraph.
 const MAX_ENTRY_CHARS: usize = 240;
 /// A presentation deck is several slides of Markdown, not a whole book.
@@ -1328,7 +1331,11 @@ fn append_present_log(
     }
 
     block.push_str("\n#### Output\n\n~~~text\n");
-    block.push_str(answer);
+    let mut short: String = answer.chars().take(MAX_PRESENT_LOG_CHARS).collect();
+    if answer.chars().count() > MAX_PRESENT_LOG_CHARS {
+        short.push('…');
+    }
+    block.push_str(&short);
     block.push_str("\n~~~\n");
 
     decision_log::append(chapter, &block).map(|_| ())
