@@ -320,9 +320,8 @@ assert.deepEqual(
   `individual slides still show stale after Render-Full: ${JSON.stringify(slideMarkers)}`,
 )
 
-// Selecting a slide must navigate the loaded full deck, not reload another
-// HTML document.
-await evaluate(`window.__fullFrame = document.querySelector('iframe.deck')`)
+// Selecting a slide opens its isolated preview and keeps Render slide
+// available; the full deck is only the Full deck row.
 await evaluate(`(() => {
   const row = [...document.querySelectorAll('.slide-row')]
     .find((candidate) => candidate.innerText.includes('Details'))
@@ -330,21 +329,22 @@ await evaluate(`(() => {
   row.querySelector('.slide-item').click()
 })()`)
 await waitFor(
-  `document.querySelector('iframe.deck')?.contentDocument?.body?.dataset.slide === '1'`,
+  `document.querySelector('iframe.deck')?.src.includes('title=Details')`,
   5_000,
-  'the full deck to navigate to Details',
+  'the isolated Details preview',
 )
 assert.equal(
-  await evaluate(`document.querySelector('iframe.deck') === window.__fullFrame`),
-  true,
-  'the full deck iframe was replaced instead of navigated',
+  await evaluate(`document.querySelector('.position')?.innerText ?? ''`),
+  'Slide 2 of 3',
+  'the preview did not switch to the Details slide',
 )
 assert.ok(
-  (await evaluate(`document.querySelector('iframe.deck')?.src ?? ''`)).includes(
-    '/demo-present.html',
+  await evaluate(
+    `[...document.querySelectorAll('button')].some((button) => button.textContent.trim() === 'Render slide')`,
   ),
-  'the slide selection reloaded a single-slide document',
+  'the Render slide button is missing',
 )
+
 
 const shot = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(shot.data, 'base64'))
@@ -357,6 +357,6 @@ console.log('render toggle: excludes a slide from Render-Full')
 console.log('full screen: enters and leaves the preview')
 console.log('source toggle: shows the slide qmd')
 console.log('Render-Full: iframe loads the full deck')
-console.log('slide selection: navigates inside the loaded full deck')
+console.log('slide selection: opens the isolated preview and keeps Render slide')
 console.log(`screenshot: ${out}`)
 socket.close()

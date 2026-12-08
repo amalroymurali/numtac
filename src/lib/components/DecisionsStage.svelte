@@ -67,6 +67,11 @@
   let locked = $derived(
     busy !== null || agentRunning || agentStarting || composing || drafting,
   )
+  // Proposals and signatures are app-authored appends, so they stay available
+  // while Execute runs; only another run, command, or rewrite is locked.
+  let appendLocked = $derived(
+    busy !== null || agentStarting || composing || drafting,
+  )
   let busyIndicator = $derived(
     busy !== null || agentRunning || agentStarting || agentSending || drafting,
   )
@@ -314,7 +319,7 @@
   }
 
   async function act(decision: Decision, status: string): Promise<void> {
-    if (!decision.id || locked) return
+    if (!decision.id || appendLocked) return
 
     busy = decision.id
     actionError = null
@@ -488,7 +493,7 @@
 
   async function add(): Promise<void> {
     const text = entryText.trim()
-    if (!text || locked) return
+    if (!text || appendLocked) return
 
     composing = true
     composeError = null
@@ -529,7 +534,7 @@
   }
 
   function actionDisabled(item: Decision, status: string): boolean {
-    if (locked) return true
+    if (appendLocked) return true
     // A SIGNED block whose signature does not verify still needs the scientist's
     // signature (imported logs, another machine); let Sign repair it.
     if (status === 'SIGNED') return item.status === 'SIGNED' && item.verified
@@ -744,7 +749,7 @@
           ? 'An unexpected observation, e.g. the inlet profile was flipped in the first 395 attempt…'
           : 'A choice and its reason, e.g. rerun Re_tau = 395 on M2 before touching the domain length…'}
         spellcheck="false"
-        disabled={locked}
+        disabled={appendLocked}
       ></textarea>
 
       <div class="composer-actions">
@@ -764,7 +769,7 @@
         <button
           type="button"
           class="primary"
-          disabled={!entryText.trim() || locked}
+          disabled={!entryText.trim() || appendLocked}
           onclick={add}
         >{composing ? 'Adding…' : 'Add proposal'}</button>
       </div>

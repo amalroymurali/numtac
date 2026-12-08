@@ -29,7 +29,7 @@ use serde_json::Value;
 
 use crate::agent_runner::tool_path;
 use crate::error::{AppError, AppResult};
-use crate::fs_guard::{CHAPTER_FILES, DECISIONS_FILE};
+use crate::fs_guard::{self, CHAPTER_FILES, DECISIONS_FILE};
 use crate::signing;
 use crate::decision_log::{self, Decision};
 
@@ -898,12 +898,11 @@ fn spawn_agent_streaming(
     cancel: Arc<AtomicBool>,
 ) -> AppResult<Spawned> {
     // The agent must never touch the audit log. Snapshot it before the run so a
-    // rewrite cannot hide behind our own append: `decision_log::append` would
-    // happily treat the agent's bytes as the new prefix.
-    let log_path = chapter.join(DECISIONS_FILE);
-    let log_before = std::fs::read(&log_path).map_err(|err| {
-        AppError::new("io", format!("cannot read {}: {err}", log_path.display()))
-    })?;
+    // raw write cannot hide behind our own append: `decision_log::append` would
+    // happily treat the agent's bytes as the new prefix. App-authored appends
+    // made while the run is active are recognised by the registry below.
+    let log_before = decision_log::read_log(chapter)?;
+    let log_before_fp = fs_guard::fingerprint(&log_before);
 
     let started = Instant::now();
     let mut child = command.spawn().map_err(|err| {
@@ -953,15 +952,18 @@ fn spawn_agent_streaming(
     let (stdout, out_truncated, parsed) = out_handle.join().unwrap_or_default();
     let (stderr, err_truncated, _) = err_handle.join().unwrap_or_default();
 
-    let log_after = std::fs::read(&log_path).unwrap_or_default();
+    let log_after = decision_log::read_log(chapter).unwrap_or_default();
     if log_after != log_before {
-        return Err(AppError::new(
-            "logTampered",
-            format!(
-                "the agent modified {} during the run; refusing to append. Restore the log from version control before running again.",
-                DECISIONS_FILE
-            ),
-        ));
+        let log_after_fp = fs_guard::fingerprint(&log_after);
+        if !decision_log::is_appended_chain(chapter, &log_before_fp, &log_after_fp) {
+            return Err(AppError::new(
+                "logTampered",
+                format!(
+                    "the agent modified {} during the run; refusing to append. Restore the log from version control before running again.",
+                    DECISIONS_FILE
+                ),
+            ));
+        }
     }
 
     let _ = stdout;
@@ -2095,6 +2097,106 @@ fn append_insert_log(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn valid_chapter(root: &Path) -> std::path::PathBuf {
+        let chapter = root.join("chapter-01");
+        for dir in crate::fs_guard::CHAPTER_DIRS {
+            std::fs::create_dir_all(chapter.join(dir)).unwrap();
+        }
+        for file in crate::fs_guard::CHAPTER_FILES {
+            std::fs::write(chapter.join(file), "# placeholder\n").unwrap();
+        }
+        chapter
+    }
+
+    #[test]
+    fn app_appends_during_a_run_do_not_look_like_tampering() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path());
+        std::fs::write(
+            chapter.join(crate::fs_guard::DECISIONS_FILE),
+            "# Decisions\n",
+        )
+        .unwrap();
+
+        let chapter_for_thread = chapter.clone();
+        let appender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            decision_log::append(
+                &chapter_for_thread,
+                "## Decision 2026-12-08T10:00:00Z [PROPOSED]\n\
+                 - kind: decision\n\
+                 - id: during-run\n\
+                 - action: Add a proposal while Execute runs\n\
+                 - parameters: {}",
+            )
+            .unwrap();
+        });
+
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("printf '%s\\n' '{\"type\":\"text\",\"part\":{\"text\":\"done\"}}'; sleep 1")
+            .current_dir(&chapter)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let spawned = spawn_agent_streaming(
+            command,
+            &chapter,
+            "sh",
+            Some(Duration::from_secs(10)),
+            None,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        appender.join().unwrap();
+        assert_eq!(spawned.exit_code, Some(0));
+        assert!(std::fs::read_to_string(chapter.join(crate::fs_guard::DECISIONS_FILE))
+            .unwrap()
+            .contains("during-run"));
+    }
+
+    #[test]
+    fn a_raw_write_during_a_run_is_still_tampering() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path());
+        std::fs::write(
+            chapter.join(crate::fs_guard::DECISIONS_FILE),
+            "# Decisions\n",
+        )
+        .unwrap();
+
+        let chapter_for_thread = chapter.clone();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            let path = chapter_for_thread.join(crate::fs_guard::DECISIONS_FILE);
+            let mut text = std::fs::read_to_string(&path).unwrap();
+            text.push_str("\n## Decision raw [PROPOSED]\n- id: raw\n");
+            std::fs::write(&path, text).unwrap();
+        });
+
+        let mut command = Command::new("/bin/sh");
+        command
+            .arg("-c")
+            .arg("printf '%s\\n' '{\"type\":\"text\",\"part\":{\"text\":\"done\"}}'; sleep 1")
+            .current_dir(&chapter)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let error = spawn_agent_streaming(
+            command,
+            &chapter,
+            "sh",
+            Some(Duration::from_secs(10)),
+            None,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .err()
+        .expect("the raw write was not detected");
+        writer.join().unwrap();
+        assert_eq!(error.code, "logTampered");
+    }
 
     #[test]
     fn parses_text_tool_calls_and_cost() {

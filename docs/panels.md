@@ -95,6 +95,14 @@ append-only `decisions.qmd`:
   click, then removes the proposal and leaves the rest of the log untouched. A
   signed transition or an execution record protects the row: Delete is not
   offered, and the backend refuses the call even if it is invoked directly.
+- **Writing during Execute** — the composer, **Add proposal** and the row's
+  Sign/Reject/Postpone stay available while Execute runs. Those writes go
+  through the app's append path, and the Execute guard recognises the chain of
+  app-authored appends; anything else — a raw rewrite by the agent or an
+  external editor — still raises `logTampered` and stops the run. A proposal or
+  signature made during a run waits for the next Execute, because the queue is
+  fixed when the run starts. Execute, Build…, Run cmd, Submit and Delete stay
+  disabled until it finishes.
 - **✦ Ask agent** in the composer drafts one line; the scientist reviews it,
   presses **Add proposal**, then signs the row.
 - **EXECUTE n** opens the **Build agent** console and runs every signed,
@@ -151,22 +159,25 @@ the slide list as its left pane and the rendered deck beside it.
   and **✦ Agent at cursor**. This is the scientist's content and layout intent,
   not Quarto syntax.
 - **Right, left pane — Slides** — the generated slide list, with a **Full deck**
-  entry. Clicking a slide **never runs Quarto**. Once a full deck exists, the
-  click navigates the already-loaded Reveal.js document with a `postMessage`
-  and `Reveal.slide(...)`; no HTML is reloaded. Before the first Render-Full,
-  the click opens that slide's last isolated render, and the status dot shows
-  whether it is current (green), stale (amber, the slide or the master changed
-  since it was rendered) or absent (hollow). A current full deck marks every
-  included slide green even when its isolated preview is older, because
-  Render-Full rendered that slide too. The **Render slide** button
-  renders the selected slide explicitly; the result is cached under
-  `_site/<chapter>/present-preview-N.html`. The checkbox on each row includes
-  or excludes the slide from **Render-Full**, so a scientist can iterate on a
-  subset without rendering the whole deck.
-- **Right, main pane — Preview** — the selected slide or the rendered Reveal.js
-  deck in a single iframe. A **stale** full deck is not loaded at all: the pane
-  asks for Render-Full instead, because an old embedded render can be ~100 MB
-  and blocks the window. **Full screen** presents it full screen; Esc leaves it.
+  entry. Clicking a slide **never runs Quarto**. The **Full deck** row loads the
+  Reveal.js deck; clicking an individual slide opens that slide's isolated
+  preview and keeps **Render slide** available, even after a Render-Full. The
+  status dot shows whether the isolated preview is current (green), stale
+  (amber, the slide or the master changed since it was rendered) or absent
+  (hollow). A current full deck marks every included slide green even when its
+  isolated preview is older, because Render-Full rendered that slide too. The
+  **Render slide** button renders the selected slide explicitly; the result is
+  cached under `_site/<chapter>/present-preview-N.html`. The checkbox on each
+  row includes or excludes the slide from **Render-Full**, so a scientist can
+  iterate on a subset without rendering the whole deck.
+- **Right, main pane — Preview** — the selected slide's isolated render, or the
+  rendered Reveal.js deck for the **Full deck** row, in a single iframe. A
+  **stale** full deck is not loaded at all: the pane asks for Render-Full
+  instead, because an old embedded render can be ~100 MB and blocks the window.
+  A manual/agent `quarto render` can overwrite `present-master.html` without the
+  app's bridge; the preview server injects `numtac-reveal-bridge` on the way out
+  when it is missing, so the deck still accepts slide navigation. **Full screen**
+  presents it full screen; Esc leaves it.
 
 `present.qmd` is **not rendered directly**. Saving it (⌘S or the Save button)
 bumps the document's save epoch; the panel then asks the local model to turn

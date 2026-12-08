@@ -17,9 +17,11 @@
 //! entry starts as an unsigned `PROPOSED` block; `transition` appends a signed
 //! status block, and only signed blocks can reach an agent.
 
+use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
@@ -89,6 +91,88 @@ pub struct ExecutionEntry {
     pub tool_calls: Vec<ToolCall>,
     pub output: String,
     pub stderr: String,
+}
+
+/// One append made by this process, keyed by the whole-log fingerprints before
+/// and after it. The live Execute guard uses the chain to distinguish a
+/// legitimate app append from a raw write by the agent.
+#[derive(Clone)]
+struct AppendRecord {
+    chapter: PathBuf,
+    before: String,
+    after: String,
+}
+
+const APPEND_REGISTRY_CAP: usize = 8192;
+
+fn append_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn append_registry() -> &'static Mutex<VecDeque<AppendRecord>> {
+    static REGISTRY: OnceLock<Mutex<VecDeque<AppendRecord>>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+fn record_append(chapter: &Path, before: &str, after: &str) {
+    let Ok(mut registry) = append_registry().lock() else {
+        return;
+    };
+    registry.push_back(AppendRecord {
+        chapter: chapter.to_path_buf(),
+        before: before.to_string(),
+        after: after.to_string(),
+    });
+    while registry.len() > APPEND_REGISTRY_CAP {
+        registry.pop_front();
+    }
+}
+
+/// Reads the log under the same lock as [`append`], so a snapshot never sees a
+/// half-written append.
+pub fn read_log(chapter: &Path) -> AppResult<Vec<u8>> {
+    let _guard = append_lock()
+        .lock()
+        .map_err(|_| AppError::new("io", "the decision log lock is poisoned"))?;
+    let path = chapter.join(DECISIONS_FILE);
+    fs::read(&path)
+        .map_err(|err| AppError::new("io", format!("cannot read {}: {err}", path.display())))
+}
+
+/// True when `after` is reachable from `before` through appends this process
+/// made. A raw write by the agent or an external editor is not in the
+/// registry, so it still fails the Execute tamper check.
+pub fn is_appended_chain(chapter: &Path, before: &str, after: &str) -> bool {
+    if before == after {
+        return true;
+    }
+    let chapter = chapter
+        .canonicalize()
+        .unwrap_or_else(|_| chapter.to_path_buf());
+    let Ok(registry) = append_registry().lock() else {
+        return false;
+    };
+    let mut current = before.to_string();
+    let mut steps = 0;
+    while current != after {
+        let Some(record) = registry
+            .iter()
+            .rev()
+            .find(|record| record.chapter == chapter && record.before == current)
+        else {
+            return false;
+        };
+        if record.after == current {
+            return false;
+        }
+        current = record.after.clone();
+        steps += 1;
+        if steps > registry.len() {
+            return false;
+        }
+    }
+    true
 }
 
 /// Parses every `## Decision …` and `## Surprise …` block in the log.
@@ -659,6 +743,10 @@ pub fn delete_unsigned(chapter: &Path, id: &str) -> AppResult<Decision> {
         ));
     }
 
+    let _guard = append_lock()
+        .lock()
+        .map_err(|_| AppError::new("io", "the decision log lock is poisoned"))?;
+
     let chapter = chapter.canonicalize().map_err(|err| {
         AppError::new("io", format!("cannot resolve {}: {err}", chapter.display()))
     })?;
@@ -854,6 +942,10 @@ pub fn append(chapter: &Path, markdown: &str) -> AppResult<AppendResult> {
         return Err(AppError::new("emptyEntry", "nothing to append"));
     }
 
+    let _guard = append_lock()
+        .lock()
+        .map_err(|_| AppError::new("io", "the decision log lock is poisoned"))?;
+
     if !chapter.is_dir() {
         return Err(AppError::new(
             "notADirectory",
@@ -914,10 +1006,14 @@ pub fn append(chapter: &Path, markdown: &str) -> AppResult<AppendResult> {
         ));
     }
 
+    let before_fp = fs_guard::fingerprint(&before);
+    let after_fp = fs_guard::fingerprint(&after);
+    record_append(&chapter, &before_fp, &after_fp);
+
     Ok(AppendResult {
         bytes_appended: payload.len(),
         total_bytes: after.len() as u64,
-        fingerprint: fs_guard::fingerprint(&after),
+        fingerprint: after_fp,
         modified_at_ms: fs::metadata(&path)
             .ok()
             .and_then(|meta| meta.modified().ok())

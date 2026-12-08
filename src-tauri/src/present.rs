@@ -1247,7 +1247,7 @@ fn run_quarto_file(
     let rewritten = rewrite_plot_paths(&html, &chapter_name);
     let rewritten = lazy_resources(&rewritten);
     let rewritten = if output == MASTER_HTML {
-        inject_reveal_bridge(&rewritten)
+        ensure_reveal_bridge(&rewritten)
     } else {
         rewritten
     };
@@ -1309,6 +1309,16 @@ fn inject_reveal_bridge(html: &str) -> String {
         format!("{}{}{}", &html[..index], REVEAL_BRIDGE, &html[index..])
     } else {
         format!("{html}{REVEAL_BRIDGE}")
+    }
+}
+
+/// The bridge may already be in the file (the app wrote it) or missing (a
+/// manual/agent `quarto render` overwrote it). Inject it at most once.
+pub(crate) fn ensure_reveal_bridge(html: &str) -> String {
+    if html.contains("numtac-reveal-bridge") {
+        html.to_string()
+    } else {
+        inject_reveal_bridge(html)
     }
 }
 
@@ -1672,12 +1682,17 @@ mod tests {
     }
 
     #[test]
-    fn the_full_deck_gets_the_reveal_bridge() {
+    fn the_full_deck_gets_the_reveal_bridge_once() {
         let html = "<html><body><div class=\"reveal\"></div></body></html>";
-        let out = inject_reveal_bridge(html);
+        let out = ensure_reveal_bridge(html);
         assert!(out.contains("numtac-reveal-bridge"));
         assert!(out.contains("numtac:reveal-slide"));
         assert!(out.find("numtac-reveal-bridge").unwrap() < out.find("</body>").unwrap());
+        assert_eq!(
+            ensure_reveal_bridge(&out),
+            out,
+            "the bridge must not be injected twice"
+        );
     }
 
     #[test]

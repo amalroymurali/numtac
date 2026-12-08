@@ -59,49 +59,18 @@
   let previewEl = $state<HTMLDivElement>()
   let isFullscreen = $state(false)
   let maximized = $state(false)
-  let fullFrame = $state<HTMLIFrameElement>()
-  let fullFrameReady = $state(false)
 
   let canFullscreen = $derived(
     !showSource && Boolean(fullUrl || slidePreviewUrl),
   )
   let fullscreen = $derived(isFullscreen || maximized)
 
-  // Once a full deck exists it is the presentation surface: selecting a slide
-  // navigates the loaded Reveal.js document instead of loading another HTML
-  // file. The isolated slide render is only used before the first Render-Full.
+  // The Full deck row is the presentation surface. An individual slide always
+  // opens its isolated preview, so Render slide stays available even after a
+  // Render-Full; the deck is never used to hide the per-slide render.
   let showingFull = $derived(
-    !showSource &&
-      fullUrl !== null &&
-      !fullStale &&
-      (selected === 'full' || typeof selected === 'number'),
+    !showSource && selected === 'full' && fullUrl !== null && !fullStale,
   )
-
-  $effect(() => {
-    fullUrl
-    fullFrameReady = false
-  })
-
-  function navigateFull(): void {
-    if (!showingFull || typeof selected !== 'number') return
-    const title = deck?.slides[selected]?.title ?? ''
-    fullFrame?.contentWindow?.postMessage(
-      { type: 'numtac:reveal-slide', index: selected, title },
-      '*',
-    )
-  }
-
-  function onFullDeckLoad(): void {
-    fullFrameReady = true
-    navigateFull()
-  }
-
-  $effect(() => {
-    const ready = fullFrameReady
-    const index = selected
-    if (!ready || !showingFull || typeof index !== 'number') return
-    navigateFull()
-  })
 
   $effect(() => {
     const sync = () => {
@@ -260,11 +229,9 @@
     {:else if showingFull}
       <iframe
         class="deck"
-        bind:this={fullFrame}
         src={fullUrl ?? ''}
         title="Present full deck"
         sandbox="allow-scripts allow-same-origin allow-popups allow-downloads"
-        onload={onFullDeckLoad}
       ></iframe>
     {:else if selected === 'full'}
       <div class="empty">

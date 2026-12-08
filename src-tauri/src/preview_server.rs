@@ -22,6 +22,7 @@ use tokio::sync::oneshot;
 
 use crate::error::{AppError, AppResult};
 use crate::fs_guard::DASHBOARD_FILE;
+use crate::present;
 
 /// Tauri-managed state: at most one preview server per app instance.
 #[derive(Default)]
@@ -217,6 +218,18 @@ pub fn resolve_dashboard(root: &Path, chapter: &str) -> Result<PathBuf, StatusCo
     Ok(candidate)
 }
 
+/// A manual/agent `quarto render` overwrites the app's bridge-injected HTML.
+/// Inject it on the way out so the full deck can always be navigated.
+fn present_bytes(path: &str, bytes: Vec<u8>) -> Vec<u8> {
+    if path != present::MASTER_HTML {
+        return bytes;
+    }
+    match String::from_utf8(bytes) {
+        Ok(html) => present::ensure_reveal_bridge(&html).into_bytes(),
+        Err(err) => err.into_bytes(),
+    }
+}
+
 /// Serves the generated Present deck from `_site/<chapter>/`.
 async fn present_file(
     State(state): State<Arc<ServerState>>,
@@ -229,7 +242,7 @@ async fn present_file(
     };
 
     match tokio::fs::read(&file).await {
-        Ok(bytes) => file_response(&file, bytes, &request),
+        Ok(bytes) => file_response(&file, present_bytes(&path, bytes), &request),
         Err(err) => (
             StatusCode::NOT_FOUND,
             format!("cannot read present file: {err}"),
@@ -460,6 +473,22 @@ mod tests {
         std::fs::create_dir_all(tmp.path().join("chapter-01").join("data")).unwrap();
         std::fs::write(tmp.path().join("chapter-01").join("data").join("secret.csv"), "x").unwrap();
         tmp
+    }
+
+    #[test]
+    fn injects_the_reveal_bridge_into_the_master_deck() {
+        let html = b"<html><body><p>x</p></body></html>".to_vec();
+        let out = present_bytes(present::MASTER_HTML, html);
+        assert!(String::from_utf8(out)
+            .unwrap()
+            .contains("numtac-reveal-bridge"));
+
+        let with =
+            b"<html><body><script id=\"numtac-reveal-bridge\"></script></body></html>".to_vec();
+        assert_eq!(present_bytes(present::MASTER_HTML, with.clone()), with);
+
+        let other = b"<html><body></body></html>".to_vec();
+        assert_eq!(present_bytes("present-slides-1.html", other.clone()), other);
     }
 
     #[test]

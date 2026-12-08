@@ -118,6 +118,12 @@ build agent may add a progress snippet to `scratchpad.qmd`, as described above.
 Errors: `badStage`, `emptyTask`, `emptyInsertion`, `insertionTooLarge`,
 `logTampered`, plus the gate errors above.
 
+The `logTampered` check compares the log before and after the child. App-authored
+appends are recorded in-process as a `(before, after)` fingerprint chain, so a
+proposal or signature the scientist makes during a live Execute is accepted and
+the run continues; any byte sequence not on that chain — the agent rewriting the
+file, an external editor — still stops the run.
+
 ## Present: master plus one file per slide
 
 The Present panel has two agent runs, both text-only (`--auto` is never passed):
