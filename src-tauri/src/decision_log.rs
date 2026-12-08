@@ -1,8 +1,10 @@
 //! `decision_log` — the append-only decisions and surprises log.
 //!
 //! `decisions.qmd` is an immutable audit log. Past entries may never be
-//! deleted, rewritten or reordered; the only legal write is an atomic append at
-//! the end of the file, and this module is the only writer.
+//! rewritten or reordered; the only legal writes are an atomic append at the
+//! end of the file, and the removal of an unsigned `PROPOSED` block that has no
+//! signed transition and no execution record (`delete_unsigned`). This module
+//! is the only writer.
 //!
 //! Two block kinds share the file:
 //!
@@ -642,6 +644,179 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
     })
 }
 
+/// Deletes an unsigned proposal.
+///
+/// This is the one exception to the append-only rule, and it is deliberately
+/// narrow: every block for `id` must be an unsigned `PROPOSED` (or unmarked)
+/// block, and no post-execute record may reference it. A signed transition or
+/// an execution record makes the entry part of the audit trail, so the call is
+/// refused. The rest of the file is preserved byte for byte.
+pub fn delete_unsigned(chapter: &Path, id: &str) -> AppResult<Decision> {
+    if !chapter.is_dir() {
+        return Err(AppError::new(
+            "notADirectory",
+            format!("chapter is not a folder: {}", chapter.display()),
+        ));
+    }
+
+    let chapter = chapter.canonicalize().map_err(|err| {
+        AppError::new("io", format!("cannot resolve {}: {err}", chapter.display()))
+    })?;
+
+    if let Err(violations) = fs_guard::validate_chapter_schema(&chapter) {
+        return Err(AppError::new(
+            "invalidChapter",
+            format!(
+                "refusing to write into a chapter that violates the closed schema ({} violation(s))",
+                violations.len()
+            ),
+        ));
+    }
+
+    let path = chapter.join(DECISIONS_FILE);
+    let before = fs::read(&path)
+        .map_err(|err| AppError::new("notFound", format!("cannot read {}: {err}", path.display())))?;
+    let text = std::str::from_utf8(&before)
+        .map_err(|_| AppError::new("notUtf8", format!("{} is not valid UTF-8", path.display())))?;
+
+    let blocks = parse_decisions(text);
+    let matching: Vec<&Decision> = blocks
+        .iter()
+        .filter(|decision| decision.id.as_deref() == Some(id))
+        .collect();
+    if matching.is_empty() {
+        return Err(AppError::new(
+            "unknownDecision",
+            format!("no decision with id {id}"),
+        ));
+    }
+
+    for block in &matching {
+        // A status transition always carries a signature; a proposal never
+        // does. Stray `signed-by`/`signed-at` fields on a PROPOSED block are
+        // legacy placeholders and do not make it signed.
+        let signed = block.signature.is_some() || STATUSES.contains(&block.status.as_str());
+        if signed {
+            return Err(AppError::new(
+                "signedDecision",
+                format!("{id} has a signed transition; a signed entry cannot be deleted"),
+            ));
+        }
+        if block.status != "PROPOSED" && block.status != "UNMARKED" {
+            return Err(AppError::new(
+                "signedDecision",
+                format!("{id} is {}, not an unsigned proposal", block.status),
+            ));
+        }
+    }
+
+    if parse_executions(text)
+        .iter()
+        .any(|entry| entry.decision_id == id)
+    {
+        return Err(AppError::new(
+            "executedDecision",
+            format!("{id} has an execution record; an executed entry cannot be deleted"),
+        ));
+    }
+
+    let after = remove_blocks(text, &matching);
+
+    // The file may have changed while the proposal was being reviewed. Never
+    // rewrite a log that is no longer the one the caller saw.
+    let current = fs::read(&path)
+        .map_err(|err| AppError::new("io", format!("cannot re-read {}: {err}", path.display())))?;
+    if current != before {
+        return Err(AppError::new(
+            "logChanged",
+            "the log changed while the proposal was being deleted; reload and try again",
+        ));
+    }
+
+    write_atomic(&path, after.as_bytes())?;
+
+    Ok(matching
+        .last()
+        .map(|decision| (**decision).clone())
+        .expect("matching is not empty"))
+}
+
+/// Removes the parsed blocks from the log text, keeping every other byte.
+fn remove_blocks(text: &str, blocks: &[&Decision]) -> String {
+    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut ranges: Vec<(usize, usize)> = blocks
+        .iter()
+        .map(|block| {
+            let start = block.line.saturating_sub(1);
+            (start, start + block.raw.lines().count())
+        })
+        .collect();
+    ranges.sort_by_key(|(start, _)| *start);
+
+    // Merge adjacent or overlapping ranges before draining, so a multi-block
+    // id is removed in one pass.
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in ranges {
+        if let Some(last) = merged.last_mut() {
+            if start <= last.1 {
+                last.1 = last.1.max(end);
+                continue;
+            }
+        }
+        merged.push((start, end));
+    }
+
+    for (start, mut end) in merged.into_iter().rev() {
+        // Drop the blank line that separated the block from the next one.
+        if end < lines.len() && lines[end].trim().is_empty() {
+            end += 1;
+        }
+        if start < end {
+            lines.drain(start..end);
+        }
+    }
+
+    lines.concat()
+}
+
+/// Writes through a scratch file in `code/` and renames it over the log, so a
+/// partial rewrite is never observable and the chapter root stays closed.
+fn write_atomic(path: &Path, bytes: &[u8]) -> AppResult<()> {
+    let root = path.parent().ok_or_else(|| {
+        AppError::new("io", format!("{} has no parent directory", path.display()))
+    })?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or(0);
+    let tmp = root.join("code").join(format!(
+        ".decisions.qmd.tmp-{}-{stamp}",
+        std::process::id()
+    ));
+
+    let result = (|| -> AppResult<()> {
+        let mut handle = fs::File::create(&tmp).map_err(|err| {
+            AppError::new("io", format!("cannot create {}: {err}", tmp.display()))
+        })?;
+        handle.write_all(bytes).map_err(|err| {
+            AppError::new("io", format!("cannot write {}: {err}", tmp.display()))
+        })?;
+        handle.sync_all().map_err(|err| {
+            AppError::new("io", format!("cannot flush {}: {err}", tmp.display()))
+        })?;
+        drop(handle);
+        fs::rename(&tmp, path).map_err(|err| {
+            AppError::new("io", format!("cannot replace {}: {err}", path.display()))
+        })?;
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
 fn normalize_kind(kind: &str) -> AppResult<String> {
     let kind = kind.trim().to_ascii_lowercase();
     if kind == "decision" || kind == "surprise" {
@@ -880,6 +1055,77 @@ mod tests {
         assert_eq!(
             listed[0].action.as_deref(),
             Some("Rerun the mesh at Re_tau = 395")
+        );
+    }
+
+    #[test]
+    fn deletes_only_an_unsigned_proposal() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        fs::write(chapter.join(DECISIONS_FILE), "# Workbench\n").unwrap();
+
+        let first = propose(&chapter, "decision", "First proposal", "{}").unwrap();
+        let second = propose(&chapter, "surprise", "Second proposal", "{}").unwrap();
+        let signed = propose(&chapter, "decision", "Signed proposal", "{}").unwrap();
+        transition(&chapter, signed.id.as_deref().unwrap(), "SIGNED").unwrap();
+
+        let before = fs::read_to_string(chapter.join(DECISIONS_FILE)).unwrap();
+        let removed = delete_unsigned(&chapter, first.id.as_deref().unwrap()).unwrap();
+        assert_eq!(removed.id, first.id);
+
+        let after = fs::read_to_string(chapter.join(DECISIONS_FILE)).unwrap();
+        assert!(!after.contains("First proposal"));
+        assert!(after.contains("Second proposal"));
+        assert!(after.contains("Signed proposal"));
+        assert!(after.starts_with("# Workbench\n"));
+        let expected = before.replacen(&format!("{}\n\n", first.raw), "", 1);
+        assert_eq!(after, expected, "the rest of the log changed");
+
+        assert_eq!(
+            delete_unsigned(&chapter, second.id.as_deref().unwrap())
+                .unwrap()
+                .id,
+            second.id
+        );
+        let error = delete_unsigned(&chapter, signed.id.as_deref().unwrap()).unwrap_err();
+        assert_eq!(error.code, "signedDecision");
+        assert_eq!(
+            delete_unsigned(&chapter, "no-such-id").unwrap_err().code,
+            "unknownDecision"
+        );
+    }
+
+    #[test]
+    fn refuses_to_delete_an_executed_proposal() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        fs::write(chapter.join(DECISIONS_FILE), "# Workbench\n").unwrap();
+
+        let proposal = propose(&chapter, "decision", "Run the sweep", "{}").unwrap();
+        let id = proposal.id.clone().unwrap();
+        append(
+            &chapter,
+            &format!(
+                "### Agent 2026-12-08T10:00:00Z [ok]\n\
+                 - decision: {id}\n\
+                 - agent: opencode\n\
+                 - model: default\n\
+                 - task: Run the sweep\n\
+                 - exit-code: 0\n\
+                 - duration-ms: 1\n"
+            ),
+        )
+        .unwrap();
+
+        let error = delete_unsigned(&chapter, &id).unwrap_err();
+        assert_eq!(error.code, "executedDecision");
+        assert!(
+            fs::read_to_string(chapter.join(DECISIONS_FILE))
+                .unwrap()
+                .contains("Run the sweep"),
+            "the executed proposal was removed"
         );
     }
 

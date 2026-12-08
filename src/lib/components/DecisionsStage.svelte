@@ -5,6 +5,7 @@
     agentRunView,
     cancelAgentRun,
     decide,
+    deleteEntry,
     draftEntry,
     listDecisions,
     listExecutions,
@@ -43,6 +44,7 @@
   let decisionsError = $state<string | null>(null)
   let selectedId = $state<string | null>(null)
   let expandedId = $state<string | null>(null)
+  let pendingDelete = $state<string | null>(null)
   let busy = $state<string | null>(null)
   let agentOpen = $state(false)
   let agentRun = $state<AgentRunView | null>(null)
@@ -138,6 +140,25 @@
       (entry) => entry.kind === 'agent' && entry.status === 'ok',
     )
   }
+
+  /** Only an unsigned proposal with no execution record may be deleted. */
+  function canDelete(item: Decision): boolean {
+    if (!item.id || item.signature !== null) return false
+    if (item.status !== 'PROPOSED' && item.status !== 'UNMARKED') return false
+    if (executionsFor(item.id).length > 0) return false
+    // A log rewrite during another decisions run would trip its tamper guard.
+    return !activity.isRunning('decisions')
+  }
+
+  // A delete is a two-click action; let the confirmation expire.
+  $effect(() => {
+    const id = pendingDelete
+    if (!id) return
+    const timer = setTimeout(() => {
+      if (pendingDelete === id) pendingDelete = null
+    }, 5_000)
+    return () => clearTimeout(timer)
+  })
 
   function isQueued(item: Decision): boolean {
     return (
@@ -262,6 +283,34 @@
     await refresh()
     await tick()
     scrollToEnd()
+  }
+
+  async function removeEntry(decision: Decision): Promise<void> {
+    if (!decision.id || locked || !canDelete(decision)) return
+    if (pendingDelete !== decision.id) {
+      pendingDelete = decision.id
+      return
+    }
+
+    const target = chapter
+    const id = decision.id
+    busy = id
+    actionError = null
+    notice = null
+    composeNotice = null
+    composeError = null
+    try {
+      await deleteEntry(target.path, id)
+      if (chapter.path !== target.path) return
+      pendingDelete = null
+      if (selectedId === id) selectedId = null
+      await reloadLog()
+      notice = `Deleted unsigned proposal ${short(id)}.`
+    } catch (cause) {
+      if (chapter.path === target.path) actionError = describeError(cause)
+    } finally {
+      busy = null
+    }
   }
 
   async function act(decision: Decision, status: string): Promise<void> {
@@ -636,6 +685,18 @@
                               onclick={() => act(item, action.status)}
                             >{action.label}</button>
                           {/each}
+                          {#if canDelete(item)}
+                            <button
+                              type="button"
+                              class="delete"
+                              class:confirm={pendingDelete === item.id}
+                              disabled={locked}
+                              title={pendingDelete === item.id
+                                ? 'Click again to delete this unsigned proposal'
+                                : 'Delete this unsigned proposal; signed or executed entries are protected'}
+                              onclick={() => void removeEntry(item)}
+                            >{pendingDelete === item.id ? 'Confirm' : 'Delete'}</button>
+                          {/if}
                         </td>
                       </tr>
                       {#if expandedId === item.id}
@@ -1057,6 +1118,17 @@
   .actions button:disabled {
     opacity: 0.45;
     cursor: default;
+  }
+
+  .actions button.delete {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 35%, var(--border-strong));
+  }
+
+  .actions button.delete.confirm {
+    color: #fff;
+    background: var(--danger);
+    border-color: var(--danger);
   }
 
   .exec {

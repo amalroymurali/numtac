@@ -100,6 +100,26 @@ queue.
 
 Errors: `unknownKind`, `emptyAction`, `invalidChapter`, `io`.
 
+## `delete_entry`
+
+Deletes an **unsigned** proposal. This is the one narrow exception to the
+append-only log: a `PROPOSED` block with no signature and no execution record
+is removed, and every other byte of `decisions.qmd` is preserved. Once the
+scientist signs the row, the transition is part of the audit trail and the
+entry can no longer be deleted; an executed entry is likewise protected.
+
+```ts
+deleteEntry(chapterPath, decisionId): Promise<Decision>
+```
+
+The rewrite goes through a scratch file in `code/` and is renamed over the log,
+so a partial write is never observable. The file is re-read before the rename;
+if another writer changed it, the call fails with `logChanged` and nothing is
+removed.
+
+Errors: `unknownDecision`, `signedDecision`, `executedDecision`, `logChanged`,
+`invalidChapter`, `notFound`, `notUtf8`, `io`.
+
 ## `draft_entry`
 
 Asks the agent for a one-line entry draft; nothing is signed until the user

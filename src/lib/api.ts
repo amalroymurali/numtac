@@ -689,6 +689,17 @@ export async function proposeEntry(
   return invoke<Decision>('propose_entry', { chapterPath, kind, text })
 }
 
+/**
+ * Deletes an unsigned proposal. The backend refuses a signed transition or an
+ * execution record, so a signed or executed entry can never be removed.
+ */
+export async function deleteEntry(
+  chapterPath: string,
+  decisionId: string,
+): Promise<Decision> {
+  return invoke<Decision>('delete_entry', { chapterPath, decisionId })
+}
+
 export interface AgentDraft {
   /** The signed block that authorised the drafting run. */
   decision: Decision

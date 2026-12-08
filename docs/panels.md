@@ -91,6 +91,10 @@ append-only `decisions.qmd`:
   **Sign / Reject / Postpone** buttons append a signed status transition; a
   surprise only gets **Sign**. Nothing enters the execute queue until it is
   signed and its signature verifies.
+- **Delete** appears only on an unsigned `PROPOSED` row. It asks for a second
+  click, then removes the proposal and leaves the rest of the log untouched. A
+  signed transition or an execution record protects the row: Delete is not
+  offered, and the backend refuses the call even if it is invoked directly.
 - **✦ Ask agent** in the composer drafts one line; the scientist reviews it,
   presses **Add proposal**, then signs the row.
 - **EXECUTE n** opens the **Build agent** console and runs every signed,

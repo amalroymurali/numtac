@@ -183,7 +183,8 @@ section; **Restore defaults** resets all three.
    **build** agent is only reachable from the Decisions panel; it may add an
    executed-code snippet to `scratchpad.qmd` under a `#### Progress` heading,
    the only stage file it may write. The panel
-   proposes entries unsigned; the row's **Sign / Reject / Postpone** buttons
+   proposes entries unsigned; an unsigned proposal can be deleted, but signing
+   it makes the row permanent. The row's **Sign / Reject / Postpone** buttons
    append signed transitions, and **EXECUTE n** runs every signed, verified
    build decision with the build agent. Each run appends a `### Agent …`
    post-execute entry (tool calls and final update) under the row's **Exec**

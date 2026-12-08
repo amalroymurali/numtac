@@ -585,6 +585,39 @@ function demoStamp(): string {
         return { ...decision }
       }
 
+      case 'delete_entry': {
+        const index = decisionsState.findIndex((entry) => entry.id === args.decisionId)
+        if (index < 0) {
+          fail('unknownDecision', `no decision with id ${String(args.decisionId)}`)
+        }
+        const decision = decisionsState[index]
+        const signed =
+          Boolean(decision.signature) ||
+          ['SIGNED', 'REJECTED', 'DEFERRED', 'POSTPONED'].includes(decision.status)
+        if (signed) {
+          fail('signedDecision', 'a signed entry cannot be deleted')
+        }
+        if (executionsState.some((entry) => entry.decisionId === decision.id)) {
+          fail('executedDecision', 'an executed entry cannot be deleted')
+        }
+        decisionsState.splice(index, 1)
+        const key = 'chapter-01::decisions'
+        const file = files.get(key)
+        if (file && decision.raw) {
+          const text = file.text
+            .replace(`${decision.raw}\n\n`, '')
+            .replace(`${decision.raw}\n`, '')
+          files.set(key, {
+            ...file,
+            text,
+            bytes: byteLength(text),
+            modifiedAtMs: Date.now(),
+            fingerprint: nextFingerprint(),
+          })
+        }
+        return { ...decision }
+      }
+
       case 'run_decision': {
         const decision = decisionsState.find((entry) => entry.id === args.decisionId)
         if (!decision) fail('unknownDecision', `no decision with id ${String(args.decisionId)}`)

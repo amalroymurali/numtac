@@ -227,6 +227,12 @@ pub fn propose_entry(chapter_path: String, kind: String, text: String) -> AppRes
     decision_log::propose(Path::new(&chapter_path), &kind, text.trim(), "{}")
 }
 
+/// Deletes an unsigned proposal. A signed or executed entry is refused.
+#[tauri::command]
+pub fn delete_entry(chapter_path: String, decision_id: String) -> AppResult<Decision> {
+    decision_log::delete_unsigned(Path::new(&chapter_path), &decision_id)
+}
+
 /// Reads the post-execute records (agent, run, chat, job) from the log.
 #[tauri::command]
 pub fn list_executions(
