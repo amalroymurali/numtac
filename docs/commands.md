@@ -373,11 +373,12 @@ added as context by the backend. The stage must be one of `instruct`, `results`,
 The ScratchPad editor is not an agent-insert target.
 
 The decision is signed and appended first. The agent runs without `--auto`, so it
-can only answer with text. The reply is cleaned and returned; the caller inserts
-it into the buffer and the scientist saves.
+can only answer with text. The reply is cleaned and returned in full — there is
+no character cap on a cursor insertion — and the caller inserts it into the
+buffer; the scientist saves.
 
-Errors: `badStage`, `emptyTask`, `emptyInsertion`, `insertionTooLarge`,
-`notSigned`, `badSignature`, `agentNotAllowed`, `spawn`, `logTampered`.
+Errors: `badStage`, `emptyTask`, `emptyInsertion`, `notSigned`, `badSignature`,
+`agentNotAllowed`, `spawn`, `logTampered`.
 
 ## `build_present`
 

@@ -112,11 +112,12 @@ build agent may add a progress snippet to `scratchpad.qmd`, as described above.
   cannot edit files or call tools. Its answer is cleaned (wrapping fence and
   echoed marker removed) and inserted into the buffer, selected for review.
 - The snippet is appended to the log as `### Agent … [insert ok]` with the
-  decision id, stage, instruction and the drafted text (capped at 8 000
-  characters). Nothing reaches disk until the scientist presses ⌘S.
+  decision id, stage, instruction and the drafted text in full. There is no
+  character cap on a cursor insertion. Nothing reaches disk until the scientist
+  presses ⌘S.
 
-Errors: `badStage`, `emptyTask`, `emptyInsertion`, `insertionTooLarge`,
-`logTampered`, plus the gate errors above.
+Errors: `badStage`, `emptyTask`, `emptyInsertion`, `logTampered`, plus the gate
+errors above.
 
 The `logTampered` check compares the log before and after the child. App-authored
 appends are recorded in-process as a `(before, after)` fingerprint chain, so a

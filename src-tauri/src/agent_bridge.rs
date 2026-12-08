@@ -43,9 +43,6 @@ const MAX_TOOL_LINES: usize = 40;
 /// Raw fallback output kept for the non-streaming callers. The live console
 /// parses every line, so this cap does not truncate its event stream.
 const STREAM_CAP: usize = 64 * 1024;
-const MAX_INSERT_LOG_CHARS: usize = 8000;
-/// A cursor insertion is a paragraph or two, not a chapter.
-const MAX_INSERT_CHARS: usize = 20_000;
 /// A decisions/surprises entry is a line, not a paragraph.
 const MAX_ENTRY_CHARS: usize = 240;
 /// A presentation deck is several slides of Markdown, not a whole book.
@@ -352,15 +349,6 @@ pub fn insert(
     )?;
 
     let insertion = clean_insertion(&spawned.parsed.text);
-    if insertion.chars().count() > MAX_INSERT_CHARS {
-        return Err(AppError::new(
-            "insertionTooLarge",
-            format!(
-                "the agent drafted {} characters; the limit for a cursor insertion is {MAX_INSERT_CHARS}",
-                insertion.chars().count()
-            ),
-        ));
-    }
     if insertion.is_empty() {
         return Err(AppError::new(
             "emptyInsertion",
@@ -1340,11 +1328,7 @@ fn append_present_log(
     }
 
     block.push_str("\n#### Output\n\n~~~text\n");
-    let mut short: String = answer.chars().take(MAX_INSERT_LOG_CHARS).collect();
-    if answer.chars().count() > MAX_INSERT_LOG_CHARS {
-        short.push('…');
-    }
-    block.push_str(&short);
+    block.push_str(answer);
     block.push_str("\n~~~\n");
 
     decision_log::append(chapter, &block).map(|_| ())
@@ -2086,12 +2070,7 @@ fn append_insert_log(
     }
 
     block.push_str("\n#### Inserted at the cursor\n\n~~~markdown\n");
-    if insertion.chars().count() > MAX_INSERT_LOG_CHARS {
-        block.push_str(&insertion.chars().take(MAX_INSERT_LOG_CHARS).collect::<String>());
-        block.push_str("\n… truncated in the log\n");
-    } else {
-        block.push_str(insertion);
-    }
+    block.push_str(insertion);
     block.push_str("\n~~~\n");
 
     decision_log::append(chapter, &block).map(|_| ())
@@ -2199,6 +2178,44 @@ mod tests {
         .expect("the raw write was not detected");
         writer.join().unwrap();
         assert_eq!(error.code, "logTampered");
+    }
+
+    #[test]
+    fn a_large_insertion_is_logged_in_full() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path());
+        std::fs::write(
+            chapter.join(crate::fs_guard::DECISIONS_FILE),
+            "# Decisions\n",
+        )
+        .unwrap();
+
+        let insertion = "x".repeat(30_000);
+        let spawned = Spawned {
+            parsed: Parsed::new(),
+            exit_code: Some(0),
+            timed_out: false,
+            cancelled: false,
+            duration_ms: 1,
+            stderr: String::new(),
+            truncated: false,
+        };
+        append_insert_log(
+            &chapter,
+            "large-insert",
+            "opencode",
+            None,
+            "instruct",
+            "write the full instructions",
+            "ok",
+            &spawned,
+            &insertion,
+        )
+        .unwrap();
+
+        let log = std::fs::read_to_string(chapter.join(crate::fs_guard::DECISIONS_FILE)).unwrap();
+        assert!(log.contains(&insertion), "the insertion was truncated");
+        assert!(!log.contains("truncated in the log"));
     }
 
     #[test]
