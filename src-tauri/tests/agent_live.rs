@@ -226,6 +226,66 @@ fn surfaces_a_model_error_to_the_console() {
 
 #[test]
 #[ignore = "starts the real OpenCode model and costs tokens"]
+fn records_the_executed_code_in_the_scratchpad() {
+    with_test_key();
+    let chapter = chapter("scratchpad");
+    std::fs::write(
+        chapter.join("scratchpad.qmd"),
+        "# ScratchPad\n\n## Azimuthal averaging\n\nNothing implemented yet.\n",
+    )
+    .unwrap();
+
+    let parameters = serde_json::json!({
+        "agent": "opencode",
+        "task": "Create `code/azimuth.py` with a function `azimuthal_mean(field)` that returns the mean over axis 0. Run it on [[1, 2], [3, 4]] and print the result. Then, following the numtac-scratchpad skill, add a `#### Progress` entry under the `## Azimuthal averaging` section of `scratchpad.qmd` that quotes the actual function in a fenced python block and gives the file path and the command you ran. Do not edit any other stage file.",
+        "timeout_seconds": 300,
+    })
+    .to_string();
+    let decision = decision_log::sign_new(
+        &chapter,
+        "decision",
+        "Live ScratchPad progress test",
+        &parameters,
+    )
+    .unwrap();
+
+    let state = AgentLiveState::default();
+    numtacstudio_lib::agent_live::start(&state, &chapter, vec![decision]).unwrap();
+
+    let view = wait_for_terminal(&state, &chapter);
+    println!(
+        "scratchpad: status={} tools={} text={:?}",
+        view.status,
+        view.tool_calls.len(),
+        view.text
+    );
+    assert_eq!(view.status, "done", "error: {:?}", view.error);
+
+    let scratchpad = std::fs::read_to_string(chapter.join("scratchpad.qmd")).unwrap();
+    println!("scratchpad.qmd:\n{scratchpad}");
+    assert!(
+        scratchpad.contains("#### Progress"),
+        "no progress subsection was added:\n{}",
+        scratchpad
+    );
+    assert!(
+        scratchpad.contains("```python") && scratchpad.contains("def azimuthal_mean"),
+        "the actual function was not quoted:\n{}",
+        scratchpad
+    );
+    assert!(
+        scratchpad.contains("code/azimuth.py"),
+        "the snippet does not name its file:\n{}",
+        scratchpad
+    );
+    assert!(
+        chapter.join("code/azimuth.py").is_file(),
+        "the code file was not written"
+    );
+}
+
+#[test]
+#[ignore = "starts the real OpenCode model and costs tokens"]
 fn runs_a_build_decision_and_a_chat_follow_up_live() {
     with_test_key();
     let chapter = chapter("build");

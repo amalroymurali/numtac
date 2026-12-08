@@ -5,7 +5,8 @@ Date: 2026-12-04
 The **Build agent…** button in the Decisions panel hands the chapter to a local
 coding agent (`opencode` by default, `claude` optional) and brings the result
 back into the decisions log. It is the only build-mode entry point: the agent
-may write under `code/`, `data/` and `plots/`.
+may write under `code/`, `data/` and `plots/`, and may add the executed code's
+actual snippet to `scratchpad.qmd`.
 
 The ScratchPad has a separate **read-only chat**; see below.
 
@@ -18,9 +19,17 @@ One brief, built by `agent_bridge::build_prompt`, containing:
    `scratchpad.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd`, `present.qmd`;
    `dashboard.html` is HTML and is left out of the prose brief;
 3. the rules: the working directory is the chapter, write only inside
-   `code/`, `data/`, `plots/` or to `dashboard.html`, never edit
-   `decisions.qmd` or the other stage files, do not touch anything outside the
-   chapter, and finish with a short summary.
+   `code/`, `data/`, `plots/` or to `dashboard.html`; the **ScratchPad is the
+   one stage file the agent may add to** — after code is written and executed,
+   it quotes the actual snippet under a `#### Progress` heading in the section
+   that describes the work; never edit `decisions.qmd`, `instruct.qmd`,
+   `results.qmd`, `draft.qmd`, `publish.qmd` or `present.qmd`; do not touch
+   anything outside the chapter; and finish with a short summary.
+
+   The brief names the global **`numtac-scratchpad`** skill, which defines the
+   progress-entry layout, what to quote (the method, not the whole file), and
+   the add-only rule. The ScratchPad editor reloads a clean buffer when the
+   run ends; a dirty buffer is never clobbered.
 
 The brief is written to a temporary file and attached with `opencode run --file`.
 The subprocess runs with the chapter as its working directory.
@@ -90,7 +99,8 @@ are decisions with a shell command or a job submission.
 The Instruct and Results live editors have their own entry point: **✦ Agent at
 cursor** (⌘⏎) opens a popover, signs a decision for the instruction, and asks
 the agent for a snippet instead of a chapter-wide task. The ScratchPad has no
-such button: its only LLM is the read-only chat.
+such button: its only interactive LLM is the read-only chat. The Decisions
+build agent may add a progress snippet to `scratchpad.qmd`, as described above.
 
 - The caret snaps to the end of the current block, so a list item or a paragraph
   is never split.

@@ -384,6 +384,7 @@
       const next = await agentChat(target.path, text)
       if (chapter.path === target.path) agentRun = next
       await reloadLog()
+      void docs.refresh(target, 'scratchpad')
     } catch (cause) {
       if (chapter.path === target.path) actionError = describeError(cause)
       throw cause
@@ -409,6 +410,8 @@
         agentRun = next
         if (previous === 'running' && next.status !== 'running') {
           void reloadLog()
+          // The run may have appended a progress snippet to the ScratchPad.
+          void docs.refresh(target, 'scratchpad')
           if (next.status === 'done') {
             notice = `Executed ${next.queueDone} decision${next.queueDone === 1 ? '' : 's'}; the updates are in the log.`
           } else if (next.status === 'failed') {

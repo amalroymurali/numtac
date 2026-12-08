@@ -104,6 +104,8 @@
       await docs.load(chapter, 'decisions', { force: true })
     } finally {
       running = false
+      // The build agent may have appended a progress snippet to the ScratchPad.
+      if (chapter) void docs.refresh(chapter, 'scratchpad')
     }
   }
 

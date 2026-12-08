@@ -191,6 +191,34 @@ class DocsStore {
     )
   }
 
+  /**
+   * Re-reads a clean stage file when its on-disk fingerprint changed. Used
+   * after a build run, which may append a progress snippet to the ScratchPad:
+   * an unsaved buffer is never clobbered.
+   */
+  async refresh(chapter: ChapterRef, stage: Stage): Promise<void> {
+    if (!isTextStage(stage)) return
+    const key = DocsStore.key(chapter.id, stage)
+    const entry = this.entries[key]
+    if (!entry || entry.status !== 'ready' || entry.dirty) return
+    try {
+      const file = await readStageFile(chapter.path, stage)
+      if (file.fingerprint === entry.file?.fingerprint) return
+      const current = this.entries[key]
+      if (!current || current.dirty) return
+      this.entries[key] = {
+        ...current,
+        file,
+        buffer: file.text,
+        dirty: false,
+        revision: current.revision + 1,
+        error: null,
+      }
+    } catch {
+      // Best effort; an explicit Reload reports the real error.
+    }
+  }
+
   /** Re-runs provenance validation for `results` and stores the report. */
   async refreshProvenance(chapterId: string, stage: Stage): Promise<void> {
     const key = DocsStore.key(chapterId, stage)

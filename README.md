@@ -180,7 +180,9 @@ section; **Restore defaults** resets all three.
 9. **Two agent modes, two gates** — the ScratchPad **Chat** is read-only: it
    signs a read-only decision, runs OpenCode's `plan` agent (never `--auto`),
    and verifies the chapter tree is unchanged before logging the turn. The
-   **build** agent is only reachable from the Decisions panel. The panel
+   **build** agent is only reachable from the Decisions panel; it may add an
+   executed-code snippet to `scratchpad.qmd` under a `#### Progress` heading,
+   the only stage file it may write. The panel
    proposes entries unsigned; the row's **Sign / Reject / Postpone** buttons
    append signed transitions, and **EXECUTE n** runs every signed, verified
    build decision with the build agent. Each run appends a `### Agent …`

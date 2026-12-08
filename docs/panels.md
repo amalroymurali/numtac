@@ -6,7 +6,7 @@ The studio shows one chapter at a time and eight panels, in this order:
 | ----- | ---- | ------- |
 | Instructions | `instruct.qmd` | live Markdown editor |
 | Decisions | `decisions.qmd` | surprise/decision tables, composer, read-only log |
-| ScratchPad | `scratchpad.qmd` | live Markdown editor + read-only OpenCode web chat |
+| ScratchPad | `scratchpad.qmd` | live Markdown editor + read-only OpenCode web chat; build runs add code progress |
 | Dashboard | `dashboard.html` | `dashboard.html` in an iframe |
 | Results | `results.qmd` | live Markdown editor + provenance report |
 | Draft | `draft.qmd` | split source editor + preview |
@@ -70,6 +70,12 @@ the chat that is currently open:
   of the reply and switches to the Decisions panel. Nothing is proposed or
   signed automatically: the scientist reviews the text, presses **Add
   proposal**, then **Sign**.
+
+The Decisions build agent may also add to `scratchpad.qmd`: after it writes and
+executes code, it quotes the actual snippet under a `#### Progress` heading in
+the section that describes the work (see the global **NumTacStudio ScratchPad**
+skill). The editor reloads a clean buffer when the run ends; a buffer with
+unsaved edits is kept and must be reloaded by hand.
 
 **New chat** starts a fresh session. The first open of a chapter reuses the
 session titled `ScratchPad · <study> · <chapter>`, so the conversation
