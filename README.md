@@ -26,7 +26,8 @@ That document is authoritative; this README only records the state of the build.
 
 Product plans that are not part of the phase table live in
 [`docs/roadmap.md`](docs/roadmap.md): v2 plans the Agent-at-cursor live thinking
-window, v3 reserves true streaming insertion into the buffer.
+window and an OpenCode web UI split beside Instructions, and v3 reserves true
+streaming insertion into the buffer.
 
 ## Stack (locked)
 

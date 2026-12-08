@@ -99,6 +99,86 @@ OpenCode server is not available. Cursor insertions have no character cap.
 - If the popover must follow the cursor while the editor scrolls, decide
   whether it is anchored to the document position or the viewport.
 
+## v2 — OpenCode web UI beside Instructions (planned, candidate)
+
+**Status:** planned candidate, not implemented.
+**Idea:** give the Instructions panel the same split the ScratchPad already has:
+`instruct.qmd` on the left and the OpenCode web UI on the right, so the agent
+can see the instruction file while the scientist works on it.
+
+This is complementary to the Agent-at-cursor window. The popover is for a
+quick, local insertion; the split is for full agent work — reading the chapter,
+discussing a restructure, or editing several lines with tools.
+
+### UX
+
+- Split the Instructions stage like the ScratchPad: resizable editor on the
+  left, embedded OpenCode web UI on the right, with the same drag handle and
+  reset behaviour.
+- The web UI session runs at the chapter directory, so `instruct.qmd` and the
+  other chapter documents are visible to the agent. The chat title names the
+  study and chapter.
+- Header actions, mirroring the ScratchPad: **New chat**, **Add to
+  Instructions** (apply the newest reply to the editor buffer, unsaved), and
+  optionally **Make decision**.
+- Keep the Agent-at-cursor popover on the editor toolbar. The split does not
+  replace it.
+
+### Two permission levels
+
+1. **v2 baseline — read-only chat plus Add to Instructions.**
+   Reuse the ScratchPad's `opencodeChatUrl` / `plan` session. The agent can read
+   `instruct.qmd` and the chapter, but cannot write files. The scientist reviews
+   the reply and presses **Add to Instructions** to put it into the buffer.
+   This keeps the signed-decision and audit model intact and avoids two writers
+   fighting over the same file.
+
+2. **Later — edit-capable session scoped to the chapter.**
+   The OpenCode web UI may edit `instruct.qmd` directly. This needs:
+   - an agent/permission profile that can write `instruct.qmd` but not
+     `decisions.qmd`, the other stage files, or anything outside the chapter;
+   - file watching and a reload/merge path, because the app's CodeMirror buffer
+     and the web UI's file edits are two writers;
+   - a signed audit entry for the edit, or a rule that direct edits are only
+     allowed when the buffer is clean and the change is logged afterwards;
+   - a clear dirty-buffer rule: the web UI sees the file on disk, not the
+     app's unsaved buffer, so the split must either save first or show a
+     "save to sync" warning.
+
+### Backend / frontend
+
+- Reuse `opencodeChatUrl` and the ScratchPad's session title and iframe
+  plumbing; add an Instruct-specific title and, for the edit-capable level, a
+  dedicated permission profile.
+- Add an `instructRatio` to the UI split state, or generalise the existing
+  `scratchRatio` helper.
+- The **Add to Instructions** action uses the same `handle.insert` path as the
+  ScratchPad's **Add to ScratchPad**, with the same undo and dirty-buffer
+  behaviour.
+- If direct editing is allowed later, add a watcher for `instruct.qmd` and a
+  conflict banner when the buffer is dirty.
+
+### Tests / QA
+
+- Split mounts, resizes and resets; the session starts at the chapter
+  directory.
+- **Add to Instructions** inserts the newest reply into the buffer, marks the
+  document dirty, and one undo removes it.
+- A read-only session cannot write `instruct.qmd`.
+- Later: an external edit reloads a clean buffer, and a dirty buffer shows the
+  conflict warning instead of silently overwriting.
+
+### Risks / open questions
+
+- Two writers: the app buffer and the OpenCode web UI. Start read-only.
+- The web UI sees saved files, not the unsaved editor buffer.
+- Direct agent edits bypass the app's signed-decision path; decide whether that
+  is acceptable for `instruct.qmd` or require an audit entry.
+- Screen space: the Instructions editor already shares the panel with the
+  outline; the split needs a minimum width and a collapse control.
+- The OpenCode web UI is a full application; embedding it must not break the
+  app's keyboard shortcuts or focus handling.
+
 ## v3 — True streaming insertion into the buffer (reserved)
 
 **Status:** idea, not planned for v2.
