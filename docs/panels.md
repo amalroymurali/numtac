@@ -221,6 +221,11 @@ stays in the slide file. The isolated preview hides only Reveal's navigation
 chrome (controls, progress bar, slide number), because a lone slide would show
 the wrong number.
 
+A deck built before this design is upgraded on demand: **Render slide** rewrites
+the selected slide, **Render-Full** rewrites every slide before rendering, and a
+rebuild writes them all. Until then the old fragment still renders correctly in
+the master, because the identical template is already in the master frontmatter.
+
 Renders always force `embed-resources: false`: the deck HTML stays small, the
 Reveal.js libraries live in the support folder, and plots are fetched from the
 loopback `/plots/<chapter>/…` route. The preview server sends `no-cache` plus an
