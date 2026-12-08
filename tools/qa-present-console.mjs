@@ -179,12 +179,39 @@ assert.ok(
 )
 
 // Render-Full: the master check and Quarto phases stream too.
+//
+// A conversation scrolled up must stay where the scientist put it: the new
+// events and the final turn must not yank the thread back to the bottom.
+const threadList = `document.querySelector('.thread-list')`
+await evaluate(`(() => {
+  const list = ${threadList}
+  if (!list) throw new Error('the conversation list is missing')
+  list.style.height = '60px'
+  list.style.flex = 'none'
+  list.scrollTop = 0
+})()`)
+await sleep(250)
+assert.equal(
+  await evaluate(`${threadList}.scrollTop`),
+  0,
+  'the conversation did not scroll to the top',
+)
+assert.ok(
+  await evaluate(`${threadList}.scrollHeight > ${threadList}.clientHeight`),
+  'the conversation list is not scrollable',
+)
+
 await evaluate(click('Render full'))
 await waitFor(`(${status}) === 'running'`, 3_000, 'the render to start')
 await waitFor(
   `[...document.querySelectorAll('.event .event-label')].some((node) => node.textContent.includes('Rendering with Quarto'))`,
   6_000,
   'the Quarto phase',
+)
+const keptScroll = await evaluate(`${threadList}.scrollTop`)
+assert.ok(
+  keptScroll < 8,
+  `the conversation jumped to the bottom while streaming: scrollTop=${keptScroll}`,
 )
 await waitFor(`(${status}) === 'done'`, 10_000, 'the render to finish')
 assert.ok(
@@ -193,6 +220,11 @@ assert.ok(
   )),
   'the full-deck turn is missing',
 )
+await evaluate(`(() => {
+  const list = ${threadList}
+  list.style.height = ''
+  list.style.flex = ''
+})()`)
 
 const shot = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(shot.data, 'base64'))

@@ -24,7 +24,14 @@
   let showThinking = $state(true)
   let showOutput = $state(true)
   let showStderr = $state(false)
-  let stick = $state(true)
+  // Each scroll area follows the bottom independently: scrolling the
+  // conversation up must not be undone by a new event in the activity log.
+  // The flags are captured before the DOM grows, so the decision uses the
+  // position the scientist actually chose, not the post-append one.
+  let followActivity = true
+  let followThread = true
+  let followReasoning = true
+  let forceThread = false
   let activityEl = $state<HTMLDivElement>()
   let threadEl = $state<HTMLDivElement>()
   let reasoningEl = $state<HTMLPreElement>()
@@ -52,17 +59,41 @@
     void tick().then(() => composer?.focus())
   })
 
+  function atBottom(el: HTMLElement | undefined): boolean {
+    if (!el) return true
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 32
+  }
+
+  // Before the new events, turns or reasoning enter the DOM, record whether
+  // each pane is following the bottom. After the update, scroll only those.
+  // A pane the scientist scrolled up is left exactly where it is.
+  $effect.pre(() => {
+    void events.length
+    void reasoning.length
+    void output.length
+    void turns.length
+    void showThinking
+    followActivity = atBottom(activityEl)
+    followThread = forceThread || atBottom(threadEl)
+    followReasoning = atBottom(reasoningEl)
+    forceThread = false
+  })
+
   $effect(() => {
     void events.length
     void reasoning.length
     void output.length
     void turns.length
-    if (!stick) return
-    void tick().then(() => {
-      if (activityEl) activityEl.scrollTop = activityEl.scrollHeight
-      if (threadEl) threadEl.scrollTop = threadEl.scrollHeight
-      if (reasoningEl) reasoningEl.scrollTop = reasoningEl.scrollHeight
-    })
+    void showThinking
+    if (followActivity && activityEl) {
+      activityEl.scrollTop = activityEl.scrollHeight
+    }
+    if (followThread && threadEl) {
+      threadEl.scrollTop = threadEl.scrollHeight
+    }
+    if (followReasoning && reasoningEl) {
+      reasoningEl.scrollTop = reasoningEl.scrollHeight
+    }
   })
 
   function close(): void {
@@ -73,16 +104,10 @@
     if (event.key === 'Escape' && open) close()
   }
 
-  function onActivityScroll(): void {
-    if (!activityEl) return
-    stick =
-      activityEl.scrollHeight - activityEl.scrollTop - activityEl.clientHeight < 32
-  }
-
   async function send(): Promise<void> {
     const text = message.trim()
     if (!text || running || sending || !hasSession) return
-    stick = true
+    forceThread = true
     try {
       await onsend(text)
       message = ''
@@ -331,7 +356,7 @@
             </div>
           {/if}
 
-          <div class="log" bind:this={activityEl} onscroll={onActivityScroll}>
+          <div class="log" bind:this={activityEl}>
             {#if events.length === 0 && !running}
               <p class="hint">No activity yet.</p>
             {/if}
