@@ -36,6 +36,19 @@ pub fn read_stage_file(chapter_path: String, stage: String) -> AppResult<StageFi
     fs_guard::read_stage_file(Path::new(&chapter_path), &stage)
 }
 
+/// Appends one unsigned `[web edit]` block for a direct write the shared
+/// OpenCode pane made to a prose stage file.
+#[tauri::command]
+pub fn audit_web_edit(
+    chapter_path: String,
+    stage: String,
+    session: String,
+    before: String,
+    after: String,
+) -> AppResult<crate::web_edit_audit::WebEditAudit> {
+    crate::web_edit_audit::audit_web_edit(Path::new(&chapter_path), &stage, &session, &before, &after)
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveOutcome {

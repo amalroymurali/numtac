@@ -298,6 +298,25 @@ mod tests {
     }
 
     #[test]
+    fn the_command_appends_exactly_one_block() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path());
+
+        let out = crate::commands::audit_web_edit(
+            chapter.display().to_string(),
+            "draft".to_string(),
+            "ses_abc".to_string(),
+            "a\n".to_string(),
+            "b\n".to_string(),
+        )
+        .unwrap();
+        let log = std::fs::read_to_string(chapter.join("decisions.qmd")).unwrap();
+        assert_eq!(log.matches("[web edit]").count(), 1);
+        assert!(log.contains(out.block.trim()));
+        assert_eq!(out.fingerprint, crate::fs_guard::fingerprint(log.as_bytes()));
+    }
+
+    #[test]
     fn audit_refuses_a_chapter_that_breaks_the_schema() {
         let tmp = tempfile::tempdir().unwrap();
         let chapter = tmp.path().join("chapter-01");

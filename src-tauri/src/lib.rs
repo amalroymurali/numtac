@@ -46,6 +46,7 @@ pub fn run() {
             commands::open_study,
             commands::save_stage_file,
             commands::read_stage_file,
+            commands::audit_web_edit,
             commands::start_preview_server,
             commands::stop_preview_server,
             commands::list_plots,

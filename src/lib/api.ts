@@ -115,6 +115,32 @@ export async function readStageFile(
   return invoke<StageFile>('read_stage_file', { chapterPath, stage })
 }
 
+/** The audit block appended for one direct pane write. */
+export interface WebEditAudit {
+  block: string
+  fingerprint: string
+}
+
+/**
+ * Appends one unsigned `[web edit]` block for a direct write the shared pane
+ * made to a prose stage file. The edit is traceable, but it is not a decision.
+ */
+export async function auditWebEdit(
+  chapterPath: string,
+  stage: string,
+  session: string,
+  before: string,
+  after: string,
+): Promise<WebEditAudit> {
+  return invoke<WebEditAudit>('audit_web_edit', {
+    chapterPath,
+    stage,
+    session,
+    before,
+    after,
+  })
+}
+
 /** Starts the loopback plot server for a study root. Idempotent per root. */
 export async function startPreviewServer(root: string): Promise<PreviewInfo> {
   return invoke<PreviewInfo>('start_preview_server', { root })
