@@ -13,7 +13,10 @@
 //!   * it applies a session permission profile: the default `read` profile
 //!     forces the `plan` agent and denies the built-in edit, shell and browser
 //!     tools; the `stage-write` profile forces the `build` agent and allows
-//!     edits only to the five prose stage files. The global `shell` MCP server
+//!     edits to the five prose stage files, `dashboard.html` and anything inside
+//!     `code/`, `data/` and `plots/` — never `decisions.qmd` (append-only) or
+//!     `instruct.qmd`, and never a new file at the chapter root, which would
+//!     break the closed schema. The global `shell` MCP server
 //!     is deliberately allowed in **both** profiles as an audited escape hatch
 //!     for cluster inspection and for a ScratchPad session that must run a
 //!     command; every call is logged under `~/.local/state/oc-shell/`. It is a
@@ -832,6 +835,19 @@ fn stage_write_permissions() -> Value {
         rules.push(json!({ "action": "edit", "resource": file, "effect": "allow" }));
         rules.push(json!({ "action": "write", "resource": file, "effect": "allow" }));
     }
+    // The agent also owns the chapter's own working files: the dashboard and
+    // everything inside the three free-form folders. A new file at the chapter
+    // root would break the closed schema, so the root itself stays closed.
+    for glob in ["dashboard.html", "code/**", "data/**", "plots/**"] {
+        rules.push(json!({ "action": "edit", "resource": glob, "effect": "allow" }));
+        rules.push(json!({ "action": "write", "resource": glob, "effect": "allow" }));
+    }
+    // Last match wins: the audit log and the instruction source stay closed even
+    // if a glob above ever grows to cover them.
+    for file in ["decisions.qmd", "instruct.qmd"] {
+        rules.push(json!({ "action": "edit", "resource": file, "effect": "deny" }));
+        rules.push(json!({ "action": "write", "resource": file, "effect": "deny" }));
+    }
     Value::Array(rules)
 }
 
@@ -1041,11 +1057,28 @@ mod tests {
             .filter(|rule| rule["effect"] == "allow")
             .filter_map(|rule| rule["resource"].as_str())
             .collect();
-        for file in ["scratchpad.qmd", "results.qmd", "draft.qmd", "publish.qmd", "present.qmd"] {
+        for file in [
+            "scratchpad.qmd",
+            "results.qmd",
+            "draft.qmd",
+            "publish.qmd",
+            "present.qmd",
+            "dashboard.html",
+            "code/**",
+            "data/**",
+            "plots/**",
+        ] {
             assert!(allows.contains(&file), "{file} is not writable");
         }
         assert!(!allows.contains(&"instruct.qmd"));
         assert!(!allows.contains(&"decisions.qmd"));
+        // The audit log and the instruction source stay closed, and the deny
+        // comes last so no glob above can re-open them.
+        for file in ["decisions.qmd", "instruct.qmd"] {
+            assert!(rules.iter().any(|rule| {
+                rule["action"] == "edit" && rule["resource"] == file && rule["effect"] == "deny"
+            }));
+        }
         // The audited `shell` MCP server stays available so a ScratchPad session
         // can run commands; the built-in shell tools stay denied.
         assert!(!rules.iter().any(|rule| {

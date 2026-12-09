@@ -204,8 +204,10 @@ ruleset.
   control, not the profile.
 - **`stage-write` profile** — `build` agent, `edit`/`write` allowed only for
   `scratchpad.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` and
-  `present.qmd`; `instruct.qmd`, `decisions.qmd`, new chapter-root files,
-  shell, terminal, subagent and browser denied.
+  `present.qmd`, plus `dashboard.html` and everything inside `code/`, `data/`
+  and `plots/`; `instruct.qmd`, `decisions.qmd`, new chapter-root files, shell,
+  terminal, subagent and browser denied. A new file at the chapter root is
+  refused because it would break the closed schema.
 
 The proxy keeps a session-to-profile map, so a web UI agent switch or session
 patch cannot escape the profile. It also blocks the experimental file writer
