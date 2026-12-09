@@ -142,6 +142,9 @@ chapter, discussing a restructure, or editing several lines with tools.
 - The pane can write ScratchPad, Results, Draft, Publish and Present. It cannot
   write `decisions.qmd`, create a new chapter-root file, or write outside the
   chapter.
+- Instructions is read-only for now: the pane can read `instruct.qmd`, and
+  **Add to Instructions** can apply a reply to the buffer, but the session
+  cannot write the file.
 
 ### Session and write model
 
@@ -153,9 +156,11 @@ chapter, discussing a restructure, or editing several lines with tools.
 - **Writes:** the OpenCode pane may write the prose stage files — ScratchPad,
   Results, Draft, Publish and Present. Today ScratchPad's web UI is read-only
   and the **Add to ScratchPad** button applies a reply to the buffer; the
-  shared pane makes direct writes available for all five. Whether Instructions
-  is editable from the pane is an open question (the earlier plan kept it
-  read-only plus **Add to Instructions**).
+  shared pane makes direct writes available for all five.
+- **Instructions is read-only for now.** The pane can read `instruct.qmd`, and
+  the reply can still be applied with **Add to Instructions**, but the session
+  cannot write the file. This keeps the instruction source under the
+  scientist's control while the other prose stages are being proven.
 - **Never:** `decisions.qmd`, the three chapter folders, new files in the
   chapter root, or anything outside the chapter. The app's chapter schema is
   closed; an agent-created backup such as `draft.qmd.bak-…` blocks the whole
@@ -194,8 +199,9 @@ remaining the only signed/append-only surface.
   pane is available. The shell decides whether to show it based on the active
   stage (not on Decisions).
 - For write-capable sessions, add a permission profile scoped to the chapter:
-  allow edit/write on the five prose files, deny `decisions.qmd`, deny new
-  chapter-root files, deny paths outside the chapter.
+  allow edit/write on ScratchPad, Results, Draft, Publish and Present; keep
+  `instruct.qmd` read-only; deny `decisions.qmd`, deny new chapter-root files,
+  deny paths outside the chapter.
 - Add a watcher for the prose stage files and a reload/conflict banner.
 - Keep the existing **Add to <stage>** actions as a fallback when the web UI
   cannot write or when the scientist prefers to review first.
@@ -207,7 +213,10 @@ remaining the only signed/append-only surface.
 - Collapsing and expanding preserves the session and the scroll position.
 - The pane is absent on Decisions.
 - The pane can write ScratchPad, Results, Draft, Publish and Present; it cannot
-  write `decisions.qmd` or create a new chapter-root file.
+  write `instruct.qmd`, write `decisions.qmd`, or create a new chapter-root
+  file.
+- **Add to Instructions** still applies a reply to the editor buffer even
+  though the session itself is read-only.
 - A clean buffer reloads after an external edit; a dirty buffer shows the
   conflict banner.
 - The shared split resizes and resets; the width survives stage switches.
@@ -218,8 +227,8 @@ remaining the only signed/append-only surface.
   because the working directory and context are chapter-scoped.
 - Should the app send a context message on stage switch, or rely on the pane
   header and the agent reading the files?
-- Instructions: read-only plus **Add to Instructions**, or fully writable like
-  the other prose stages?
+- Instructions is read-only for v2; revisiting write access is a later
+  decision, not part of this release.
 - Direct edits and the audit model: audited writes versus signed writes.
 - The web UI is a full application; embedding it must not break the app's
   keyboard shortcuts or focus handling.
