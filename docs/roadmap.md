@@ -99,85 +99,120 @@ OpenCode server is not available. Cursor insertions have no character cap.
 - If the popover must follow the cursor while the editor scrolls, decide
   whether it is anchored to the document position or the viewport.
 
-## v2 — OpenCode web UI beside Instructions (planned, candidate)
+## v2 — Shared OpenCode web UI pane (planned, candidate)
 
 **Status:** planned candidate, not implemented.
-**Idea:** give the Instructions panel the same split the ScratchPad already has:
-`instruct.qmd` on the left and the OpenCode web UI on the right, so the agent
-can see the instruction file while the scientist works on it.
+**Idea:** one OpenCode web UI, mounted once at the shell level as a collapsible
+right pane, shared by every prose stage. The stage editor fills the left side;
+the web UI is the same session when switching from Draft to ScratchPad to
+Results, Publish or Present. It is **not** a new web UI or a new session per
+panel.
+
+The Decisions panel is deliberately different: it keeps its own console and
+signed decision log, and the shared pane does not appear there.
 
 This is complementary to the Agent-at-cursor window. The popover is for a
-quick, local insertion; the split is for full agent work — reading the chapter,
-discussing a restructure, or editing several lines with tools.
+quick, local insertion; the shared pane is for full agent work — reading the
+chapter, discussing a restructure, or editing several lines with tools.
 
 ### UX
 
-- Split the Instructions stage like the ScratchPad: resizable editor on the
-  left, embedded OpenCode web UI on the right, with the same drag handle and
-  reset behaviour.
-- The web UI session runs at the chapter directory, so `instruct.qmd` and the
-  other chapter documents are visible to the agent. The chat title names the
-  study and chapter.
-- Header actions, mirroring the ScratchPad: **New chat**, **Add to
-  Instructions** (apply the newest reply to the editor buffer, unsaved), and
-  optionally **Make decision**.
-- Keep the Agent-at-cursor popover on the editor toolbar. The split does not
-  replace it.
+- A single right-hand OpenCode pane, collapsible with a toggle in the top bar
+  or a thin rail. When collapsed, the stage editor takes the full width; the
+  iframe stays mounted so the session and scroll position survive.
+- The pane is present on Instructions, ScratchPad, Results, Draft, Publish and
+  Present. Switching stages does not create a new session; the same web UI and
+  the same OpenCode session remain.
+- The pane header names the active stage and the chapter, and shows the
+  session id. A **New chat** action is available when the scientist wants a
+  fresh session.
+- The stage editor and the pane share one resizable split; the width and the
+  collapsed state are remembered across stages.
+- The Agent-at-cursor popover stays on the editor toolbar. The shared pane does
+  not replace it.
 
-### Two permission levels
+### Session and write model
 
-1. **v2 baseline — read-only chat plus Add to Instructions.**
-   Reuse the ScratchPad's `opencodeChatUrl` / `plan` session. The agent can read
-   `instruct.qmd` and the chapter, but cannot write files. The scientist reviews
-   the reply and presses **Add to Instructions** to put it into the buffer.
-   This keeps the signed-decision and audit model intact and avoids two writers
-   fighting over the same file.
+- **One session per chapter**, reused across all prose stages. Switching
+  chapters may start a new session; switching stages must not.
+- The session runs at the chapter directory, so the agent can read every
+  chapter file. The active stage is visible in the pane header; the app may
+  send a short context message when the stage changes (open question below).
+- **Writes:** the OpenCode pane may write the prose stage files — ScratchPad,
+  Results, Draft, Publish and Present. Today ScratchPad's web UI is read-only
+  and the **Add to ScratchPad** button applies a reply to the buffer; the
+  shared pane makes direct writes available for all five. Whether Instructions
+  is editable from the pane is an open question (the earlier plan kept it
+  read-only plus **Add to Instructions**).
+- **Never:** `decisions.qmd`, the three chapter folders, new files in the
+  chapter root, or anything outside the chapter. The app's chapter schema is
+  closed; an agent-created backup such as `draft.qmd.bak-…` blocks the whole
+  chapter, as chapter03 just demonstrated.
+- **Two writers:** the app's CodeMirror buffer and the web UI's file edits. A
+  file watcher must reload a clean buffer; a dirty buffer must show a conflict
+  banner and a reload/discard choice instead of silently overwriting.
+- **Dirty buffer before sending:** the web UI sees the file on disk, not the
+  app's unsaved buffer. Saving first (or warning the scientist) is part of the
+  contract.
 
-2. **Later — edit-capable session scoped to the chapter.**
-   The OpenCode web UI may edit `instruct.qmd` directly. This needs:
-   - an agent/permission profile that can write `instruct.qmd` but not
-     `decisions.qmd`, the other stage files, or anything outside the chapter;
-   - file watching and a reload/merge path, because the app's CodeMirror buffer
-     and the web UI's file edits are two writers;
-   - a signed audit entry for the edit, or a rule that direct edits are only
-     allowed when the buffer is clean and the change is logged afterwards;
-   - a clear dirty-buffer rule: the web UI sees the file on disk, not the
-     app's unsaved buffer, so the split must either save first or show a
-     "save to sync" warning.
+### Audit
+
+Direct web UI edits bypass the app's signed-decision path. Decide one of:
+
+1. **Audited writes** — after a stage file changes, append an
+   `### Agent … [web edit]` block with the file, a diff summary and the
+   session id. The edit is not a signed decision, but it is traceable.
+2. **Signed writes** — the pane's agent proposes the edit and the app applies it
+   through a signed decision. Safer, but slower and less “web UI”.
+
+The recommendation is audited writes for the prose stages, with Decisions
+remaining the only signed/append-only surface.
 
 ### Backend / frontend
 
-- Reuse `opencodeChatUrl` and the ScratchPad's session title and iframe
-  plumbing; add an Instruct-specific title and, for the edit-capable level, a
-  dedicated permission profile.
-- Add an `instructRatio` to the UI split state, or generalise the existing
-  `scratchRatio` helper.
-- The **Add to Instructions** action uses the same `handle.insert` path as the
-  ScratchPad's **Add to ScratchPad**, with the same undo and dirty-buffer
-  behaviour.
-- If direct editing is allowed later, add a watcher for `instruct.qmd` and a
-  conflict banner when the buffer is dirty.
+- Mount a single `OpenCodePane` at the shell level, not inside each stage.
+  Each stage reserves a right column when the pane is open; the iframe is not
+  destroyed when switching stages or collapsing.
+- Reuse `opencodeChatUrl` for the session, but create it once per chapter and
+  keep it alive. The ScratchPad's per-stage iframe and session title are
+  replaced by the shared pane.
+- Add a shared `opencodeRatio` and `opencodeCollapsed` to the UI state,
+  replacing the ScratchPad-only `scratchRatio`.
+- The stage components no longer own the web UI; they only declare that the
+  pane is available. The shell decides whether to show it based on the active
+  stage (not on Decisions).
+- For write-capable sessions, add a permission profile scoped to the chapter:
+  allow edit/write on the five prose files, deny `decisions.qmd`, deny new
+  chapter-root files, deny paths outside the chapter.
+- Add a watcher for the prose stage files and a reload/conflict banner.
+- Keep the existing **Add to <stage>** actions as a fallback when the web UI
+  cannot write or when the scientist prefers to review first.
 
 ### Tests / QA
 
-- Split mounts, resizes and resets; the session starts at the chapter
-  directory.
-- **Add to Instructions** inserts the newest reply into the buffer, marks the
-  document dirty, and one undo removes it.
-- A read-only session cannot write `instruct.qmd`.
-- Later: an external edit reloads a clean buffer, and a dirty buffer shows the
-  conflict warning instead of silently overwriting.
+- The pane mounts once; switching Draft → ScratchPad → Results does not
+  recreate the iframe or change the session id.
+- Collapsing and expanding preserves the session and the scroll position.
+- The pane is absent on Decisions.
+- The pane can write ScratchPad, Results, Draft, Publish and Present; it cannot
+  write `decisions.qmd` or create a new chapter-root file.
+- A clean buffer reloads after an external edit; a dirty buffer shows the
+  conflict banner.
+- The shared split resizes and resets; the width survives stage switches.
 
 ### Risks / open questions
 
-- Two writers: the app buffer and the OpenCode web UI. Start read-only.
-- The web UI sees saved files, not the unsaved editor buffer.
-- Direct agent edits bypass the app's signed-decision path; decide whether that
-  is acceptable for `instruct.qmd` or require an audit entry.
-- Screen space: the Instructions editor already shares the panel with the
-  outline; the split needs a minimum width and a collapse control.
-- The OpenCode web UI is a full application; embedding it must not break the
-  app's keyboard shortcuts or focus handling.
+- One session per chapter versus one per study. The proposal is per chapter,
+  because the working directory and context are chapter-scoped.
+- Should the app send a context message on stage switch, or rely on the pane
+  header and the agent reading the files?
+- Instructions: read-only plus **Add to Instructions**, or fully writable like
+  the other prose stages?
+- Direct edits and the audit model: audited writes versus signed writes.
+- The web UI is a full application; embedding it must not break the app's
+  keyboard shortcuts or focus handling.
+- A collapsed iframe still consumes memory; decide whether to keep it mounted
+  (session continuity) or unload it after a long idle period.
 
 ## v3 — True streaming insertion into the buffer (reserved)
 
