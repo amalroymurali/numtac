@@ -324,25 +324,40 @@ tests and a future native surface.
 
 ## `opencode_chat_url`
 
-Opens (or creates) the OpenCode chat shown in the ScratchPad split.
+Opens (or creates) the OpenCode chat shown in the shared OpenCode pane.
 
 ```ts
-opencodeChatUrl(title, directory?, fresh?): Promise<OpenCodeChat>
+opencodeChatUrl(title, directory?, fresh?, profile?): Promise<OpenCodeChat>
 ```
 
-`OpenCodeChat`: `{ url, sessionId, title }`. `url` is the proxy URL that opens
-the session directly in the embedded web UI. The backend starts the loopback
-proxy on first use, seeds `opencode.global.dat:server` in the proxied HTML, and
-forces the `plan` agent with a session permission ruleset that denies `edit`,
-`write`, `shell`, `bash`, `execute`, `terminal`, `task`, `subagent` and
-`browser`. The global `shell` MCP server (`shell_run`) is deliberately not
-denied: it is the audited escape hatch for cluster inspection, and every call
-is logged under `~/.local/state/oc-shell/` with capped returned text. A new
-session is scoped to `directory` (the study root) so the agent can read the
-chapter with ordinary relative paths. With `fresh: true` it always creates a
-new session; otherwise it reuses the session whose title matches exactly.
+`profile` is `'read'` (default) or `'stage-write'`. `OpenCodeChat`:
+`{ url, sessionId, title }`. `url` is the proxy URL that opens the session
+directly in the embedded web UI. The backend starts the loopback proxy on first
+use, seeds `opencode.global.dat:server` in the proxied HTML, and records the
+session's profile so the proxy can rewrite later agent switches and session
+patches.
 
-Errors: `opencodeWeb` (service discovery, proxy bind, session creation).
+- `read` uses the `plan` agent and a ruleset that denies `edit`, `write`,
+  `shell`, `bash`, `execute`, `terminal`, `task`, `subagent` and `browser`. The
+  global `shell` MCP server (`shell_run`) is deliberately not denied: it is the
+  audited escape hatch for cluster inspection, and every call is logged under
+  `~/.local/state/oc-shell/` with capped returned text.
+- `stage-write` uses the `build` agent and a ruleset that allows `edit` and
+  `write` only for `scratchpad.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd`
+  and `present.qmd`. Everything else is denied: `instruct.qmd`,
+  `decisions.qmd`, new chapter-root files, shell, terminal, subagent and
+  browser. The experimental file writer and persistent terminal endpoints stay
+  blocked for both profiles, and permission replies are always rewritten to
+  `reject`.
+
+The shared pane passes the chapter directory as `directory`, so the agent reads
+the chapter with ordinary relative paths. With `fresh: true` it always creates
+a new session; otherwise it reuses the session whose title matches exactly. The
+pane title is `Studio · <study> · <chapter>`; the earlier `ScratchPad · …` title
+is no longer used.
+
+Errors: `opencodeWeb` (service discovery, proxy bind, session creation),
+`badProfile` (unknown profile).
 
 ## `opencode_last_reply`
 

@@ -386,12 +386,19 @@ pub async fn opencode_chat_url(
     title: String,
     directory: Option<String>,
     fresh: Option<bool>,
+    profile: Option<String>,
 ) -> AppResult<ChatSession> {
+    let profile = profile
+        .as_deref()
+        .map(opencode_web::ChatProfile::parse)
+        .transpose()?
+        .unwrap_or(opencode_web::ChatProfile::ReadOnly);
     opencode_web::chat_session(
         &state,
         &title,
         directory.as_deref(),
         fresh.unwrap_or(false),
+        profile,
     )
     .await
 }

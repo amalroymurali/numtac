@@ -520,17 +520,26 @@ export interface OpenCodeReply {
   text: string
 }
 
+export type OpenCodeProfile = 'read' | 'stage-write'
+
 /**
- * Opens the read-only OpenCode web chat whose title matches, or creates it.
- * `directory` scopes a new chat to the study root; `fresh` starts a new
- * conversation instead of reusing the matching one.
+ * Opens the OpenCode web chat whose title matches, or creates it.
+ * `directory` scopes a new chat to a chapter; `fresh` starts a new
+ * conversation instead of reusing the matching one. `stage-write` allows the
+ * five prose stage files and keeps Instructions and Decisions read-only.
  */
 export async function opencodeChatUrl(
   title: string,
   directory?: string,
   fresh = false,
+  profile: OpenCodeProfile = 'read',
 ): Promise<OpenCodeChat> {
-  return invoke<OpenCodeChat>('opencode_chat_url', { title, directory, fresh })
+  return invoke<OpenCodeChat>('opencode_chat_url', {
+    title,
+    directory,
+    fresh,
+    profile,
+  })
 }
 
 /** Newest assistant reply in a chat, for promotion into the ScratchPad. */

@@ -44,3 +44,11 @@ export function isStage(value: string): value is Stage {
 export function isTextStage(value: Stage): value is TextStage {
   return (TEXT_STAGES as readonly string[]).includes(value)
 }
+
+/**
+ * The stages that share the OpenCode pane. Decisions is deliberately absent:
+ * it keeps its own console and signed log.
+ */
+export function isProseStage(value: Stage): value is TextStage {
+  return isTextStage(value) && value !== 'decisions'
+}

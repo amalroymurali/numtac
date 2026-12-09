@@ -185,9 +185,29 @@ records the session id in the log. Later turns pass `--session <id>`, so the
 conversation survives a restart; `chat_history` rebuilds the transcript from
 `### Chat …` blocks in `decisions.qmd`.
 
-Only `opencode` is accepted for chat (`readOnlyChat` otherwise). The build
-agent remains the only path that can write, and it is only reachable from the
-Decisions panel.
+Only `opencode` is accepted for chat (`readOnlyChat` otherwise). The native chat
+bridge cannot write. The shared OpenCode pane uses a separate proxy profile,
+described next.
+
+### The shared pane proxy
+
+The embedded web UI talks to the same `opencode service` through a loopback
+proxy, not through the native bridge. It is not a `--auto` child and not a
+sandbox: it is the real OpenCode server, constrained by a session permission
+ruleset.
+
+- **`read` profile** — `plan` agent, all edit/write/shell/browser tools denied;
+  `shell_run` is allowed and audited by the MCP server.
+- **`stage-write` profile** — `build` agent, `edit`/`write` allowed only for
+  `scratchpad.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` and
+  `present.qmd`; `instruct.qmd`, `decisions.qmd`, new chapter-root files,
+  shell, terminal, subagent and browser denied.
+
+The proxy keeps a session-to-profile map, so a web UI agent switch or session
+patch cannot escape the profile. It also blocks the experimental file writer
+and persistent terminal endpoints and forces permission replies to `reject`.
+Direct writes bypass the signed-decision path and are **not yet audited**;
+Decisions remains the only signed, append-only surface.
 
 ## Non-interactive tool use needs `--auto`
 

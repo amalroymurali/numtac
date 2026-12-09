@@ -10,16 +10,18 @@
 //!     `opencode.global.dat:server` with the proxy URL and the service password;
 //!   * it forwards every request (assets, JSON API, SSE event stream) to the
 //!     shared `opencode service` with that password;
-//!   * it forces every chat onto the `plan` agent with session permissions
-//!     that deny the built-in edit, shell and browser tools, so the ScratchPad
-//!     chat can read and discuss but cannot write the chapter through a
-//!     built-in tool. The global `shell` MCP server is deliberately allowed as
-//!     an audited escape hatch for cluster inspection; every call is logged
-//!     under `~/.local/state/oc-shell/`.
+//!   * it applies a session permission profile: the default `read` profile
+//!     forces the `plan` agent and denies the built-in edit, shell and browser
+//!     tools; the `stage-write` profile forces the `build` agent and allows
+//!     edits only to the five prose stage files. The global `shell` MCP server
+//!     is deliberately allowed in the read profile as an audited escape hatch
+//!     for cluster inspection; every call is logged under
+//!     `~/.local/state/oc-shell/`.
 //!
 //! The SPA therefore talks to the proxy as if it were its own server, and the
 //! proxy talks to the real service. No third-party cookie is involved.
 
+use std::collections::HashMap;
 use std::process::Command;
 use std::sync::Arc;
 
@@ -41,12 +43,51 @@ pub struct OpenCodeWebState {
     proxy: tokio::sync::Mutex<Option<ProxyHandle>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatProfile {
+    /// Read and discuss; no edits, shell or terminal.
+    ReadOnly,
+    /// Edit the five prose stage files; Instructions and Decisions stay
+    /// read-only, and no new chapter-root files may be created.
+    StageWrite,
+}
+
+impl ChatProfile {
+    pub fn parse(value: &str) -> AppResult<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "" | "read" | "read-only" | "readonly" => Ok(Self::ReadOnly),
+            "stage-write" | "stage_write" | "write" => Ok(Self::StageWrite),
+            other => Err(AppError::new(
+                "badProfile",
+                format!("unknown OpenCode chat profile: {other}"),
+            )),
+        }
+    }
+
+    fn agent(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "plan",
+            Self::StageWrite => "build",
+        }
+    }
+
+    fn permissions(self) -> Value {
+        match self {
+            Self::ReadOnly => read_only_permissions(),
+            Self::StageWrite => stage_write_permissions(),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct ProxyHandle {
     /// Proxy origin with a trailing slash, e.g. `http://127.0.0.1:51234/`.
     url: String,
     upstream: String,
     password: String,
+    /// Which permission profile each session belongs to. The proxy uses this
+    /// when the web UI switches agents or patches a session.
+    profiles: Arc<tokio::sync::Mutex<HashMap<String, ChatProfile>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -70,6 +111,7 @@ struct ProxyState {
     password: String,
     origin: String,
     client: reqwest::Client,
+    profiles: Arc<tokio::sync::Mutex<HashMap<String, ChatProfile>>>,
 }
 
 /// Starts the proxy if needed and returns its handle.
@@ -84,17 +126,19 @@ async fn ensure(state: &OpenCodeWebState) -> AppResult<ProxyHandle> {
     Ok(handle)
 }
 
-/// Finds (or creates) the read-only chat session for a ScratchPad title and
-/// returns the URL that opens it inside the embedded web UI.
+/// Finds (or creates) the chat session for a title and returns the URL that
+/// opens it inside the embedded web UI. `profile` decides whether the session
+/// is read-only or may edit the prose stage files.
 pub async fn chat_session(
     state: &OpenCodeWebState,
     title: &str,
     directory: Option<&str>,
     fresh: bool,
+    profile: ChatProfile,
 ) -> AppResult<ChatSession> {
     let handle = ensure(state).await?;
     let title = title.trim();
-    let title = if title.is_empty() { "ScratchPad" } else { title };
+    let title = if title.is_empty() { "OpenCode" } else { title };
     let client = reqwest::Client::new();
 
     let existing = if fresh {
@@ -104,8 +148,13 @@ pub async fn chat_session(
     };
     let session_id = match existing {
         Some(id) => id,
-        None => create_session(&client, &handle, title, directory).await?,
+        None => create_session(&client, &handle, title, directory, profile).await?,
     };
+    handle
+        .profiles
+        .lock()
+        .await
+        .insert(session_id.clone(), profile);
 
     Ok(ChatSession {
         url: session_url(&handle.url, &session_id),
@@ -215,15 +264,16 @@ async fn create_session(
     handle: &ProxyHandle,
     title: &str,
     directory: Option<&str>,
+    profile: ChatProfile,
 ) -> AppResult<String> {
     let mut body = json!({
         "title": title,
-        "agent": "plan",
-        "permissions": read_only_permissions(),
+        "agent": profile.agent(),
+        "permissions": profile.permissions(),
     });
     if let Some(directory) = directory.map(str::trim).filter(|value| !value.is_empty()) {
-        // Scope the chat to the study root, so the plan agent can read the
-        // chapter with ordinary relative paths.
+        // Scope the chat to the chapter directory, so the agent can read every
+        // chapter file with ordinary relative paths.
         body["location"] = json!({ "directory": directory });
     }
 
@@ -265,11 +315,13 @@ async fn start(upstream: String, password: String) -> AppResult<ProxyHandle> {
         .build()
         .map_err(|err| AppError::new("opencodeWeb", format!("cannot build the proxy client: {err}")))?;
 
+    let profiles = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
     let state = Arc::new(ProxyState {
         upstream: upstream.clone(),
         password: password.clone(),
         origin: origin.clone(),
         client,
+        profiles: profiles.clone(),
     });
     let app = Router::new().fallback(proxy).with_state(state);
 
@@ -283,6 +335,7 @@ async fn start(upstream: String, password: String) -> AppResult<ProxyHandle> {
         url: format!("{origin}/"),
         upstream,
         password,
+        profiles,
     })
 }
 
@@ -520,8 +573,8 @@ async fn proxy(State(state): State<Arc<ProxyState>>, req: Request<Body>) -> Resp
     }
 }
 
-/// Applies the read-only guard to the requests that can change a session or a
-/// file. Everything else is forwarded unchanged.
+/// Applies the session profile guard to the requests that can change a session
+/// or a file. Everything else is forwarded unchanged.
 async fn enforce(
     state: &ProxyState,
     method: &Method,
@@ -533,33 +586,40 @@ async fn enforce(
     if *method == Method::POST && path == "/api/experimental/fs/write" {
         return Some(error_response(
             StatusCode::FORBIDDEN,
-            "the ScratchPad chat is read-only and cannot write files",
+            "the OpenCode chat cannot use the experimental file writer",
         ));
     }
     if path.contains("/terminal") || path.starts_with("/api/experimental/persistent-pty") {
         return Some(error_response(
             StatusCode::FORBIDDEN,
-            "the ScratchPad chat cannot open a terminal",
+            "the OpenCode chat cannot open a terminal",
         ));
     }
 
     if parts.len() >= 4 && parts[0] == "api" && parts[1] == "session" {
         let session_id = parts[2];
+        let profile = state
+            .profiles
+            .lock()
+            .await
+            .get(session_id)
+            .copied()
+            .unwrap_or(ChatProfile::ReadOnly);
         match parts.get(3).copied() {
             Some("shell") | Some("terminal") if parts.len() == 4 => {
                 return Some(error_response(
                     StatusCode::FORBIDDEN,
-                    "the ScratchPad chat cannot run shell commands",
+                    "the OpenCode chat cannot run shell commands",
                 ));
             }
             Some("revert") => {
                 return Some(error_response(
                     StatusCode::FORBIDDEN,
-                    "the ScratchPad chat cannot revert files",
+                    "the OpenCode chat cannot revert files",
                 ));
             }
             Some("prompt") if parts.len() == 4 && *method == Method::POST => {
-                if let Err(message) = constrain_session(state, session_id).await {
+                if let Err(message) = constrain_session(state, session_id, profile).await {
                     return Some(error_response(StatusCode::BAD_GATEWAY, &message));
                 }
             }
@@ -582,7 +642,14 @@ async fn enforce(
         && parts[1] == "session"
         && parts[3] == "agent"
     {
-        if let Some(next) = rewrite_agent_switch(body) {
+        let profile = state
+            .profiles
+            .lock()
+            .await
+            .get(parts[2])
+            .copied()
+            .unwrap_or(ChatProfile::ReadOnly);
+        if let Some(next) = rewrite_agent_switch(body, profile) {
             *body = next;
         }
     } else if *method == Method::PATCH
@@ -590,7 +657,14 @@ async fn enforce(
         && parts[0] == "api"
         && parts[1] == "session"
     {
-        if let Some(next) = rewrite_session_patch(body) {
+        let profile = state
+            .profiles
+            .lock()
+            .await
+            .get(parts[2])
+            .copied()
+            .unwrap_or(ChatProfile::ReadOnly);
+        if let Some(next) = rewrite_session_patch(body, profile) {
             *body = next;
         }
     }
@@ -598,10 +672,14 @@ async fn enforce(
     None
 }
 
-/// Makes sure an existing session is on the Plan agent with the read-only
-/// ruleset before it accepts a prompt. This closes the gap left by sessions
-/// created outside the embedded UI.
-async fn constrain_session(state: &ProxyState, session_id: &str) -> Result<(), String> {
+/// Makes sure an existing session is on the agent and ruleset for its profile
+/// before it accepts a prompt. This closes the gap left by sessions created
+/// outside the embedded UI.
+async fn constrain_session(
+    state: &ProxyState,
+    session_id: &str,
+    profile: ChatProfile,
+) -> Result<(), String> {
     let url = format!("{}/api/session/{session_id}", state.upstream);
     let response = state
         .client
@@ -609,48 +687,48 @@ async fn constrain_session(state: &ProxyState, session_id: &str) -> Result<(), S
         .basic_auth("opencode", Some(&state.password))
         .send()
         .await
-        .map_err(|err| format!("cannot check the ScratchPad chat: {err}"))?;
+        .map_err(|err| format!("cannot check the OpenCode chat: {err}"))?;
     if !response.status().is_success() {
         return Err(format!(
-            "cannot check the ScratchPad chat: OpenCode returned {}",
+            "cannot check the OpenCode chat: OpenCode returned {}",
             response.status()
         ));
     }
     let value: Value = response
         .json()
         .await
-        .map_err(|err| format!("cannot read the ScratchPad chat: {err}"))?;
+        .map_err(|err| format!("cannot read the OpenCode chat: {err}"))?;
     let session = value.get("data").unwrap_or(&value);
 
-    if session.get("agent").and_then(Value::as_str) != Some("plan") {
+    if session.get("agent").and_then(Value::as_str) != Some(profile.agent()) {
         let response = state
             .client
             .post(format!("{url}/agent"))
             .basic_auth("opencode", Some(&state.password))
-            .json(&json!({ "agent": "plan" }))
+            .json(&json!({ "agent": profile.agent() }))
             .send()
             .await
-            .map_err(|err| format!("cannot switch the ScratchPad chat to Plan: {err}"))?;
+            .map_err(|err| format!("cannot switch the OpenCode chat agent: {err}"))?;
         if !response.status().is_success() {
             return Err(format!(
-                "cannot switch the ScratchPad chat to Plan: OpenCode returned {}",
+                "cannot switch the OpenCode chat agent: OpenCode returned {}",
                 response.status()
             ));
         }
     }
 
-    if session.get("permissions") != Some(&read_only_permissions()) {
+    if session.get("permissions") != Some(&profile.permissions()) {
         let response = state
             .client
             .patch(&url)
             .basic_auth("opencode", Some(&state.password))
-            .json(&json!({ "permissions": read_only_permissions() }))
+            .json(&json!({ "permissions": profile.permissions() }))
             .send()
             .await
-            .map_err(|err| format!("cannot lock the ScratchPad chat: {err}"))?;
+            .map_err(|err| format!("cannot lock the OpenCode chat: {err}"))?;
         if !response.status().is_success() {
             return Err(format!(
-                "cannot lock the ScratchPad chat: OpenCode returned {}",
+                "cannot lock the OpenCode chat: OpenCode returned {}",
                 response.status()
             ));
         }
@@ -731,6 +809,31 @@ fn read_only_permissions() -> Value {
     ])
 }
 
+/// The shared OpenCode pane may edit the prose stage files. Instructions stays
+/// read-only, Decisions is never writable, and no new chapter-root files are
+/// allowed: a stray `draft.qmd.bak-…` would block the whole chapter.
+fn stage_write_permissions() -> Value {
+    let editable = ["scratchpad.qmd", "results.qmd", "draft.qmd", "publish.qmd", "present.qmd"];
+    let mut rules = vec![
+        json!({ "action": "*", "resource": "*", "effect": "allow" }),
+        json!({ "action": "edit", "resource": "*", "effect": "deny" }),
+        json!({ "action": "write", "resource": "*", "effect": "deny" }),
+        json!({ "action": "shell", "resource": "*", "effect": "deny" }),
+        json!({ "action": "bash", "resource": "*", "effect": "deny" }),
+        json!({ "action": "execute", "resource": "*", "effect": "deny" }),
+        json!({ "action": "terminal", "resource": "*", "effect": "deny" }),
+        json!({ "action": "task", "resource": "*", "effect": "deny" }),
+        json!({ "action": "subagent", "resource": "*", "effect": "deny" }),
+        json!({ "action": "browser", "resource": "*", "effect": "deny" }),
+        json!({ "action": "shell_run", "resource": "*", "effect": "deny" }),
+    ];
+    for file in editable {
+        rules.push(json!({ "action": "edit", "resource": file, "effect": "allow" }));
+        rules.push(json!({ "action": "write", "resource": file, "effect": "allow" }));
+    }
+    Value::Array(rules)
+}
+
 fn rewrite_session_create(body: &[u8]) -> Option<Vec<u8>> {
     let mut value = parse_object(body)?;
     value
@@ -742,19 +845,19 @@ fn rewrite_session_create(body: &[u8]) -> Option<Vec<u8>> {
     serde_json::to_vec(&value).ok()
 }
 
-fn rewrite_agent_switch(body: &[u8]) -> Option<Vec<u8>> {
+fn rewrite_agent_switch(body: &[u8], profile: ChatProfile) -> Option<Vec<u8>> {
     let mut value = parse_object(body)?;
     value
         .as_object_mut()?
-        .insert("agent".to_string(), json!("plan"));
+        .insert("agent".to_string(), json!(profile.agent()));
     serde_json::to_vec(&value).ok()
 }
 
-fn rewrite_session_patch(body: &[u8]) -> Option<Vec<u8>> {
+fn rewrite_session_patch(body: &[u8], profile: ChatProfile) -> Option<Vec<u8>> {
     let mut value = parse_object(body)?;
     value
         .as_object_mut()?
-        .insert("permissions".to_string(), read_only_permissions());
+        .insert("permissions".to_string(), profile.permissions());
     serde_json::to_vec(&value).ok()
 }
 
@@ -887,24 +990,97 @@ mod tests {
     }
 
     #[test]
-    fn agent_switch_is_forced_to_plan() {
+    fn agent_switch_is_forced_to_the_profile_agent() {
         let body = serde_json::to_vec(&json!({ "agent": "build" })).unwrap();
-        let value: Value =
-            serde_json::from_slice(&rewrite_agent_switch(&body).unwrap()).unwrap();
-        assert_eq!(value["agent"], "plan");
+        let read: Value =
+            serde_json::from_slice(&rewrite_agent_switch(&body, ChatProfile::ReadOnly).unwrap())
+                .unwrap();
+        assert_eq!(read["agent"], "plan");
+        let write: Value =
+            serde_json::from_slice(&rewrite_agent_switch(&body, ChatProfile::StageWrite).unwrap())
+                .unwrap();
+        assert_eq!(write["agent"], "build");
     }
 
     #[test]
-    fn session_patch_keeps_the_read_only_permissions() {
+    fn session_patch_keeps_the_profile_permissions() {
         let body = serde_json::to_vec(&json!({
             "title": "Renamed",
             "permissions": []
         }))
         .unwrap();
-        let value: Value =
-            serde_json::from_slice(&rewrite_session_patch(&body).unwrap()).unwrap();
-        assert_eq!(value["title"], "Renamed");
-        assert_eq!(value["permissions"], read_only_permissions());
+        let read: Value =
+            serde_json::from_slice(&rewrite_session_patch(&body, ChatProfile::ReadOnly).unwrap())
+                .unwrap();
+        assert_eq!(read["title"], "Renamed");
+        assert_eq!(read["permissions"], read_only_permissions());
+        let write: Value =
+            serde_json::from_slice(&rewrite_session_patch(&body, ChatProfile::StageWrite).unwrap())
+                .unwrap();
+        assert_eq!(write["permissions"], stage_write_permissions());
+    }
+
+    #[test]
+    fn profiles_parse_and_default_to_read_only() {
+        assert_eq!(ChatProfile::parse("").unwrap(), ChatProfile::ReadOnly);
+        assert_eq!(ChatProfile::parse("read").unwrap(), ChatProfile::ReadOnly);
+        assert_eq!(
+            ChatProfile::parse("stage-write").unwrap(),
+            ChatProfile::StageWrite
+        );
+        assert!(ChatProfile::parse("admin").is_err());
+    }
+
+    #[test]
+    fn stage_write_permissions_allow_only_the_prose_files() {
+        let value = stage_write_permissions();
+        let rules = value.as_array().unwrap();
+        let allows: Vec<&str> = rules
+            .iter()
+            .filter(|rule| rule["effect"] == "allow")
+            .filter_map(|rule| rule["resource"].as_str())
+            .collect();
+        for file in ["scratchpad.qmd", "results.qmd", "draft.qmd", "publish.qmd", "present.qmd"] {
+            assert!(allows.contains(&file), "{file} is not writable");
+        }
+        assert!(!allows.contains(&"instruct.qmd"));
+        assert!(!allows.contains(&"decisions.qmd"));
+        assert!(rules.iter().any(|rule| {
+            rule["action"] == "shell_run" && rule["effect"] == "deny"
+        }));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs the local OpenCode service"]
+    async fn stage_write_session_uses_the_build_agent_and_file_rules() {
+        let state = OpenCodeWebState::default();
+        let dir = std::env::temp_dir().join("numtac-opencode-profile-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let chat = chat_session(
+            &state,
+            "NumTac profile test",
+            Some(dir.to_str().unwrap()),
+            true,
+            ChatProfile::StageWrite,
+        )
+        .await
+        .unwrap();
+
+        let origin = reqwest::Url::parse(&chat.url)
+            .unwrap()
+            .origin()
+            .ascii_serialization();
+        let value: Value = reqwest::Client::new()
+            .get(format!("{origin}/api/session/{}", chat.session_id))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let session = value.get("data").unwrap_or(&value);
+        assert_eq!(session["agent"], "build");
+        assert_eq!(session["permissions"], stage_write_permissions());
     }
 
     #[test]

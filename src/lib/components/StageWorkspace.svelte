@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import type { ChapterEntry } from '../api'
+  import { activeEditor } from '../activeEditor.svelte'
   import { startColumnDrag } from '../drag'
   import { docs } from '../docs.svelte'
   import type { EditorHandle } from '../editor/handle'
@@ -16,6 +17,12 @@
   let splitEl = $state<HTMLDivElement>()
   let handle = $state<EditorHandle | null>(null)
   let activeOffset = $state(0)
+
+  $effect(() => {
+    const current = handle
+    if (current) activeEditor.set(current, stage, chapter.id)
+    return () => activeEditor.clear(current)
+  })
 
   $effect(() => {
     const target = chapter

@@ -2,7 +2,8 @@
 
 const FONT_KEY = 'numtac.fontSize'
 const SPLIT_KEY = 'numtac.splitRatio'
-const SCRATCH_KEY = 'numtac.scratchRatio'
+const OPENCODE_WIDTH_KEY = 'numtac.opencodeWidth'
+const OPENCODE_OPEN_KEY = 'numtac.opencodeOpen'
 const OUTLINE_OPEN_KEY = 'numtac.outlineOpen'
 const OUTLINE_WIDTH_KEY = 'numtac.outlineWidth'
 const SIDEBAR_KEY = 'numtac.sidebarWidth'
@@ -31,9 +32,9 @@ export const SIDEBAR_MAX = 420
 export const SPLIT_DEFAULT = 0.5
 export const SPLIT_MIN = 0.2
 export const SPLIT_MAX = 0.85
-export const SCRATCH_DEFAULT = 0.5
-export const SCRATCH_MIN = 0.25
-export const SCRATCH_MAX = 0.8
+export const OPENCODE_WIDTH_DEFAULT = 520
+export const OPENCODE_WIDTH_MIN = 320
+export const OPENCODE_WIDTH_MAX = 900
 export const OUTLINE_WIDTH_DEFAULT = 220
 export const OUTLINE_WIDTH_MIN = 140
 export const OUTLINE_WIDTH_MAX = 360
@@ -246,8 +247,10 @@ class UiStore {
   fontSize = $state(FONT_DEFAULT)
   /** Editor share of the split, 0.2 … 0.85. */
   splitRatio = $state(SPLIT_DEFAULT)
-  /** Editor share of the ScratchPad split, 0.25 … 0.8. */
-  scratchRatio = $state(SCRATCH_DEFAULT)
+  /** Shared OpenCode pane width in px. */
+  opencodeWidth = $state(OPENCODE_WIDTH_DEFAULT)
+  /** Whether the shared OpenCode pane is expanded on prose stages. */
+  opencodeOpen = $state(true)
   /** Whether the live editor shows its heading outline. */
   outlineOpen = $state(true)
   /** Outline pane width in px. */
@@ -280,7 +283,13 @@ class UiStore {
   constructor() {
     this.fontSize = read(FONT_KEY, FONT_DEFAULT, FONT_MIN, FONT_MAX)
     this.splitRatio = read(SPLIT_KEY, SPLIT_DEFAULT, SPLIT_MIN, SPLIT_MAX)
-    this.scratchRatio = read(SCRATCH_KEY, SCRATCH_DEFAULT, SCRATCH_MIN, SCRATCH_MAX)
+    this.opencodeWidth = read(
+      OPENCODE_WIDTH_KEY,
+      OPENCODE_WIDTH_DEFAULT,
+      OPENCODE_WIDTH_MIN,
+      OPENCODE_WIDTH_MAX,
+    )
+    this.opencodeOpen = readFlag(OPENCODE_OPEN_KEY, true)
     this.outlineOpen = readFlag(OUTLINE_OPEN_KEY, true)
     this.outlineWidth = read(
       OUTLINE_WIDTH_KEY,
@@ -349,13 +358,24 @@ class UiStore {
     this.setSplitRatio(SPLIT_DEFAULT)
   }
 
-  setScratchRatio(value: number): void {
-    this.scratchRatio = Math.min(SCRATCH_MAX, Math.max(SCRATCH_MIN, value))
-    write(SCRATCH_KEY, this.scratchRatio)
+  setOpencodeWidth(value: number): void {
+    this.opencodeWidth = Math.round(
+      Math.min(OPENCODE_WIDTH_MAX, Math.max(OPENCODE_WIDTH_MIN, value)),
+    )
+    write(OPENCODE_WIDTH_KEY, this.opencodeWidth)
   }
 
-  resetScratch(): void {
-    this.setScratchRatio(SCRATCH_DEFAULT)
+  resetOpencodeWidth(): void {
+    this.setOpencodeWidth(OPENCODE_WIDTH_DEFAULT)
+  }
+
+  setOpencodeOpen(value: boolean): void {
+    this.opencodeOpen = value
+    write(OPENCODE_OPEN_KEY, value)
+  }
+
+  toggleOpencode(): void {
+    this.setOpencodeOpen(!this.opencodeOpen)
   }
 
   setOutlineOpen(value: boolean): void {
@@ -497,7 +517,8 @@ class UiStore {
     this.setSidebarWidth(SIDEBAR_DEFAULT)
     this.setSidebarOpen(true)
     this.resetSplit()
-    this.resetScratch()
+    this.resetOpencodeWidth()
+    this.setOpencodeOpen(true)
     this.setOutlineOpen(true)
     this.resetOutlineWidth()
   }

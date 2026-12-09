@@ -4,14 +4,14 @@ The studio shows one chapter at a time and eight panels, in this order:
 
 | Panel | File | Surface |
 | ----- | ---- | ------- |
-| Instructions | `instruct.qmd` | live Markdown editor |
-| Decisions | `decisions.qmd` | surprise/decision tables, composer, read-only log |
-| ScratchPad | `scratchpad.qmd` | live Markdown editor + read-only OpenCode web chat; build runs add code progress |
-| Dashboard | `dashboard.html` | `dashboard.html` in an iframe |
-| Results | `results.qmd` | live Markdown editor + provenance report |
-| Draft | `draft.qmd` | split source editor + preview |
-| Publish | `publish.qmd` | split source editor + preview |
-| Present | `present.qmd` | slides list + full live editor + generated slide/full-deck preview |
+| Instructions | `instruct.qmd` | live Markdown editor + shared OpenCode pane (file read-only) |
+| Decisions | `decisions.qmd` | surprise/decision tables, composer, read-only log — no shared pane |
+| ScratchPad | `scratchpad.qmd` | live Markdown editor + shared OpenCode pane; build runs add code progress |
+| Dashboard | `dashboard.html` | `dashboard.html` in an iframe — no shared pane |
+| Results | `results.qmd` | live Markdown editor + provenance report + shared OpenCode pane |
+| Draft | `draft.qmd` | split source editor + preview + shared OpenCode pane |
+| Publish | `publish.qmd` | split source editor + preview + shared OpenCode pane |
+| Present | `present.qmd` | slides list + full live editor + generated preview + shared OpenCode pane |
 
 The chapter list on the left is collapsible: the **«** button in its header (or
 **⌘\\**) hides it, and the narrow rail's **»** button restores it. The open or
@@ -41,46 +41,54 @@ Instructions, Results and the ScratchPad share `ProseStage`.
 
 ## ScratchPad
 
-A resizable split, not a tab switch:
+The live Markdown editor for `scratchpad.qmd`, using the same `ProseStage` as
+Instructions and Results. The shared OpenCode pane sits on its right when open.
 
-- **Left — Notes** — the live Markdown editor for `scratchpad.qmd`. The
-  divider is the same pointer-drag separator used by Draft and Publish;
-  double-click it to reset the split.
-- **Right — OpenCode** — the real OpenCode web UI in an iframe. The app runs a
-  loopback proxy that seeds the connection in localStorage and forwards the
-  UI's assets, JSON API and SSE event stream to the shared `opencode service`.
-  The proxy forces every chat onto the `plan` agent and denies the built-in
-  edit, shell and browser tools. The global **`shell` MCP server** is
-  deliberately allowed as the audited escape hatch: its `run` tool can execute
-  commands (including `ssh calypso`) but every call is appended to
-  `~/.local/state/oc-shell/audit.log`, full stdout/stderr goes to a log file
-  in the same directory, the returned text is capped at 64 KB, and long
-  commands use `background: true` instead of holding the turn. This is a
-  deliberate exception to the old read-only chat: the editor is still the
-  only place a reply is inserted, and the build agent is still reachable only
-  from Decisions.
-
-Chat is **free conversation**: nothing is appended to `decisions.qmd` when a
-message is sent. Two promotion buttons act on the newest assistant reply in
-the chat that is currently open:
-
-- **Add to ScratchPad** inserts the reply as Markdown at the editor cursor.
-  It is an ordinary unsaved buffer edit; ⌘S writes `scratchpad.qmd`.
-- **Make decision** fills the Decisions composer with a one-line condensation
-  of the reply and switches to the Decisions panel. Nothing is proposed or
-  signed automatically: the scientist reviews the text, presses **Add
-  proposal**, then **Sign**.
-
-The Decisions build agent may also add to `scratchpad.qmd`: after it writes and
+The Decisions build agent may add to `scratchpad.qmd`: after it writes and
 executes code, it quotes the actual snippet under a `#### Progress` heading in
 the section that describes the work (see the global **NumTacStudio ScratchPad**
 skill). The editor reloads a clean buffer when the run ends; a buffer with
 unsaved edits is kept and must be reloaded by hand.
 
-**New chat** starts a fresh session. The first open of a chapter reuses the
-session titled `ScratchPad · <study> · <chapter>`, so the conversation
-survives a restart. The build agent is still reachable only from the Decisions
-panel.
+## Shared OpenCode pane
+
+One `OpenCodePane` is mounted at the shell level, not inside each stage. It
+appears on Instructions, ScratchPad, Results, Draft, Publish and Present, and it
+is absent on Decisions and Dashboard. The stage editor keeps its own surface
+(Draft and Publish keep their source + preview split) and the pane becomes an
+additional right column.
+
+- **Collapse** — the **»** button in the pane header hides it to a narrow right
+  rail; **«** on the rail restores it. The iframe is destroyed on collapse, but
+  the session is server-side and the same one returns. The width and the
+  open/collapsed state are remembered across stages and restarts.
+- **Resize** — drag the divider or focus it and use the arrow keys;
+  double-click resets the width.
+- **One session per chapter** — the title is
+  `Studio · <study> · <chapter>` and the working directory is the chapter, so
+  switching stages reuses the same OpenCode session. **New chat** starts a fresh
+  one for the current chapter.
+- **Profile** — the pane opens a `stage-write` session: the `build` agent with a
+  scoped permission ruleset. It may edit and write `scratchpad.qmd`,
+  `results.qmd`, `draft.qmd`, `publish.qmd` and `present.qmd`. It cannot write
+  `instruct.qmd` or `decisions.qmd`, cannot create a new chapter-root file, and
+  cannot run shell, terminal, subagent or browser tools. The proxy also forces
+  every agent switch and session patch back to that profile. Instructions shows
+  a **read-only file** badge while its pane is open.
+- **Promotion** — **Add to <stage>** inserts the newest assistant reply at the
+  editor cursor as an ordinary unsaved buffer edit; ⌘S writes the file. **Make
+  decision** fills the Decisions composer with a one-line condensation and
+  switches to Decisions; nothing is proposed or signed automatically.
+- **Two writers** — the web UI sees saved files, not the app's unsaved buffer.
+  A watcher polls the active stage file every 1.5 s: a clean buffer reloads
+  after an external edit, and a dirty buffer shows a conflict banner with
+  **Reload** and **Keep mine** instead of silently overwriting.
+- **Audit gap** — direct web UI writes bypass the signed-decision path. They
+  are not yet appended to `decisions.qmd`; auditing direct edits remains an
+  open item. Decisions is still the only signed, append-only surface.
+
+Chat is free conversation: nothing is appended to `decisions.qmd` when a
+message is sent.
 
 ## Decisions
 
@@ -144,9 +152,10 @@ on disk.
 
 ## Draft and Publish
 
-These keep the split source editor + Quarto preview. Their panels are ordinary
-`.qmd` stage files; publish remains an authoring surface until the site render
-pipeline lands.
+These keep the split source editor + Quarto preview. The shared OpenCode pane
+adds a third right column when it is open; collapsing it returns the full width
+to the editor + preview split. Their panels are ordinary `.qmd` stage files;
+publish remains an authoring surface until the site render pipeline lands.
 
 ## Present
 

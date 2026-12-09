@@ -106,6 +106,7 @@ const chatState = new Map<string, { sessionId: string | null; turns: ChatTurn[] 
 // in a plain browser.
 const demoChatSessions = new Map<string, string>()
 const demoChatReplies = new Map<string, string>()
+const demoChatProfiles = new Map<string, string>()
 const DEMO_CHAT_REPLY =
   'The chapter brief describes eight stage files and two plots. The current baseline is the Re_tau = 395 run on the M2 mesh; compare the mean profile before changing the domain length.'
 
@@ -1435,14 +1436,16 @@ function demoStamp(): string {
       }
 
       case 'opencode_chat_url': {
-        const title = String(args.title ?? 'ScratchPad')
+        const title = String(args.title ?? 'OpenCode')
         const fresh = Boolean(args.fresh)
+        const profile = String(args.profile ?? 'read')
         let sessionId = fresh ? null : demoChatSessions.get(title)
         if (!sessionId) {
           sessionId = `ses_demo_${Math.random().toString(16).slice(2, 12)}`
           demoChatSessions.set(title, sessionId)
           demoChatReplies.set(sessionId, DEMO_CHAT_REPLY)
         }
+        demoChatProfiles.set(title, profile)
         return {
           url: `/demo-chat.html?session=${encodeURIComponent(sessionId)}&title=${encodeURIComponent(title)}`,
           sessionId,
@@ -1820,6 +1823,7 @@ if (params.get('edit') === '1') {
 ;(window as unknown as { __NUMTAC_DEMO__: unknown }).__NUMTAC_DEMO__ = {
   doc: (key: string) => files.get(key)?.text ?? null,
   buffer: (chapterId: string, stage: Stage) => docs.peek(chapterId, stage)?.buffer ?? null,
+  chatProfile: (title: string) => demoChatProfiles.get(title) ?? null,
   presentBuilds: () => demoPresentBuilds,
 }
 

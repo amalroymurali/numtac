@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
   import { agentInsert, listPlots, type ChapterEntry, type PlotEntry } from '../api'
+  import { activeEditor } from '../activeEditor.svelte'
   import { docs } from '../docs.svelte'
   import { startColumnDrag } from '../drag'
   import { describeError } from '../errors'
@@ -48,20 +49,28 @@
   let handle = $state<EditorHandle | null>(null)
   let splitEl = $state<HTMLDivElement>()
 
-  // Publish the mounted editor so the ScratchPad can insert a promoted reply
-  // without owning the CodeMirror instance itself.
+  // Publish the mounted editor so the shared OpenCode pane can insert a
+  // promoted reply without owning the CodeMirror instance itself.
   $effect(() => {
     const current = handle
-    untrack(() => onready?.(current))
-    return () => untrack(() => onready?.(null))
+    untrack(() => {
+      onready?.(current)
+      if (current) activeEditor.set(current, stage, chapter.id)
+      else activeEditor.clear(current)
+    })
+    return () =>
+      untrack(() => {
+        onready?.(null)
+        activeEditor.clear(current)
+      })
   })
 
   // Results is the only prose panel with a second surface: the provenance
   // report. It shares the editor/preview divider with Draft and Publish.
   let showProvenance = $derived(stage === 'results')
 
-  // The ScratchPad LLM is the read-only chat. The writing agent stays available
-  // on the other prose panels but never in the ScratchPad notes.
+  // The Agent-at-cursor popover stays available on the other prose panels but
+  // never in the ScratchPad notes; the shared OpenCode pane is separate.
   let agentAllowed = $derived(stage !== 'scratchpad')
 
   let open = $state(false)

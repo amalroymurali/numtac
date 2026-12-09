@@ -64,13 +64,13 @@ await send('Page.navigate', {
 await sleep(3000)
 
 const iframe = await evaluate(
-  `document.querySelector('.pane.chat iframe')?.src ?? null`,
+  `document.querySelector('.opencode iframe')?.src ?? null`,
 )
 assert.ok(iframe, 'the OpenCode iframe is missing')
 assert.ok(iframe.includes('demo-chat.html'), 'the iframe did not load the demo chat')
 
 const session = await evaluate(
-  `document.querySelector('.chatbar .session')?.innerText ?? null`,
+  `document.querySelector('.opencode .session')?.innerText ?? null`,
 )
 assert.ok(session, 'the chat session badge is missing')
 
@@ -80,7 +80,7 @@ const before = await evaluate(
 assert.ok(before, 'the ScratchPad buffer is missing')
 
 await evaluate(`(() => {
-  const button = [...document.querySelectorAll('.chatbar button')]
+  const button = [...document.querySelectorAll('.opencode .head-actions button')]
     .find((candidate) => candidate.innerText === 'Add to ScratchPad')
   if (!button) throw new Error('Add to ScratchPad is missing')
   button.click()
@@ -102,7 +102,7 @@ assert.equal(
 )
 
 await evaluate(`(() => {
-  const button = [...document.querySelectorAll('.chatbar button')]
+  const button = [...document.querySelectorAll('.opencode .head-actions button')]
     .find((candidate) => candidate.innerText === 'Make decision')
   if (!button) throw new Error('Make decision is missing')
   button.click()

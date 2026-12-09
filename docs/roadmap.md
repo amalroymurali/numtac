@@ -99,9 +99,10 @@ OpenCode server is not available. Cursor insertions have no character cap.
 - If the popover must follow the cursor while the editor scrolls, decide
   whether it is anchored to the document position or the viewport.
 
-## v2 — Shared OpenCode web UI pane (planned, candidate)
+## v2 — Shared OpenCode web UI pane (current)
 
-**Status:** planned candidate, not implemented.
+**Status:** implemented in the current version. Direct web UI writes are not yet
+audited; that is the remaining gap in this section.
 **Idea:** one OpenCode web UI, mounted once at the shell level as a collapsible
 right pane, shared by every prose stage. The stage editor fills the left side;
 the web UI is the same session when switching from Draft to ScratchPad to
@@ -117,15 +118,16 @@ chapter, discussing a restructure, or editing several lines with tools.
 
 ### UX
 
-- A single right-hand OpenCode pane, collapsible with a toggle in the top bar
-  or a thin rail. When collapsed, the stage editor takes the full width; the
-  iframe stays mounted so the session and scroll position survive.
+- A single right-hand OpenCode pane, collapsible with the **»** button in its
+  header to a thin rail. When collapsed, the stage editor takes the full width;
+  the iframe stays mounted so the session and scroll position survive.
 - The pane is present on Instructions, ScratchPad, Results, Draft, Publish and
   Present. Switching stages does not create a new session; the same web UI and
-  the same OpenCode session remain.
-- The pane header names the active stage and the chapter, and shows the
-  session id. A **New chat** action is available when the scientist wants a
-  fresh session.
+  the same OpenCode session remain. Leaving to Decisions or Dashboard unmounts
+  the pane, and returning reuses the same server-side session.
+- The pane header names the active stage and shows the session id; the chapter
+  is in the session title. A **New chat** action starts a fresh session for the
+  current chapter.
 - The stage editor and the pane share one resizable split; the width and the
   collapsed state are remembered across stages.
 - The Agent-at-cursor popover stays on the editor toolbar. The shared pane does
@@ -149,14 +151,15 @@ chapter, discussing a restructure, or editing several lines with tools.
 ### Session and write model
 
 - **One session per chapter**, reused across all prose stages. Switching
-  chapters may start a new session; switching stages must not.
+  chapters starts a new session; switching stages does not. The title is
+  `Studio · <study> · <chapter>` and the working directory is the chapter.
 - The session runs at the chapter directory, so the agent can read every
-  chapter file. The active stage is visible in the pane header; the app may
-  send a short context message when the stage changes (open question below).
-- **Writes:** the OpenCode pane may write the prose stage files — ScratchPad,
-  Results, Draft, Publish and Present. Today ScratchPad's web UI is read-only
-  and the **Add to ScratchPad** button applies a reply to the buffer; the
-  shared pane makes direct writes available for all five.
+  chapter file. The active stage is visible in the pane header. The app does
+  **not** send a context message on a stage switch: the agent reads the files
+  and the scientist names the stage in the prompt.
+- **Writes:** the pane opens a `stage-write` session with the `build` agent and
+  may write the prose stage files — ScratchPad, Results, Draft, Publish and
+  Present. ScratchPad is no longer a read-only chat.
 - **Instructions is read-only for now.** The pane can read `instruct.qmd`, and
   the reply can still be applied with **Add to Instructions**, but the session
   cannot write the file. This keeps the instruction source under the
@@ -164,17 +167,20 @@ chapter, discussing a restructure, or editing several lines with tools.
 - **Never:** `decisions.qmd`, the three chapter folders, new files in the
   chapter root, or anything outside the chapter. The app's chapter schema is
   closed; an agent-created backup such as `draft.qmd.bak-…` blocks the whole
-  chapter, as chapter03 just demonstrated.
-- **Two writers:** the app's CodeMirror buffer and the web UI's file edits. A
-  file watcher must reload a clean buffer; a dirty buffer must show a conflict
-  banner and a reload/discard choice instead of silently overwriting.
+  chapter, as chapter03 just demonstrated. Shell, terminal, subagent and
+  browser tools are denied in the stage-write profile.
+- **Two writers:** the app's CodeMirror buffer and the web UI's file edits. The
+  pane polls the active stage file every 1.5 s: a clean buffer reloads after an
+  external edit; a dirty buffer shows a conflict banner with **Reload** and
+  **Keep mine** instead of silently overwriting.
 - **Dirty buffer before sending:** the web UI sees the file on disk, not the
   app's unsaved buffer. Saving first (or warning the scientist) is part of the
   contract.
 
 ### Audit
 
-Direct web UI edits bypass the app's signed-decision path. Decide one of:
+Direct web UI edits bypass the app's signed-decision path. **This is still
+open:** the current version does not append a web-edit record. The options are:
 
 1. **Audited writes** — after a stage file changes, append an
    `### Agent … [web edit]` block with the file, a diff summary and the
@@ -182,58 +188,62 @@ Direct web UI edits bypass the app's signed-decision path. Decide one of:
 2. **Signed writes** — the pane's agent proposes the edit and the app applies it
    through a signed decision. Safer, but slower and less “web UI”.
 
-The recommendation is audited writes for the prose stages, with Decisions
+The recommendation remains audited writes for the prose stages, with Decisions
 remaining the only signed/append-only surface.
 
-### Backend / frontend
+### Backend / frontend (as built)
 
-- Mount a single `OpenCodePane` at the shell level, not inside each stage.
-  Each stage reserves a right column when the pane is open; the iframe is not
-  destroyed when switching stages or collapsing.
-- Reuse `opencodeChatUrl` for the session, but create it once per chapter and
-  keep it alive. The ScratchPad's per-stage iframe and session title are
-  replaced by the shared pane.
-- Add a shared `opencodeRatio` and `opencodeCollapsed` to the UI state,
-  replacing the ScratchPad-only `scratchRatio`.
-- The stage components no longer own the web UI; they only declare that the
-  pane is available. The shell decides whether to show it based on the active
-  stage (not on Decisions).
-- For write-capable sessions, add a permission profile scoped to the chapter:
-  allow edit/write on ScratchPad, Results, Draft, Publish and Present; keep
-  `instruct.qmd` read-only; deny `decisions.qmd`, deny new chapter-root files,
-  deny paths outside the chapter.
-- Add a watcher for the prose stage files and a reload/conflict banner.
-- Keep the existing **Add to <stage>** actions as a fallback when the web UI
-  cannot write or when the scientist prefers to review first.
+- One `OpenCodePane` is mounted in `StagePane`, not inside each stage. The
+  pane is shown when the active stage is a prose stage other than Decisions.
+  Switching among prose stages keeps the same iframe; collapsing hides the pane
+  with CSS and keeps it mounted; leaving to Decisions or Dashboard unmounts it,
+  and returning reuses the server-side session.
+- `opencodeChatUrl(title, directory, fresh, profile)` reuses the session whose
+  title matches and records the profile in the proxy. The pane title is
+  `Studio · <study> · <chapter>`; the old `ScratchPad · …` title is gone.
+- `ui.opencodeWidth` (px, 320–900, default 520) and `ui.opencodeOpen` replace
+  the ScratchPad-only split for the pane; `ui.scratchRatio` is no longer used
+  by a chat split. Width and open state persist across stages and restarts.
+- The stage components register their editor handle in `activeEditor`, so
+  **Add to <stage>** inserts into whichever prose editor is visible.
+- `ChatProfile::{ReadOnly, StageWrite}` in `opencode_web.rs` maps to the `plan`
+  and `build` agents and to `read_only_permissions()` and
+  `stage_write_permissions()`. The proxy rewrites agent switches, session
+  patches and prompts using the recorded profile; the default remains
+  read-only.
+- The watcher and conflict banner live in `OpenCodePane`; it compares the
+  on-disk fingerprint with the loaded document and only reloads a clean buffer.
 
 ### Tests / QA
 
-- The pane mounts once; switching Draft → ScratchPad → Results does not
-  recreate the iframe or change the session id.
-- Collapsing and expanding preserves the session and the scroll position.
-- The pane is absent on Decisions.
-- The pane can write ScratchPad, Results, Draft, Publish and Present; it cannot
-  write `instruct.qmd`, write `decisions.qmd`, or create a new chapter-root
-  file.
-- **Add to Instructions** still applies a reply to the editor buffer even
-  though the session itself is read-only.
+- `tools/qa-opencode-shared.mjs` checks one iframe and session across
+  ScratchPad → Draft → Results, the `stage-write` profile, insertion into the
+  active Draft buffer, absence on Decisions, and collapse/expand to the rail.
+- `tools/qa-scratchpad.mjs` was updated for the shared pane selectors.
+- Rust tests cover profile parsing, agent/permission rewrites, and the
+  stage-write allow list (`instruct.qmd` and `decisions.qmd` denied,
+  `shell_run` denied). An ignored integration test checks a real session uses
+  the `build` agent and the stage-write ruleset.
 - A clean buffer reloads after an external edit; a dirty buffer shows the
-  conflict banner.
-- The shared split resizes and resets; the width survives stage switches.
+  conflict banner. This is covered by the watcher logic, not yet by an
+  automated browser test.
+- The pane resizes and resets; the width survives stage switches.
 
 ### Risks / open questions
 
-- One session per chapter versus one per study. The proposal is per chapter,
+- **Audit is the open item.** Direct edits are allowed but not yet recorded in
+  `decisions.qmd`. Audited writes are the recommended next step.
+- One session per chapter versus one per study: resolved as per chapter,
   because the working directory and context are chapter-scoped.
-- Should the app send a context message on stage switch, or rely on the pane
-  header and the agent reading the files?
-- Instructions is read-only for v2; revisiting write access is a later
+- Context message on stage switch: resolved as “no”; the header names the
+  stage and the agent reads the chapter files.
+- Instructions is read-only in this version; revisiting write access is a later
   decision, not part of this release.
-- Direct edits and the audit model: audited writes versus signed writes.
 - The web UI is a full application; embedding it must not break the app's
-  keyboard shortcuts or focus handling.
-- A collapsed iframe still consumes memory; decide whether to keep it mounted
-  (session continuity) or unload it after a long idle period.
+  keyboard shortcuts or focus handling. Only the basic interactions are
+  covered by QA so far.
+- A collapsed iframe still consumes memory. It stays mounted for scroll and
+  session continuity; revisit if memory becomes a problem.
 
 ## v3 — True streaming insertion into the buffer (reserved)
 
