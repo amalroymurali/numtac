@@ -131,6 +131,18 @@ chapter, discussing a restructure, or editing several lines with tools.
 - The Agent-at-cursor popover stays on the editor toolbar. The shared pane does
   not replace it.
 
+### Acceptance criteria (from the request)
+
+- Draft has the same editor + OpenCode split as ScratchPad, with the pane
+  collapsible on the right.
+- ScratchPad, Draft, Results, Publish and Present all show the same OpenCode
+  pane and the same session. Switching stages does not create a new chat or a
+  new iframe.
+- Decisions does not show the shared pane.
+- The pane can write ScratchPad, Results, Draft, Publish and Present. It cannot
+  write `decisions.qmd`, create a new chapter-root file, or write outside the
+  chapter.
+
 ### Session and write model
 
 - **One session per chapter**, reused across all prose stages. Switching
