@@ -14,9 +14,11 @@
 //!     forces the `plan` agent and denies the built-in edit, shell and browser
 //!     tools; the `stage-write` profile forces the `build` agent and allows
 //!     edits only to the five prose stage files. The global `shell` MCP server
-//!     is deliberately allowed in the read profile as an audited escape hatch
-//!     for cluster inspection; every call is logged under
-//!     `~/.local/state/oc-shell/`.
+//!     is deliberately allowed in **both** profiles as an audited escape hatch
+//!     for cluster inspection and for a ScratchPad session that must run a
+//!     command; every call is logged under `~/.local/state/oc-shell/`. It is a
+//!     real shell, so it can also write a file the file rules would refuse —
+//!     the log is the control, not the profile.
 //!
 //! The SPA therefore talks to the proxy as if it were its own server, and the
 //! proxy talks to the real service. No third-party cookie is involved.
@@ -825,7 +827,6 @@ fn stage_write_permissions() -> Value {
         json!({ "action": "task", "resource": "*", "effect": "deny" }),
         json!({ "action": "subagent", "resource": "*", "effect": "deny" }),
         json!({ "action": "browser", "resource": "*", "effect": "deny" }),
-        json!({ "action": "shell_run", "resource": "*", "effect": "deny" }),
     ];
     for file in editable {
         rules.push(json!({ "action": "edit", "resource": file, "effect": "allow" }));
@@ -1045,8 +1046,13 @@ mod tests {
         }
         assert!(!allows.contains(&"instruct.qmd"));
         assert!(!allows.contains(&"decisions.qmd"));
-        assert!(rules.iter().any(|rule| {
+        // The audited `shell` MCP server stays available so a ScratchPad session
+        // can run commands; the built-in shell tools stay denied.
+        assert!(!rules.iter().any(|rule| {
             rule["action"] == "shell_run" && rule["effect"] == "deny"
+        }));
+        assert!(rules.iter().any(|rule| {
+            rule["action"] == "shell" && rule["effect"] == "deny"
         }));
     }
 

@@ -197,7 +197,11 @@ sandbox: it is the real OpenCode server, constrained by a session permission
 ruleset.
 
 - **`read` profile** — `plan` agent, all edit/write/shell/browser tools denied;
-  `shell_run` is allowed and audited by the MCP server.
+  `shell_run` is allowed and audited by the MCP server, in the read and the
+  stage-write profile alike: a ScratchPad session must be able to run a
+  command. It is a real shell, so it can also write a file the profile's file
+  rules would refuse; the per-call log under `~/.local/state/oc-shell/` is the
+  control, not the profile.
 - **`stage-write` profile** — `build` agent, `edit`/`write` allowed only for
   `scratchpad.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` and
   `present.qmd`; `instruct.qmd`, `decisions.qmd`, new chapter-root files,
