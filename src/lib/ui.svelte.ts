@@ -1,5 +1,7 @@
 /** Small, persisted UI preferences: document text size and panel widths. */
 
+import { type Stage } from './stages'
+
 const FONT_KEY = 'numtac.fontSize'
 const SPLIT_KEY = 'numtac.splitRatio'
 const OPENCODE_WIDTH_KEY = 'numtac.opencodeWidth'
@@ -22,6 +24,7 @@ const EDITOR_PALETTE_KEY = 'numtac.editorPalette'
 const LINE_NUMBERS_KEY = 'numtac.editorLineNumbers'
 const ACTIVE_LINE_KEY = 'numtac.editorActiveLine'
 const WORD_WRAP_KEY = 'numtac.editorWordWrap'
+const STAGE_ORDER_KEY = 'numtac.stageOrder'
 
 export const FONT_MIN = 10
 export const FONT_MAX = 22
@@ -29,6 +32,19 @@ export const FONT_DEFAULT = 14
 export const SIDEBAR_DEFAULT = 240
 export const SIDEBAR_MIN = 180
 export const SIDEBAR_MAX = 420
+/** The tabs on the left of the strip, in the order the scientist arranged. */
+export const STAGE_ORDER_DEFAULT: readonly Stage[] = [
+  'instruct',
+  'scratchpad',
+  'results',
+  'present',
+  'draft',
+  'publish',
+]
+
+/** The tabs pinned to the right of the same strip: a served page and the log. */
+export const STAGE_PINNED: readonly Stage[] = ['dashboard', 'decisions']
+
 export const SPLIT_DEFAULT = 0.5
 export const SPLIT_MIN = 0.2
 export const SPLIT_MAX = 0.85
@@ -216,6 +232,42 @@ function readString(key: string, fallback: string): string {
   }
 }
 
+/** Keeps a saved order usable: unknown ids dropped, missing ones appended. */
+function normalizeStageOrder(value: unknown): Stage[] {
+  const order: Stage[] = []
+  const seen = new Set<Stage>()
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (typeof item !== 'string') continue
+      const stage = STAGE_ORDER_DEFAULT.find((candidate) => candidate === item)
+      if (stage && !seen.has(stage)) {
+        order.push(stage)
+        seen.add(stage)
+      }
+    }
+  }
+  for (const stage of STAGE_ORDER_DEFAULT) {
+    if (!seen.has(stage)) order.push(stage)
+  }
+  return order
+}
+
+function readStageOrder(): Stage[] {
+  try {
+    return normalizeStageOrder(JSON.parse(localStorage.getItem(STAGE_ORDER_KEY) ?? 'null'))
+  } catch {
+    return normalizeStageOrder(null)
+  }
+}
+
+function writeStageOrder(order: Stage[]): void {
+  try {
+    localStorage.setItem(STAGE_ORDER_KEY, JSON.stringify(order))
+  } catch {
+    // A webview with storage disabled simply forgets the preference.
+  }
+}
+
 function readChoice<T extends string>(
   key: string,
   fallback: T,
@@ -247,6 +299,9 @@ class UiStore {
   fontSize = $state(FONT_DEFAULT)
   /** Editor share of the split, 0.2 … 0.85. */
   splitRatio = $state(SPLIT_DEFAULT)
+
+  /** Left-group tab order; Dashboard and Decisions stay pinned on the right. */
+  stageOrder = $state<Stage[]>(readStageOrder())
   /** Shared OpenCode pane width in px. */
   opencodeWidth = $state(OPENCODE_WIDTH_DEFAULT)
   /** Whether the shared OpenCode pane is expanded on prose stages. */
@@ -356,6 +411,25 @@ class UiStore {
 
   resetSplit(): void {
     this.setSplitRatio(SPLIT_DEFAULT)
+  }
+
+  setStageOrder(order: Stage[]): void {
+    this.stageOrder = normalizeStageOrder(order)
+    writeStageOrder(this.stageOrder)
+  }
+
+  /** Moves the tab at `from` so that it lands at index `to`. */
+  moveStage(from: number, to: number): void {
+    const order = [...this.stageOrder]
+    if (from < 0 || from >= order.length || to < 0 || to >= order.length) return
+    if (from === to) return
+    const [moved] = order.splice(from, 1)
+    order.splice(to, 0, moved)
+    this.setStageOrder(order)
+  }
+
+  resetStageOrder(): void {
+    this.setStageOrder([...STAGE_ORDER_DEFAULT])
   }
 
   setOpencodeWidth(value: number): void {
@@ -521,6 +595,7 @@ class UiStore {
     this.setOpencodeOpen(true)
     this.setOutlineOpen(true)
     this.resetOutlineWidth()
+    this.resetStageOrder()
   }
 
   setSidebarWidth(value: number): void {
