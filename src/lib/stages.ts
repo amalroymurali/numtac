@@ -45,6 +45,21 @@ export function isTextStage(value: Stage): value is TextStage {
   return (TEXT_STAGES as readonly string[]).includes(value)
 }
 
+/** The prose stages the shared pane may write, and therefore must audit. */
+export const AUDITED_STAGES = [
+  'scratchpad',
+  'results',
+  'draft',
+  'publish',
+  'present',
+] as const
+
+export type AuditedStage = (typeof AUDITED_STAGES)[number]
+
+export function isAuditedStage(value: Stage): value is AuditedStage {
+  return (AUDITED_STAGES as readonly string[]).includes(value)
+}
+
 /**
  * The stages that share the OpenCode pane. Decisions is deliberately absent:
  * it keeps its own console and signed log.

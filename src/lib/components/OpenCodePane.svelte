@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
   import {
+    auditWebEdit,
     opencodeChatUrl,
     opencodeLastReply,
     readStageFile,
@@ -12,7 +13,7 @@
   import { describeError } from '../errors'
   import { promote } from '../promote.svelte'
   import { study } from '../study.svelte'
-  import { STAGE_LABELS, type Stage } from '../stages'
+  import { AUDITED_STAGES, STAGE_LABELS, type Stage } from '../stages'
 
   let {
     chapter,
@@ -28,6 +29,9 @@
   let error = $state<string | null>(null)
   let notice = $state<string | null>(null)
   let loadSeq = 0
+
+  let seen = new Map<string, { fingerprint: string; text: string }>()
+  let attempted = new Set<string>()
 
   let diskChanged = $state(false)
   let changedFingerprint = $state<string | null>(null)
@@ -60,35 +64,74 @@
   })
 
   $effect(() => {
+    // A new chapter starts a new file history: nothing pre-existing is audited.
+    chapter
+    seen = new Map()
+    attempted = new Set()
+  })
+
+  $effect(() => {
     const target = chapter
     const activeStage = stage
     let stopped = false
 
     const check = async () => {
-      const entry = docs.peek(target.id, activeStage)
-      if (!entry || entry.status !== 'ready' || !entry.file) return
-      try {
-        const file = await readStageFile(target.path, activeStage)
-        if (stopped) return
-        const current = docs.peek(target.id, activeStage)
-        if (!current || current.status !== 'ready' || !current.file) return
-        if (file.fingerprint === current.file.fingerprint) {
-          diskChanged = false
-          ignoredFingerprint = null
-          return
-        }
-        if (ignoredFingerprint === file.fingerprint) return
-        if (!current.dirty) {
-          await docs.load(target, activeStage, { force: true })
-          if (!stopped) {
-            notice = `${activeStage}.qmd reloaded after an external edit.`
+      // Every prose file is watched, not just the one on screen: the agent may
+      // write draft.qmd while the scientist is on ScratchPad.
+      for (const prose of AUDITED_STAGES) {
+        const key = `${target.id}::${prose}`
+        try {
+          const file = await readStageFile(target.path, prose)
+          if (stopped) return
+
+          const previous = seen.get(key)
+          if (!previous) {
+            seen.set(key, { fingerprint: file.fingerprint, text: file.text })
+            continue
           }
-        } else {
-          changedFingerprint = file.fingerprint
-          diskChanged = true
+          if (previous.fingerprint === file.fingerprint) continue
+
+          const current = docs.peek(target.id, prose)
+          const appSaved = current?.file?.fingerprint === file.fingerprint
+
+          if (!appSaved && sessionId && !attempted.has(file.fingerprint)) {
+            try {
+              await auditWebEdit(
+                target.path,
+                prose,
+                sessionId,
+                previous.text,
+                file.text,
+              )
+            } catch (cause) {
+              // A broken audit must never stop the scientist working, and it
+              // must not retry every tick.
+              attempted.add(file.fingerprint)
+              error = describeError(cause)
+            }
+          }
+          seen.set(key, { fingerprint: file.fingerprint, text: file.text })
+
+          if (prose !== activeStage) continue
+          if (appSaved) {
+            diskChanged = false
+            ignoredFingerprint = null
+            continue
+          }
+          if (ignoredFingerprint === file.fingerprint) continue
+          if (!current || current.status !== 'ready' || !current.file) continue
+          if (!current.dirty) {
+            await docs.load(target, prose, { force: true })
+            if (!stopped) {
+              notice = `${prose}.qmd reloaded after an external edit.`
+            }
+          } else {
+            changedFingerprint = file.fingerprint
+            diskChanged = true
+          }
+        } catch {
+          // The watcher is best-effort; the editor's own reload still works.
         }
-      } catch {
-        // The watcher is best-effort; the editor's own reload still works.
       }
     }
 
