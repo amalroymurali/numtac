@@ -219,27 +219,35 @@ assert.equal(
   'an app save was audited as a web edit',
 )
 
-// Before the chat reports a session id, a change is cached but not audited.
-// The demo iframe is same-origin, so a message posted to this window carries
-// the OpenCode origin and the pane accepts it, exactly as the real iframe's
-// handshake would.
-await evaluate(
-  `window.postMessage({ type: 'numtac-opencode-session', sessionId: null }, '*')`,
-)
+// An edit that lands while Decisions is showing must still be audited: the
+// watcher does not live in the pane.
+await openStage('Decisions')
+await sleep(400)
+await evaluate(`window.__NUMTAC_DEMO__.externalEdit('chapter-01', 'results', 'edited while on Decisions\\n')`)
 await waitFor(
-  `!document.querySelector('.opencode .session')`,
-  3_000,
-  'the session badge is cleared',
+  `window.__NUMTAC_DEMO__.audits('chapter-01').length === 2`,
+  6_000,
+  'an edit made while Decisions is showing is audited',
 )
-await evaluate(`window.__NUMTAC_DEMO__.externalEdit('chapter-01', 'draft', 'edited before the session id\\n')`)
-await sleep(2_000)
 assert.equal(
-  await evaluate(`window.__NUMTAC_DEMO__.audits('chapter-01').length`),
-  1,
-  'an unattributed edit was audited',
+  await evaluate(`window.__NUMTAC_DEMO__.audits('chapter-01')[1].stage`),
+  'results',
+  'the wrong stage was audited',
+)
+
+// Switching stages while an audit is in flight must not duplicate the block.
+await openStage('ScratchPad')
+await evaluate(`window.__NUMTAC_DEMO__.externalEdit('chapter-01', 'publish', 'edited during a switch\\n')`)
+await openStage('Draft')
+await openStage('ScratchPad')
+await sleep(3_000)
+assert.equal(
+  await evaluate(`window.__NUMTAC_DEMO__.audits('chapter-01').map((a) => a.stage).join(',')`),
+  'draft,results,publish',
+  'a stage switch duplicated or reordered the audit blocks',
 )
 console.log(
-  'audit: one block per external edit, none for a repeated poll, an app save, or a missing session id',
+  'audit: one block per external edit, none for a repeated poll or an app save; an off-screen edit is audited once',
 )
 
 const shot = await send('Page.captureScreenshot', { format: 'png' })

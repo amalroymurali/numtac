@@ -162,7 +162,7 @@ pub fn build_block(
     let summary = diff_summary(before, after);
 
     Ok(format!(
-        "### Agent {} [web edit]\n- stage: {stage}.qmd\n- session: {session}\n- profile: stage-write\n- lines: +{} -{}\n- first-change: {}\n- before-fingerprint: {}\n- after-fingerprint: {}\n- note: direct web UI edit, not a signed decision\n\n#### Changed lines\n\n~~~text\n{}\n~~~\n",
+        "### Agent {} [web edit]\n- stage: {stage}.qmd\n- session: {session}\n- profile: stage-write\n- lines: +{} -{}\n- first-change: {}\n- before-fingerprint: {}\n- after-fingerprint: {}\n- note: direct web UI edit, not a signed decision\n- attribution: the chapter's shared session; a manual edit on disk looks the same\n\n#### Changed lines\n\n~~~text\n{}\n~~~\n",
         signing::now_iso8601(),
         summary.added,
         summary.removed,
@@ -242,6 +242,9 @@ mod tests {
         assert!(block.contains("- before-fingerprint: "));
         assert!(block.contains("- after-fingerprint: "));
         assert!(block.contains("- note: direct web UI edit, not a signed decision"));
+        assert!(block.contains(
+            "- attribution: the chapter's shared session; a manual edit on disk looks the same"
+        ));
         assert!(block.contains("#### Changed lines"));
         assert!(block.contains("~~~text\n2: B\n~~~"));
     }

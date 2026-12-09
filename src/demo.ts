@@ -559,6 +559,9 @@ function demoStamp(): string {
       }
 
       case 'audit_web_edit': {
+        // Deliberately slow: the QA must be able to switch stages while an
+        // audit is in flight, which is when a duplicate block could appear.
+        await new Promise((resolve) => setTimeout(resolve, 250))
         demoAudits.push({
           chapterId: chapterIdOf(String(args.chapterPath)),
           stage: String(args.stage),

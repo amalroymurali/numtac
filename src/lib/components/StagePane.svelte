@@ -4,6 +4,7 @@
   import { isProseStage } from '../stages'
   import { study } from '../study.svelte'
   import { ui } from '../ui.svelte'
+  import { webEditAudit } from '../webEditAudit.svelte'
   import DashboardStage from './DashboardStage.svelte'
   import DecisionsStage from './DecisionsStage.svelte'
   import OpenCodePane from './OpenCodePane.svelte'
@@ -17,6 +18,18 @@
     chapter && chapter.status.state === 'invalid' ? chapter.status.violations : [],
   )
   let showChat = $derived(Boolean(chapter) && isProseStage(study.stage))
+
+  // The audit watcher is shell-level on purpose: it must keep watching while
+  // Decisions or Dashboard is showing, because that is when agents write.
+  $effect(() => {
+    const target = chapter
+    if (!target) {
+      webEditAudit.stop()
+      return
+    }
+    webEditAudit.start(target)
+    return () => webEditAudit.stop()
+  })
 
   function startChatDrag(event: PointerEvent): void {
     const startX = event.clientX
