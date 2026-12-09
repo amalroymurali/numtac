@@ -25,6 +25,7 @@ pub mod preview_server;
 pub mod provenance;
 pub mod signing;
 pub mod ssh_bridge;
+pub mod web_edit_audit;
 
 mod commands;
 
