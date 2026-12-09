@@ -42,6 +42,34 @@ Errors: `unknownStage`, `notADirectory`, `notFound`, `wrongType`, `notUtf8`,
 `io`. Non-UTF-8 files are refused rather than lossily converted, so a later
 lossless save can never corrupt bytes.
 
+## `audit_web_edit`
+
+Appends one unsigned `### Agent … [web edit]` block to `decisions.qmd` for a
+direct write the shared OpenCode pane made to a prose stage file. Not a
+decision: nothing is signed, and the block is not deletable as one.
+
+```ts
+auditWebEdit(
+  chapterPath: string,
+  stage: string,
+  session: string,
+  before: string,
+  after: string,
+): Promise<WebEditAudit>
+```
+
+`WebEditAudit`: `{ block, fingerprint }` — the block as written, and the
+fingerprint of `decisions.qmd` after the append.
+
+The block names the stage, the session, `+N −M` lines over a line diff, the
+first changed line, both file fingerprints, and a `#### Changed lines` excerpt
+capped at 20 lines or 1 200 characters.
+
+Errors: `badStage` (anything outside `scratchpad`, `results`, `draft`,
+`publish`, `present`), `badSession` (an unattributed edit), `noChange` (the two
+texts are identical), `invalidChapter` (the chapter violates the closed
+schema), plus the append errors of `decisions.qmd`.
+
 ## `save_stage_file`
 
 Writes one stage file byte for byte. This is the **only** way a `.qmd` file is

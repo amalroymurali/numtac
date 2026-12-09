@@ -83,9 +83,13 @@ additional right column.
   A watcher polls the active stage file every 1.5 s: a clean buffer reloads
   after an external edit, and a dirty buffer shows a conflict banner with
   **Reload** and **Keep mine** instead of silently overwriting.
-- **Audit gap** — direct web UI writes bypass the signed-decision path. They
-  are not yet appended to `decisions.qmd`; auditing direct edits remains an
-  open item. Decisions is still the only signed, append-only surface.
+- **Audit** — a direct web UI write appends one unsigned
+  `### Agent … [web edit]` block to `decisions.qmd`: the stage, the session,
+  `+N −M` lines, the first changed line, and a capped excerpt of the changed
+  lines (20 lines or 1 200 characters). The watcher polls all five writable
+  prose files, not just the one on screen, and skips a change the app itself
+  saved. The block is not a decision: Decisions stays the only signed,
+  append-only surface, and Instructions stays read-only for the session.
 
 Chat is free conversation: nothing is appended to `decisions.qmd` when a
 message is sent.

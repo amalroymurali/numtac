@@ -101,8 +101,8 @@ OpenCode server is not available. Cursor insertions have no character cap.
 
 ## v2 — Shared OpenCode web UI pane (current)
 
-**Status:** implemented in the current version. Direct web UI writes are not yet
-audited; that is the remaining gap in this section.
+**Status:** implemented in the current version, including the audit of direct
+web UI writes.
 **Idea:** one OpenCode web UI, mounted once at the shell level as a collapsible
 right pane, shared by every prose stage. The stage editor fills the left side;
 the web UI is the same session when switching from Draft to ScratchPad to
@@ -179,17 +179,16 @@ chapter, discussing a restructure, or editing several lines with tools.
 
 ### Audit
 
-Direct web UI edits bypass the app's signed-decision path. **This is still
-open:** the current version does not append a web-edit record. The options are:
+Direct web UI edits bypass the app's signed-decision path. **Implemented:**
+option 1, audited writes. The pane's watcher compares every writable prose file
+against the editor's copy; a change the app did not save appends one unsigned
+`### Agent … [web edit]` block with the stage, the session, `+N −M` lines, the
+first changed line, both fingerprints, and a capped excerpt. Signed writes
+(option 2) were rejected: slower, and no longer a web UI. Decisions remains the
+only signed/append-only surface.
 
-1. **Audited writes** — after a stage file changes, append an
-   `### Agent … [web edit]` block with the file, a diff summary and the
-   session id. The edit is not a signed decision, but it is traceable.
-2. **Signed writes** — the pane's agent proposes the edit and the app applies it
-   through a signed decision. Safer, but slower and less “web UI”.
-
-The recommendation remains audited writes for the prose stages, with Decisions
-remaining the only signed/append-only surface.
+The audit runs while a chapter is open in the app. A write made with the app
+closed is not audited; that needs the backend watcher, still deferred.
 
 ### Backend / frontend (as built)
 

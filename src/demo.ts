@@ -107,6 +107,15 @@ const chatState = new Map<string, { sessionId: string | null; turns: ChatTurn[] 
 const demoChatSessions = new Map<string, string>()
 const demoChatReplies = new Map<string, string>()
 const demoChatProfiles = new Map<string, string>()
+
+/** Audit blocks the pane asked the backend to append, in order. */
+const demoAudits: Array<{
+  chapterId: string
+  stage: string
+  session: string
+  before: string
+  after: string
+}> = []
 const DEMO_CHAT_REPLY =
   'The chapter brief describes eight stage files and two plots. The current baseline is the Re_tau = 395 run on the M2 mesh; compare the mean profile before changing the domain length.'
 
@@ -547,6 +556,17 @@ function demoStamp(): string {
         const file = files.get(key)
         if (!file) fail('notFound', `the demo backend has no fixture for ${key}`)
         return { ...file }
+      }
+
+      case 'audit_web_edit': {
+        demoAudits.push({
+          chapterId: chapterIdOf(String(args.chapterPath)),
+          stage: String(args.stage),
+          session: String(args.session),
+          before: String(args.before),
+          after: String(args.after),
+        })
+        return { block: '### Agent demo [web edit]', fingerprint: nextFingerprint() }
       }
 
       case 'save_stage_file': {
@@ -1820,11 +1840,33 @@ if (params.get('edit') === '1') {
 }
 
 // Dev-only inspection hook for the QA driver (never shipped).
+/** Simulates a write the OpenCode agent made straight to the chapter folder. */
+function demoExternalEdit(chapterId: string, stage: Stage, text: string): void {
+  const key = `${chapterId}::${stage}`
+  const file = files.get(key)
+  if (!file) throw new Error(`the demo backend has no fixture for ${key}`)
+  files.set(key, {
+    ...file,
+    text,
+    bytes: byteLength(text),
+    modifiedAtMs: Date.now(),
+    fingerprint: nextFingerprint(),
+  })
+}
+
 ;(window as unknown as { __NUMTAC_DEMO__: unknown }).__NUMTAC_DEMO__ = {
   doc: (key: string) => files.get(key)?.text ?? null,
   buffer: (chapterId: string, stage: Stage) => docs.peek(chapterId, stage)?.buffer ?? null,
   chatProfile: (title: string) => demoChatProfiles.get(title) ?? null,
   presentBuilds: () => demoPresentBuilds,
+  audits: (chapterId: string) =>
+    demoAudits.filter((entry) => entry.chapterId === chapterId),
+  externalEdit: (chapterId: string, stage: Stage, text: string) =>
+    demoExternalEdit(chapterId, stage, text),
+  appSave: async (chapterId: string, stage: Stage, text: string) => {
+    docs.applyEdit(chapterId, stage, text)
+    await docs.save(chapterId, stage)
+  },
 }
 
 const target = document.getElementById('app')

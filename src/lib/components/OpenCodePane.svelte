@@ -86,40 +86,45 @@
 
           const previous = seen.get(key)
           if (!previous) {
+            // First sight of this file: record it, never audit what was there.
             seen.set(key, { fingerprint: file.fingerprint, text: file.text })
-            continue
-          }
-          if (previous.fingerprint === file.fingerprint) continue
-
-          const current = docs.peek(target.id, prose)
-          const appSaved = current?.file?.fingerprint === file.fingerprint
-
-          if (!appSaved && sessionId && !attempted.has(file.fingerprint)) {
-            try {
-              await auditWebEdit(
-                target.path,
-                prose,
-                sessionId,
-                previous.text,
-                file.text,
-              )
-            } catch (cause) {
-              // A broken audit must never stop the scientist working, and it
-              // must not retry every tick.
-              attempted.add(file.fingerprint)
-              error = describeError(cause)
+          } else if (previous.fingerprint !== file.fingerprint) {
+            const known = docs.peek(target.id, prose)
+            // An in-flight app save is not a web edit: the entry's file is
+            // updated in the same assignment that clears `saving`.
+            const appSaved =
+              Boolean(known?.saving) ||
+              known?.file?.fingerprint === file.fingerprint
+            if (!appSaved && sessionId && !attempted.has(file.fingerprint)) {
+              try {
+                await auditWebEdit(
+                  target.path,
+                  prose,
+                  sessionId,
+                  previous.text,
+                  file.text,
+                )
+              } catch (cause) {
+                // A broken audit must never stop the scientist working, and it
+                // must not retry every tick.
+                attempted.add(file.fingerprint)
+                error = describeError(cause)
+              }
             }
+            seen.set(key, { fingerprint: file.fingerprint, text: file.text })
           }
-          seen.set(key, { fingerprint: file.fingerprint, text: file.text })
 
+          // The reload/conflict decision belongs to the stage on screen and is
+          // made against the editor's copy, not against this cache.
           if (prose !== activeStage) continue
-          if (appSaved) {
+          const current = docs.peek(target.id, prose)
+          if (!current || current.status !== 'ready' || !current.file) continue
+          if (file.fingerprint === current.file.fingerprint) {
             diskChanged = false
             ignoredFingerprint = null
             continue
           }
           if (ignoredFingerprint === file.fingerprint) continue
-          if (!current || current.status !== 'ready' || !current.file) continue
           if (!current.dirty) {
             await docs.load(target, prose, { force: true })
             if (!stopped) {
@@ -135,6 +140,9 @@
       }
     }
 
+    // Seed immediately: a change made right after the pane mounts must be
+    // compared against the file as it was then, not as it is 1.5 s later.
+    void check()
     const timer = setInterval(check, 1500)
     return () => {
       stopped = true

@@ -206,8 +206,10 @@ ruleset.
 The proxy keeps a session-to-profile map, so a web UI agent switch or session
 patch cannot escape the profile. It also blocks the experimental file writer
 and persistent terminal endpoints and forces permission replies to `reject`.
-Direct writes bypass the signed-decision path and are **not yet audited**;
-Decisions remains the only signed, append-only surface.
+Direct writes bypass the signed-decision path, so the pane's watcher appends
+one unsigned `### Agent … [web edit]` block per external change: stage,
+session, line counts, first changed line, and a capped excerpt. The block is
+not a decision; Decisions remains the only signed, append-only surface.
 
 ## Non-interactive tool use needs `--auto`
 

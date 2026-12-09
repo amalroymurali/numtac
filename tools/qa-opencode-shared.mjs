@@ -184,6 +184,64 @@ await evaluate(`document.querySelector('.chat-rail .rail-toggle').click()`)
 await waitFor(iframe, 5_000, 'the reopened shared iframe')
 assert.equal(await evaluate(iframe), firstSrc, 'reopening changed the session')
 
+// Audit: an edit to a stage that is not on screen still appends one block.
+await openStage('ScratchPad')
+await evaluate(`window.__NUMTAC_DEMO__.externalEdit('chapter-01', 'draft', 'edited by the agent\\n')`)
+await waitFor(
+  `window.__NUMTAC_DEMO__.audits('chapter-01').length === 1`,
+  6_000,
+  'an inactive-stage edit is audited',
+)
+await sleep(2_000)
+assert.equal(
+  await evaluate(`window.__NUMTAC_DEMO__.audits('chapter-01').length`),
+  1,
+  'the same edit was audited twice',
+)
+
+// The app's own save is not a web edit.
+await openStage('Draft')
+await sleep(1_800)
+// The earlier Add to Draft left the buffer dirty, so accept the disk version
+// first: the app can only save over a file it has seen.
+await evaluate(`document.querySelector('.opencode .banner.warn button')?.click() ?? null`)
+await sleep(800)
+await evaluate(`window.__NUMTAC_DEMO__.appSave('chapter-01', 'draft', 'saved by the app\\n')`)
+await sleep(2_000)
+assert.equal(
+  await evaluate(`window.__NUMTAC_DEMO__.doc('chapter-01::draft')`),
+  'saved by the app\n',
+  'the app save did not reach the demo backend',
+)
+assert.equal(
+  await evaluate(`window.__NUMTAC_DEMO__.audits('chapter-01').length`),
+  1,
+  'an app save was audited as a web edit',
+)
+
+// Before the chat reports a session id, a change is cached but not audited.
+// The demo iframe is same-origin, so a message posted to this window carries
+// the OpenCode origin and the pane accepts it, exactly as the real iframe's
+// handshake would.
+await evaluate(
+  `window.postMessage({ type: 'numtac-opencode-session', sessionId: null }, '*')`,
+)
+await waitFor(
+  `!document.querySelector('.opencode .session')`,
+  3_000,
+  'the session badge is cleared',
+)
+await evaluate(`window.__NUMTAC_DEMO__.externalEdit('chapter-01', 'draft', 'edited before the session id\\n')`)
+await sleep(2_000)
+assert.equal(
+  await evaluate(`window.__NUMTAC_DEMO__.audits('chapter-01').length`),
+  1,
+  'an unattributed edit was audited',
+)
+console.log(
+  'audit: one block per external edit, none for a repeated poll, an app save, or a missing session id',
+)
+
 const shot = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(shot.data, 'base64'))
 
