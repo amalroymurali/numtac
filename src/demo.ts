@@ -1980,6 +1980,27 @@ function demoExternalEdit(chapterId: string, stage: Stage, text: string): void {
       })
     }
   },
+  /** Record a failed agent run so the retry rules can be exercised. */
+  failExecution(id: string, status = 'failed') {
+    const stamp = demoStamp()
+    executionsState.push({
+      kind: 'agent',
+      timestamp: stamp,
+      status,
+      decisionId: id,
+      line: executionsState.length + 1,
+      agent: 'opencode',
+      model: 'demo',
+      task: 'Seeded failed run',
+      command: null,
+      exitCode: 1,
+      durationMs: 1200,
+      cost: null,
+      toolCalls: [],
+      output: '',
+      stderr: 'seeded failure',
+    })
+  },
 }
 
 const target = document.getElementById('app')

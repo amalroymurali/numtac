@@ -113,7 +113,9 @@ await waitFor(`(${status}) === 'running'`, 3_000, 'the run to start')
 await evaluate(closeConsole)
 await waitFor(`(${execute})?.textContent.includes('EXECUTING')`, 2_000, 'the background run')
 assert.equal(
-  await evaluate(`document.querySelector('.composer textarea')?.disabled ?? true`),
+  await evaluate(
+    `[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'New decision')?.disabled ?? true`,
+  ),
   false,
   'the proposal composer is disabled while Execute runs',
 )

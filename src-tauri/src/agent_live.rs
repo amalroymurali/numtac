@@ -653,7 +653,7 @@ fn run_queue(
     }
 
     let summary = format!(
-        "{} decision(s) failed; the successful decisions are logged and the failed ones stay queued.",
+        "{} decision(s) failed; they are marked failed in the table and stay out of the queue until you retry them.",
         failures.len()
     );
     {

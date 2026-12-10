@@ -127,7 +127,7 @@ pub fn run(
         &format!("numtac-agent-{id}.md"),
         true,
         parameters.timeout_seconds.unwrap_or(DEFAULT_TIMEOUT_SECONDS),
-        "Work through the attached NumTacStudio brief and carry out its task.",
+        "The attached file is the chapter brief. Read it first, then carry out its Task section. Do not search the disk for the brief.",
     )?;
 
     let label = outcome_label(&spawned);
@@ -182,7 +182,7 @@ pub fn run_live(
         &format!("numtac-agent-{id}.md"),
         true,
         parameters.timeout_seconds.map(Duration::from_secs),
-        "Work through the attached NumTacStudio brief and carry out its task.",
+        "The attached file is the chapter brief. Read it first, then carry out its Task section. Do not search the disk for the brief.",
         observer,
         cancel,
     )?;

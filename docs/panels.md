@@ -137,12 +137,15 @@ append-only `decisions.qmd`:
 - **✦ Ask agent** in the composer drafts one line; the scientist reviews it,
   presses **Add proposal**, then signs the row.
 - **EXECUTE n** opens the **Build agent** console and runs every signed,
-  verified build decision that has no successful agent execution yet. It calls
-  the build agent sequentially, so each decision gets its own `### Agent …`
-  post-execute entry with the tool calls and the final update. A per-decision
-  failure does **not** stop the queue: the console marks that item `failed`,
-  records the error, and continues with the next decision; the run finishes as
-  `failed` with a summary, and the failed decisions stay queued for a retry.
+  verified build decision that has no successful agent execution yet and whose
+  last attempt did not fail. It calls the build agent sequentially, so each
+  decision gets its own `### Agent …` post-execute entry with the tool calls and
+  the final update. A per-decision failure does **not** stop the queue: the
+  console marks that item `failed`, records the error, and continues with the
+  next decision; the run finishes as `failed` with a summary. A decision whose
+  last run failed is marked **failed** in the table and stays **out of the
+  queue**, so a later Execute cannot retry it silently; its **Retry** button
+  runs it again explicitly, and re-signing it also counts as a fresh attempt.
   The console streams the model's reasoning, tool calls, tool outputs and stderr
   as they happen; a failure is shown in the activity log, in the conversation
   and in a banner, so the model's own error message reaches the scientist

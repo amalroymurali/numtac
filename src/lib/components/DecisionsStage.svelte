@@ -157,6 +157,31 @@
     )
   }
 
+  /** The most recent agent run for an id, or null. */
+  function latestAgentExecution(id: string | null): ExecutionEntry | null {
+    if (!id) return null
+    const runs = executions.filter(
+      (entry) => entry.decisionId === id && entry.kind === 'agent',
+    )
+    return runs.length > 0 ? runs[runs.length - 1] : null
+  }
+
+  /**
+   * A run was attempted and did not succeed. Such a decision must not put
+   * itself back in the queue: a failure that retries on its own is invisible
+   * work. Retry is explicit, and re-signing the decision counts as a fresh
+   * attempt because its timestamp moves past the failed run's.
+   */
+  function isFailed(item: Decision): boolean {
+    if (isExecuted(item)) return false
+    const latest = latestAgentExecution(item.id)
+    if (!latest || latest.status === 'ok' || latest.status === 'cancelled') {
+      return false
+    }
+    if (!item.timestamp) return true
+    return item.timestamp <= latest.timestamp
+  }
+
   /** Only an unsigned proposal with no execution record may be deleted. */
   function canDelete(item: Decision): boolean {
     if (!item.id || item.signature !== null) return false
@@ -253,7 +278,8 @@
       item.status === 'SIGNED' &&
       item.verified &&
       isBuildDecision(item) &&
-      !isExecuted(item)
+      !isExecuted(item) &&
+      !isFailed(item)
     )
   }
 
@@ -474,13 +500,8 @@
     void refreshAgentRun()
   }
 
-  async function executeQueue(): Promise<void> {
-    if (locked || agentStarting) return
-
-    const ids = queue
-      .map((item) => item.id)
-      .filter((id): id is string => Boolean(id))
-    if (ids.length === 0) return
+  async function startQueue(ids: string[]): Promise<void> {
+    if (locked || agentStarting || ids.length === 0) return
 
     agentOpen = true
     agentStarting = true
@@ -496,6 +517,19 @@
     } finally {
       agentStarting = false
     }
+  }
+
+  async function executeQueue(): Promise<void> {
+    if (locked || agentStarting) return
+    await startQueue(
+      queue.map((item) => item.id).filter((id): id is string => Boolean(id)),
+    )
+  }
+
+  /** Run one decision again after a failed attempt. */
+  async function retry(item: Decision): Promise<void> {
+    if (!item.id || locked || agentStarting) return
+    await startQueue([item.id])
   }
 
   async function cancelAgent(): Promise<void> {
@@ -747,6 +781,9 @@
                           {#if isExecuted(item)}
                             <span class="executed" title="executed by the build agent">executed</span>
                           {/if}
+                          {#if isFailed(item)}
+                            <span class="failed" title="the last run did not succeed">failed</span>
+                          {/if}
                           {#if item.historyCount > 1}
                             <span class="history" title="append-only transitions">{item.historyCount}</span>
                           {/if}
@@ -788,6 +825,15 @@
                                 : 'Edit this proposal'}
                               onclick={() => startEdit(item)}
                             >Edit</button>
+                          {/if}
+                          {#if isFailed(item)}
+                            <button
+                              type="button"
+                              class="retry"
+                              disabled={locked || agentStarting}
+                              title="Run this decision again; it stays out of the queue until you retry it"
+                              onclick={() => void retry(item)}
+                            >Retry</button>
                           {/if}
                           {#if canDelete(item)}
                             <button
@@ -1252,6 +1298,17 @@
     margin-left: 0.25rem;
   }
 
+  .failed {
+    font-size: 0.6rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--danger);
+    border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border));
+    border-radius: 999px;
+    padding: 0 0.3rem;
+    margin-left: 0.25rem;
+  }
+
   .tick {
     color: var(--ok);
     font-size: 0.7rem;
@@ -1293,6 +1350,11 @@
   }
 
   .actions button.delete {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 35%, var(--border-strong));
+  }
+
+  .actions button.retry {
     color: var(--danger);
     border-color: color-mix(in srgb, var(--danger) 35%, var(--border-strong));
   }
