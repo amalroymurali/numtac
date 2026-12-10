@@ -1447,6 +1447,24 @@ function demoStamp(): string {
       case 'submit_job':
         fail('sshNotConfigured', 'the demo backend has no cluster to submit to')
 
+      case 'job_set_host': {
+        const id = String(args.decisionId ?? '')
+        const host = String(args.host ?? '').trim()
+        if (!host) fail('badParameters', 'the host must be a single plain token')
+        const jobs = executionsState.filter(
+          (entry) => entry.kind === 'job' && entry.decisionId === id,
+        )
+        if (jobs.length === 0) fail('noJob', `decision ${id} has no submitted job`)
+        const last = jobs[jobs.length - 1]
+        executionsState.push({
+          ...last,
+          host,
+          timestamp: demoStamp(),
+          line: executionsState.length + 1,
+        })
+        return null
+      }
+
       case 'job_status': {
         const id = String(args.decisionId ?? '')
         const jobs = executionsState.filter(
@@ -2167,7 +2185,7 @@ function demoExternalEdit(chapterId: string, stage: Stage, text: string): void {
     }
   },
   /** Record a submitted job so the queued/executed rules can be exercised. */
-  seedJob(id: string, state = 'pending') {
+  seedJob(id: string, state = 'pending', host = 'prod') {
     executionsState.push({
       kind: 'job',
       timestamp: demoStamp(),
@@ -2184,7 +2202,7 @@ function demoExternalEdit(chapterId: string, stage: Stage, text: string): void {
       toolCalls: [],
       output: '',
       stderr: '',
-      host: 'prod',
+      host,
       remoteDir: '/scratch/chapter-01',
       script: 'run.sh',
       jobId: '481223',

@@ -235,6 +235,36 @@ fn parameter_host(decision: &Decision) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Records the ssh host for an already-submitted job, so Poke can ask.
+pub fn set_host(chapter: &Path, decision: &Decision, host: &str) -> AppResult<()> {
+    let id = decision
+        .id
+        .clone()
+        .ok_or_else(|| AppError::new("unknownDecision", "decision has no id"))?;
+    let host = host.trim();
+    if host.is_empty() || !safe_token(host) {
+        return Err(AppError::new(
+            "badParameters",
+            "the host must be a single plain token, e.g. prod",
+        ));
+    }
+
+    let executions = decision_log::list_executions(chapter)?;
+    let job = executions
+        .iter()
+        .rev()
+        .find(|entry| entry.kind == "job" && entry.decision_id == id && entry.job_id.is_some())
+        .ok_or_else(|| AppError::new("noJob", format!("decision {id} has no submitted job")))?;
+    let job_id = job.job_id.clone().unwrap_or_default();
+    let state = job.status.clone();
+
+    let block = format!(
+        "### Job {} [{state}]\n- decision: {id}\n- host: {host}\n- job-id: {job_id}\n- state: {state}",
+        signing::now_iso8601(),
+    );
+    decision_log::append(chapter, &block).map(|_| ())
+}
+
 fn query(host: &str, job_id: &str) -> AppResult<(String, String)> {
     let queued = run_ssh(host, &format!("squeue -h -j {job_id} -o %T"))?;
     let live = queued.lines().next().unwrap_or("").trim().to_string();

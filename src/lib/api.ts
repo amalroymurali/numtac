@@ -892,6 +892,15 @@ export interface JobState {
   raw: string
 }
 
+/** Records the ssh host for a submitted job so Poke can ask the cluster. */
+export async function jobSetHost(
+  chapterPath: string,
+  decisionId: string,
+  host: string,
+): Promise<void> {
+  return invoke<void>('job_set_host', { chapterPath, decisionId, host })
+}
+
 /** Reads a submitted job's Slurm state and records it. */
 export async function jobStatus(
   chapterPath: string,

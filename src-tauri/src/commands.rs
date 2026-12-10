@@ -816,6 +816,18 @@ pub fn job_status(chapter_path: String, decision_id: String) -> AppResult<JobSta
     ssh_bridge::status(chapter, &decision)
 }
 
+/// Records the ssh host for a submitted job so Poke can ask the cluster.
+#[tauri::command]
+pub fn job_set_host(
+    chapter_path: String,
+    decision_id: String,
+    host: String,
+) -> AppResult<()> {
+    let chapter = Path::new(&chapter_path);
+    let decision = find_decision(chapter, &decision_id)?;
+    ssh_bridge::set_host(chapter, &decision, &host)
+}
+
 fn find_decision(chapter: &Path, decision_id: &str) -> AppResult<Decision> {
     decision_log::list_decisions(chapter)?
         .into_iter()

@@ -185,6 +185,8 @@ append-only `decisions.qmd`:
   host for Poke is read from the `ssh <host> …` in the same tool call, or from
   the decision's `host` parameter. When neither exists the job is recorded as
   **UNKNOWN** and leaves the queue — the app never runs `ssh unknown …`.
+  A job like that offers **Set host**: give the ssh target once, the app records
+  it on the job, and Poke works from then on.
   The console streams the model's reasoning, tool calls, tool outputs and stderr
   as they happen; a failure is shown in the activity log, in the conversation
   and in a banner, so the model's own error message reaches the scientist

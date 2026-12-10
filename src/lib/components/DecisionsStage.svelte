@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
-  import { agentChat, agentRunView, cancelAgentRun, decide, deleteEntry, editDecision, jobStatus, listDecisions, listExecutions, proposeEntry, runDecision, startAgentQueue, submitJob, type AgentRunView, type ChapterEntry, type Decision, type ExecutionEntry } from '../api'
+  import { agentChat, agentRunView, cancelAgentRun, decide, deleteEntry, editDecision, jobSetHost, jobStatus, listDecisions, listExecutions, proposeEntry, runDecision, startAgentQueue, submitJob, type AgentRunView, type ChapterEntry, type Decision, type ExecutionEntry } from '../api'
   import { activity } from '../activity.svelte'
   import { scratchDraft } from '../scratchDraft.svelte'
   import { study } from '../study.svelte'
@@ -42,6 +42,9 @@
   let composerSigned = $state(false)
   let busy = $state<string | null>(null)
   let poking = $state<string | null>(null)
+  let hostTarget = $state<Decision | null>(null)
+  let hostValue = $state('')
+  let savingHost = $state(false)
   let agentOpen = $state(false)
   let agentRun = $state<AgentRunView | null>(null)
   let agentStarting = $state(false)
@@ -164,6 +167,14 @@
       default:
         return 'UNKNOWN'
     }
+  }
+
+  /** A submitted job with no usable ssh host: Poke cannot ask the cluster. */
+  function needsHost(item: Decision): boolean {
+    const job = latestJob(item)
+    if (!job) return false
+    const host = job.host?.trim() ?? ''
+    return host === '' || host === 'unknown'
   }
 
   function jobClass(state: string): string {
@@ -566,6 +577,30 @@
     await startQueue([item.id])
   }
 
+  async function saveHost(): Promise<void> {
+    if (!hostTarget?.id || savingHost) return
+    const target = chapter
+    const id = hostTarget.id
+    const host = hostValue.trim()
+    if (!host) {
+      actionError = 'Write the ssh host first, e.g. prod.'
+      return
+    }
+    savingHost = true
+    actionError = null
+    try {
+      await jobSetHost(target.path, id, host)
+      if (chapter.path !== target.path) return
+      hostTarget = null
+      await reloadLog()
+      notice = `Host set to ${host} — Poke can ask the cluster now.`
+    } catch (cause) {
+      if (chapter.path === target.path) actionError = describeError(cause)
+    } finally {
+      savingHost = false
+    }
+  }
+
   /** Ask the cluster for a submitted job's state; the only post-submit call. */
   async function poke(item: Decision): Promise<void> {
     if (!item.id || locked || poking === item.id) return
@@ -906,6 +941,18 @@
                               onclick={() => void poke(item)}
                             >{poking === item.id ? 'Poking…' : 'Poke'}</button>
                           {/if}
+                          {#if needsHost(item)}
+                            <button
+                              type="button"
+                              class="host"
+                              disabled={locked || savingHost}
+                              title="Record the ssh host for this job so Poke can ask the cluster"
+                              onclick={() => {
+                                hostTarget = item
+                                hostValue = ''
+                              }}
+                            >Set host</button>
+                          {/if}
                           {#if canDelete(item)}
                             <button
                               type="button"
@@ -982,6 +1029,45 @@
   oncancel={() => void cancelAgent()}
   onsend={sendAgentMessage}
 />
+
+{#if hostTarget}
+  <div
+    class="log-backdrop"
+    role="presentation"
+    onclick={(event) => {
+      if (event.target === event.currentTarget) hostTarget = null
+    }}
+  >
+    <div class="log-dialog host-dialog" role="dialog" aria-modal="true" aria-label="Set the job host">
+      <header>
+        <h2>Set the job host</h2>
+        <span class="spacer"></span>
+        <button type="button" class="ghost" onclick={() => (hostTarget = null)}>✕</button>
+      </header>
+      <p class="hint">
+        Job {latestJob(hostTarget)?.jobId ?? ''} has no ssh host in its record.
+        Give the host that can run <code>squeue</code>, for example
+        <code>prod</code>.
+      </p>
+      <input
+        type="text"
+        bind:value={hostValue}
+        placeholder="prod"
+        spellcheck="false"
+        aria-label="ssh host"
+      />
+      <div class="host-actions">
+        <button type="button" class="ghost" onclick={() => (hostTarget = null)}>Cancel</button>
+        <button
+          type="button"
+          class="primary"
+          disabled={savingHost || !hostValue.trim()}
+          onclick={() => void saveHost()}
+        >{savingHost ? 'Saving…' : 'Save'}</button>
+      </div>
+    </div>
+  </div>
+{/if}
 
 {#if viewingId}
   {@const viewed = all.find((item) => item.id === viewingId)}
@@ -1464,6 +1550,40 @@
   .actions button.poke {
     color: var(--accent);
     border-color: color-mix(in srgb, var(--accent) 35%, var(--border-strong));
+  }
+
+  .actions button.host {
+    color: var(--warn);
+    border-color: color-mix(in srgb, var(--warn) 35%, var(--border-strong));
+  }
+
+  .host-dialog {
+    padding: 0 0.9rem 0.9rem;
+  }
+
+  .host-dialog .hint {
+    margin: 0.4rem 0 0.5rem;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+
+  .host-dialog input {
+    width: 100%;
+    font: inherit;
+    font-size: 0.85rem;
+    color: var(--text);
+    background: var(--panel-alt);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 0.3rem 0.45rem;
+  }
+
+  .host-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.4rem;
+    margin-top: 0.7rem;
   }
 
   .actions button.delete.confirm {

@@ -189,6 +189,7 @@ pub fn run() {
             commands::opencode_last_reply,
             commands::submit_job,
             commands::job_status,
+            commands::job_set_host,
             commands::initial_study,
             commands::app_info
         ])
