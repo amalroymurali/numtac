@@ -96,6 +96,11 @@ function nextFingerprint(): string {
 // The harness keeps mutable copies so Sign/RUN actually change the demo state.
 const decisionsState = structuredClone(decisionsFixture) as Decision[]
 
+// Every block of `decisions.qmd` in file order: the demo's mirror of the real
+// `list_decision_blocks`. `decisionsState` holds one entry per id, while the log
+// appends a block per transition, so the two are kept in step by hand.
+let decisionBlocksState = structuredClone(decisionsFixture) as Decision[]
+
 // Read-only chat transcript, kept per chapter. The real backend rebuilds this
 // from `### Chat …` blocks in decisions.qmd.
 const chatState = new Map<string, { sessionId: string | null; turns: ChatTurn[] }>()
@@ -616,6 +621,9 @@ function demoStamp(): string {
       case 'list_decisions':
         return decisionsState
 
+      case 'list_decision_blocks':
+        return structuredClone(decisionBlocksState)
+
       case 'list_executions':
         return structuredClone(executionsState)
 
@@ -635,6 +643,8 @@ function demoStamp(): string {
         appendWorkbenchBlock(
           `## ${heading} ${stamp} [${decision.status}]\n- kind: ${decision.kind}\n- id: ${decision.id}\n- action: ${decision.action ?? ''}\n- parameters: ${decision.parameters ?? '{}'}\n- signature: demo-${decision.historyCount}\n- signed-by: demo\n- signed-at: ${stamp}`,
         )
+        // The log appends a new block; the old one keeps its own status.
+        decisionBlocksState.push({ ...decision })
         return { ...decision }
       }
 
@@ -668,6 +678,9 @@ function demoStamp(): string {
           raw: block,
         }
         decisionsState[index] = edited
+        // The backend deletes the old block and appends the rewritten one.
+        decisionBlocksState = decisionBlocksState.filter((b) => b.id !== edited.id)
+        decisionBlocksState.push({ ...edited })
         const key = 'chapter-01::decisions'
         const file = files.get(key)
         if (file && decision.raw) {
@@ -699,6 +712,7 @@ function demoStamp(): string {
           fail('executedDecision', 'an executed entry cannot be deleted')
         }
         decisionsState.splice(index, 1)
+        decisionBlocksState = decisionBlocksState.filter((b) => b.id !== decision.id)
         const key = 'chapter-01::decisions'
         const file = files.get(key)
         if (file && decision.raw) {
@@ -1316,6 +1330,7 @@ function demoStamp(): string {
           historyCount: 1,
         }
         decisionsState.push(decision)
+        decisionBlocksState.push({ ...decision })
         appendWorkbenchBlock(
           `## ${kind === 'surprise' ? 'Surprise' : 'Decision'} ${stamp} [SIGNED]\n- kind: ${kind}\n- id: ${id}\n- action: ${text}\n- parameters: {}\n- signature: demo-${id}\n- signed-by: demo\n- signed-at: ${stamp}`,
         )
@@ -1352,6 +1367,7 @@ function demoStamp(): string {
           historyCount: 1,
         }
         decisionsState.push(decision)
+        decisionBlocksState.push({ ...decision })
         appendWorkbenchBlock(
           `## ${kind === 'surprise' ? 'Surprise' : 'Decision'} ${stamp} [PROPOSED]\n- kind: ${kind}\n- id: ${id}\n- action: ${text}\n- parameters: {}`,
         )
@@ -1949,6 +1965,20 @@ function demoExternalEdit(chapterId: string, stage: Stage, text: string): void {
   appSave: async (chapterId: string, stage: Stage, text: string) => {
     docs.applyEdit(chapterId, stage, text)
     await docs.save(chapterId, stage)
+  },
+  seedBlocks(id: string, count: number, stamp: string | null = null) {
+    const template = decisionBlocksState.find((b) => b.id === id)
+    if (!template) throw new Error(`the demo backend has no block with id ${id}`)
+    for (let i = 0; i < count; i += 1) {
+      decisionBlocksState.push({
+        ...template,
+        id,
+        status: i % 2 === 0 ? 'SIGNED' : 'EXECUTED',
+        timestamp: stamp,
+        line: 10_000 + i,
+        what: `Seeded block ${i + 1}`,
+      })
+    }
   },
 }
 
