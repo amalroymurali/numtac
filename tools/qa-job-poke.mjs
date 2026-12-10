@@ -72,10 +72,14 @@ await send('Runtime.enable')
 await send('Page.navigate', { url: `${base}/demo.html?chapter=chapter-01&stage=decisions` })
 await sleep(2500)
 
-// A signed decision from the fixture; jobs do not need a verified signature.
-const id = 'c2b8e510'
+// Sign a proposal so it is a verified decision the queue accepts.
+const id = '7d1f0c4a'
 const row = `document.querySelector('tr[data-decision="${id}"]')`
 await waitFor(`Boolean(${row})`, 5_000, 'the fixture decision row')
+await evaluate(
+  `[...${row}.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Sign')?.click()`,
+)
+await waitFor(`${row}?.innerText.includes('SIGNED')`, 5_000, 'the signature')
 
 // A submitted job that is still waiting in Slurm's queue.
 await evaluate(`window.__NUMTAC_DEMO__.seedJob(${JSON.stringify(id)}, 'pending')`)
@@ -104,9 +108,33 @@ assert.match(
   'the Poke notice does not name the job',
 )
 
+// A waiting job keeps EXECUTE alive: Execute checks the job, not the agent.
+const execute = `[...document.querySelectorAll('button')].find((b) => b.innerText.startsWith('EXECUTE'))`
+assert.equal(
+  await evaluate(`(${execute})?.disabled`),
+  false,
+  'EXECUTE is dead while a job waits',
+)
+assert.match(await evaluate(`(${execute})?.innerText ?? ''`), /EXECUTE 1/, 'the waiting job is not in the queue')
+
+await evaluate(`(${execute})?.click()`)
+await waitFor(
+  `Boolean(document.querySelector('[aria-label="Build agent console"]'))`,
+  5_000,
+  'the console',
+)
+await waitFor(`${row}?.querySelector('.status')?.innerText === 'EXECUTED'`, 8_000, 'the job check')
+await waitFor(
+  `!(${execute})?.innerText.includes('EXECUTE 1')`,
+  5_000,
+  'the queue to empty',
+)
+assert.match(await evaluate(`(${execute})?.innerText ?? ''`), /EXECUTE 0/, 'a finished job still holds the queue')
+
 const { data } = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(data, 'base64'))
 console.log('job: a pending job reads SQUEUED and locks the decision')
 console.log('job: Poke reads the cluster state and the row follows it')
+console.log('job: a waiting job keeps EXECUTE alive and Execute checks it')
 console.log(`screenshot: ${out}`)
 socket.close()

@@ -1189,6 +1189,44 @@ function demoStamp(): string {
           decisions,
           `Execute ${decisions.length} signed decision(s).`,
         )
+        // A decision whose job is still queued or running is checked, not run.
+        const waitingJob = [...executionsState]
+          .reverse()
+          .find(
+            (entry) =>
+              entry.kind === 'job' &&
+              (entry.status === 'pending' || entry.status === 'running') &&
+              decisions.some((decision) => decision.id === entry.decisionId),
+          )
+        if (waitingJob) {
+          const laterCheck = (ms: number, fn: () => void) =>
+            setTimeout(() => {
+              if (!demoAgentCancelled) fn()
+            }, ms)
+          laterCheck(300, () => {
+            if (!demoAgentRun) return
+            const item = demoAgentRun.queue[0]
+            if (item) item.status = 'running'
+            demoAgentRun.currentDecision = waitingJob.decisionId
+            demoPushAgent('phase', `Checking job ${waitingJob.jobId}`, '')
+          })
+          laterCheck(700, () => {
+            if (!demoAgentRun) return
+            const next = waitingJob.status === 'pending' ? 'running' : 'completed'
+            executionsState.push({
+              ...waitingJob,
+              status: next,
+              timestamp: demoStamp(),
+              line: executionsState.length + 1,
+            })
+            const item = demoAgentRun.queue[0]
+            if (item) item.status = next
+            demoPushAgent('status', `Job ${waitingJob.jobId}: ${next}`, '')
+            demoFinishAgent('done', 'Done')
+          })
+          return structuredClone(demoAgentRun)
+        }
+
         if (new URLSearchParams(location.search).get('fail') === '1') {
           setTimeout(() => {
             if (!demoAgentRun) return

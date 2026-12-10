@@ -167,7 +167,10 @@ append-only `decisions.qmd`:
   silently. The draft stays in the ScratchPad, so copies there are expected.
 - **EXECUTE n** opens the **Build agent** console and runs every signed,
   verified build decision that has no successful agent execution yet and whose
-  last attempt did not fail. It calls the build agent sequentially, so each
+  last attempt did not fail. A decision whose job is still **SQUEUED** or
+  RUNNING is in the queue too, but Execute **checks the job** (a Poke) instead
+  of running the agent again, then moves on — so the button is never dead while
+  a job waits. It calls the build agent sequentially, so each
   decision gets its own `### Agent …` post-execute entry with the tool calls and
   the final update. A per-decision failure does **not** stop the queue: the
   console marks that item `failed`, records the error, and continues with the

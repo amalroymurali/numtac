@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::agent_bridge::{self, StreamObserver, ToolCall};
 use crate::decision_log::{self, Decision};
 use crate::signing;
+use crate::ssh_bridge;
 use crate::error::{AppError, AppResult};
 
 const MAX_EVENTS: usize = 800;
@@ -541,6 +542,19 @@ pub fn start_chat(
     Ok(initial)
 }
 
+/// A job this decision submitted that is still in Slurm's hands.
+fn outstanding_job(chapter: &Path, id: &str) -> Option<decision_log::ExecutionEntry> {
+    decision_log::list_executions(chapter)
+        .ok()?
+        .into_iter()
+        .filter(|entry| {
+            entry.kind == "job"
+                && entry.decision_id == id
+                && (entry.status == "pending" || entry.status == "running")
+        })
+        .last()
+}
+
 fn run_queue(
     run: &Arc<Mutex<Run>>,
     chapter: &Path,
@@ -555,6 +569,56 @@ fn run_queue(
 
         let id = decision.id.clone().unwrap_or_default();
         let task = task_of(decision);
+
+        // A decision whose job is still queued or running is not run again:
+        // Execute asks the cluster for its state and moves on.
+        if let Some(job) = outstanding_job(chapter, &id) {
+            let job_id = job.job_id.clone().unwrap_or_default();
+            {
+                let mut guard = lock(run)?;
+                guard.phase = format!("Checking job {job_id}");
+                guard.current_decision = Some(id.clone());
+                guard.current_task = Some(format!("Check job {job_id}"));
+                if let Some(item) = guard.queue.get_mut(index) {
+                    item.status = "running".to_string();
+                }
+                guard.push(
+                    "phase",
+                    format!("Job {job_id}"),
+                    "asking the cluster for its state".to_string(),
+                );
+            }
+
+            let result = ssh_bridge::status(chapter, decision);
+            let mut guard = lock(run)?;
+            guard.queue_done += 1;
+            match result {
+                Ok(state) => {
+                    if let Some(item) = guard.queue.get_mut(index) {
+                        item.status = state.state.clone();
+                    }
+                    guard.push(
+                        "status",
+                        format!("Job {job_id}: {}", state.state),
+                        String::new(),
+                    );
+                    guard.turn(
+                        "assistant",
+                        "job",
+                        format!("Job {job_id} is {}.", state.state),
+                    );
+                }
+                Err(err) => {
+                    if let Some(item) = guard.queue.get_mut(index) {
+                        item.status = "failed".to_string();
+                    }
+                    guard.push("error", "Job check failed", err.message.clone());
+                    guard.turn("assistant", "error", err.message.clone());
+                }
+            }
+            continue;
+        }
+
         {
             let mut guard = lock(run)?;
             guard.phase = format!("Decision {} of {}", index + 1, decisions.len());

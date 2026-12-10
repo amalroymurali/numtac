@@ -303,12 +303,16 @@
   })
 
   function isQueued(item: Decision): boolean {
+    const job = latestJob(item)
+    // A waiting job keeps the queue alive: Execute checks the job instead of
+    // running the agent again, so the button is never dead while a job waits.
+    const jobWaiting = job !== null && (job.status === 'pending' || job.status === 'running')
     return (
       item.kind === 'decision' &&
       item.status === 'SIGNED' &&
       item.verified &&
-      isBuildDecision(item) &&
-      !isExecuted(item) &&
+      (isBuildDecision(item) || jobWaiting) &&
+      (!isExecuted(item) || jobWaiting) &&
       !isFailed(item)
     )
   }
@@ -734,7 +738,7 @@
         type="button"
         class="execute"
         disabled={queue.length === 0 || locked}
-        title="Run every signed, unexecuted build decision with the LLM"
+        title="Run the signed build decisions and check the jobs that are still queued or running"
         onclick={executeQueue}
       >{agentRunning ? 'EXECUTING' : `EXECUTE ${queue.length}`}</button>
       <button
