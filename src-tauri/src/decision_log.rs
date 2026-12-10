@@ -901,16 +901,17 @@ pub fn edit_decision(
         ));
     }
 
-    for block in &matching {
-        if !matches!(block.status.as_str(), "PROPOSED" | "UNMARKED" | "SIGNED") {
-            return Err(AppError::new(
-                "notEditable",
-                format!(
-                    "{id} is {}; only a proposal or a signed decision can be edited",
-                    block.status
-                ),
-            ));
-        }
+    // Only the current answer counts: a decision that was rejected and later
+    // signed again is still editable, even though its history holds a REJECTED.
+    let latest = matching.last().expect("matching is not empty");
+    if !matches!(latest.status.as_str(), "PROPOSED" | "UNMARKED" | "SIGNED") {
+        return Err(AppError::new(
+            "notEditable",
+            format!(
+                "{id} is {}; only a proposal or a signed decision can be edited",
+                latest.status
+            ),
+        ));
     }
 
     let kind = matching
@@ -1385,6 +1386,21 @@ mod tests {
 
         let error = edit_decision(&chapter, &id, "Something else", "{}", "").unwrap_err();
         assert_eq!(error.code, "executedDecision");
+    }
+
+    #[test]
+    fn editing_a_decision_that_was_rejected_then_signed_again_is_allowed() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        let proposal = propose(&chapter, "decision", "Run the sweep", "{}").unwrap();
+        let id = proposal.id.clone().unwrap();
+        transition(&chapter, &id, "REJECTED").unwrap();
+        transition(&chapter, &id, "SIGNED").unwrap();
+
+        // The history holds a rejection, but the current answer is SIGNED.
+        let edited = edit_decision(&chapter, &id, "Run the sweep twice", "{}", "").unwrap();
+        assert_eq!(edited.status, "PROPOSED");
     }
 
     #[test]
