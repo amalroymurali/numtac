@@ -91,11 +91,12 @@ additional right column.
   saved. The block is not a decision: Decisions stays the only signed,
   append-only surface, and Instructions stays read-only for the session.
 
-A decision's text stays editable until it is executed. **Edit** rewrites the
-block in place — the old text is deleted and a fresh `PROPOSED` block with the
-same id is appended — so an edited signed decision loses its signature and must
-be signed again. Once an execution record exists the row is locked and Edit is
-not offered.
+A decision's text stays editable until it is executed, whatever its current
+answer is: a rejected or postponed decision can be rewritten and proposed
+again. **Edit** rewrites the block in place — the old text is deleted and a
+fresh `PROPOSED` block with the same id is appended — so an edited signed
+decision loses its signature and must be signed again. Once an execution record
+exists the row is locked and Edit is not offered.
 
 Chat is free conversation: nothing is appended to `decisions.qmd` when a
 message is sent.

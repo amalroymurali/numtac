@@ -58,15 +58,15 @@ editDecision(
 ): Promise<Decision>
 ```
 
-**Execution is the only lock.** A signed decision can still be edited; the edit
-drops its signature, so the log never keeps a signature over text it no longer
-covers, and the decision must be signed again. `id`, `kind` and the creation
-time of the block are not editable.
+**Execution is the only lock.** A decision can be edited whatever its current
+answer is — proposed, signed, rejected, postponed or deferred — and editing a
+signed one drops its signature, so the log never keeps a signature over text it
+no longer covers and the decision must be signed again. `id`, `kind` and the
+creation time of the block are not editable.
 
 Errors: `unknownDecision`, `executedDecision` (an execution record exists),
-`notEditable` (`REJECTED`/`DEFERRED`/`POSTPONED`), `emptyAction`, `logChanged`
-(the log moved while the edit was being typed), `invalidChapter`, plus the
-write errors of `decisions.qmd`.
+`emptyAction`, `logChanged` (the log moved while the edit was being typed),
+`invalidChapter`, plus the write errors of `decisions.qmd`.
 
 ## `audit_web_edit`
 

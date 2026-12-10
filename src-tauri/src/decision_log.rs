@@ -901,19 +901,8 @@ pub fn edit_decision(
         ));
     }
 
-    // Only the current answer counts: a decision that was rejected and later
-    // signed again is still editable, even though its history holds a REJECTED.
-    let latest = matching.last().expect("matching is not empty");
-    if !matches!(latest.status.as_str(), "PROPOSED" | "UNMARKED" | "SIGNED") {
-        return Err(AppError::new(
-            "notEditable",
-            format!(
-                "{id} is {}; only a proposal or a signed decision can be edited",
-                latest.status
-            ),
-        ));
-    }
-
+    // Execution is the only lock: a rejected, postponed or deferred decision is
+    // still a draft the scientist may change their mind about.
     let kind = matching
         .last()
         .map(|block| block.kind.clone())
@@ -1404,7 +1393,7 @@ mod tests {
     }
 
     #[test]
-    fn editing_a_rejected_decision_is_refused() {
+    fn editing_a_rejected_decision_is_allowed() {
         with_test_key();
         let tmp = tempfile::tempdir().unwrap();
         let chapter = chapter(tmp.path());
@@ -1412,8 +1401,21 @@ mod tests {
         let id = proposal.id.clone().unwrap();
         transition(&chapter, &id, "REJECTED").unwrap();
 
-        let error = edit_decision(&chapter, &id, "Run the sweep", "{}", "").unwrap_err();
-        assert_eq!(error.code, "notEditable");
+        let edited = edit_decision(&chapter, &id, "Run the sweep after all", "{}", "").unwrap();
+        assert_eq!(edited.status, "PROPOSED");
+    }
+
+    #[test]
+    fn editing_a_postponed_decision_is_allowed() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        let proposal = propose(&chapter, "decision", "Run the sweep", "{}").unwrap();
+        let id = proposal.id.clone().unwrap();
+        transition(&chapter, &id, "POSTPONED").unwrap();
+
+        let edited = edit_decision(&chapter, &id, "Run the sweep next month", "{}", "").unwrap();
+        assert_eq!(edited.status, "PROPOSED");
     }
 
     #[test]

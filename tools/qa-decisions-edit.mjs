@@ -121,6 +121,21 @@ assert.match(
   'the scientist was not told to sign again',
 )
 
+// A rejected decision is still a draft: it can be rewritten and proposed again.
+await evaluate(`${row('7d1f0c4a')}.querySelector('button[title^="Reject"]')?.click() ?? null`)
+await sleep(700)
+assert.equal(
+  await evaluate(`${row('7d1f0c4a')}.querySelector('.status').innerText.trim()`),
+  'REJECTED',
+  'the fixture row did not reject',
+)
+await editRow('7d1f0c4a', 'Run the Re_tau = 180 baseline on the M4 mesh')
+assert.equal(
+  await evaluate(`${row('7d1f0c4a')}.querySelector('.status').innerText.trim()`),
+  'PROPOSED',
+  'editing a rejected decision did not return it to PROPOSED',
+)
+
 // Executed decisions are locked: no Edit button.
 assert.equal(
   await evaluate(`(() => {
@@ -137,6 +152,7 @@ writeFileSync(out, Buffer.from(shot.data, 'base64'))
 
 console.log('edit: an unsigned proposal is replaced in place and stays PROPOSED')
 console.log('edit: a signed decision loses its signature and must be signed again')
+console.log('edit: a rejected decision can be rewritten and proposed again')
 console.log('edit: an executed decision offers no Edit button')
 console.log(`screenshot: ${out}`)
 socket.close()

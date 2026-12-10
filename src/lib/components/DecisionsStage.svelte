@@ -161,12 +161,12 @@
     return !activity.isRunning('decisions')
   }
 
-  /** Editable until an execution record exists; editing a signed row unsigns it. */
+  /**
+   * Editable until an execution record exists, whatever the current answer is:
+   * a rejected or postponed decision can be rewritten and proposed again.
+   */
   function canEdit(item: Decision): boolean {
     if (!item.id || locked) return false
-    if (item.status !== 'PROPOSED' && item.status !== 'UNMARKED' && item.status !== 'SIGNED') {
-      return false
-    }
     if (executionsFor(item.id).length > 0) return false
     return !activity.isRunning('decisions')
   }

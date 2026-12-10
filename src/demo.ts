@@ -641,9 +641,6 @@ function demoStamp(): string {
         if (executionsState.some((entry) => entry.decisionId === decision.id)) {
           fail('executedDecision', 'an executed decision cannot be edited')
         }
-        if (!['PROPOSED', 'UNMARKED', 'SIGNED'].includes(decision.status)) {
-          fail('notEditable', `${decision.status} cannot be edited`)
-        }
         const stamp = demoStamp()
         const heading = `## Decision ${stamp} [PROPOSED]`
         const action = String(args.action)
