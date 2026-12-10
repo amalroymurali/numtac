@@ -175,7 +175,7 @@ append-only `decisions.qmd`:
   last run failed is marked **failed** in the table and stays **out of the
   queue**, so a later Execute cannot retry it silently; its **Retry** button
   runs it again explicitly, and re-signing it also counts as a fresh attempt.
-  If the agent submits a Slurm job — its tool output contains
+  If the agent submits a Slurm job — a tool that actually ran `sbatch` returns
   `Submitted batch job <id>` — the app records a `### Job [pending]` entry,
   **stops that decision's run and moves to the next one**, so a long queue never
   holds the queue up; the row then reads SQUEUED and Poke brings it back. The

@@ -773,13 +773,29 @@ fn finish_run(run: &Arc<Mutex<Run>>, outcome: AppResult<()>) {
     };
     match outcome {
         Ok(()) => {
-            let done = guard.queue_done;
-            guard.push("status", "Done", format!("{done} decision(s) executed"));
-            guard.turn(
-                "assistant",
-                "result",
-                format!("Executed {done} decision(s)."),
-            );
+            let count = |status: &str| {
+                guard
+                    .queue
+                    .iter()
+                    .filter(|item| item.status == status)
+                    .count()
+            };
+            let executed = count("done");
+            let queued = count("queued");
+            let failed = count("failed");
+            let mut parts = Vec::new();
+            if executed > 0 {
+                parts.push(format!("{executed} executed"));
+            }
+            if queued > 0 {
+                parts.push(format!("{queued} queued"));
+            }
+            if failed > 0 {
+                parts.push(format!("{failed} failed"));
+            }
+            let summary = format!("{} decision(s): {}", guard.queue_done, parts.join(", "));
+            guard.push("status", "Done", summary.clone());
+            guard.turn("assistant", "result", summary);
             guard.finish("done", "Done");
         }
         Err(err) if err.code == "cancelled" => {
@@ -823,14 +839,22 @@ fn finish_chat(run: &Arc<Mutex<Run>>, outcome: AppResult<()>) {
 /// Reads `Submitted batch job <id>` out of a tool result, and the ssh host out
 /// of the command that produced it.
 fn job_from_tool(state: &Value) -> Option<(String, Option<String>)> {
-    let output = state.get("output").and_then(Value::as_str)?;
-    let job_id = submitted_job_id(output)?;
-    let host = state
+    // Only a tool that actually ran `sbatch` can submit a job. Without this a
+    // `read` or `grep` whose output happens to quote an old submission line
+    // would stop the wrong decision.
+    let command = state
         .get("input")
         .and_then(|input| input.get("command").or_else(|| input.get("cmd")))
-        .and_then(Value::as_str)
-        .and_then(ssh_host);
-    Some((job_id, host))
+        .and_then(Value::as_str)?;
+    if !command
+        .split_whitespace()
+        .any(|token| token == "sbatch" || token.ends_with("/sbatch"))
+    {
+        return None;
+    }
+    let output = state.get("output").and_then(Value::as_str)?;
+    let job_id = submitted_job_id(output)?;
+    Some((job_id, ssh_host(command)))
 }
 
 fn submitted_job_id(text: &str) -> Option<String> {
@@ -1326,6 +1350,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(job_from_tool(&read), None);
+
+        // A read whose output quotes an old submission must not count.
+        let quoted: Value = serde_json::from_str(
+            r#"{"status":"completed","input":{"path":"notes.md"},"output":"Submitted batch job 536834\n"}"#,
+        )
+        .unwrap();
+        assert_eq!(job_from_tool(&quoted), None);
+
+        let grep: Value = serde_json::from_str(
+            r#"{"status":"completed","input":{"command":"grep -n submitted notes.md"},"output":"Submitted batch job 536834\n"}"#,
+        )
+        .unwrap();
+        assert_eq!(job_from_tool(&grep), None);
     }
 
     #[test]
