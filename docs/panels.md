@@ -175,6 +175,11 @@ append-only `decisions.qmd`:
   last run failed is marked **failed** in the table and stays **out of the
   queue**, so a later Execute cannot retry it silently; its **Retry** button
   runs it again explicitly, and re-signing it also counts as a fresh attempt.
+  If the agent submits a Slurm job — its tool output contains
+  `Submitted batch job <id>` — the app records a `### Job [pending]` entry,
+  **stops that decision's run and moves to the next one**, so a long queue never
+  holds the queue up; the row then reads SQUEUED and Poke brings it back. The
+  host for Poke is read from the `ssh <host> …` in the same tool call.
   The console streams the model's reasoning, tool calls, tool outputs and stderr
   as they happen; a failure is shown in the activity log, in the conversation
   and in a banner, so the model's own error message reaches the scientist

@@ -16,7 +16,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::agent_bridge::{self, StreamObserver, ToolCall};
-use crate::decision_log::Decision;
+use crate::decision_log::{self, Decision};
+use crate::signing;
 use crate::error::{AppError, AppResult};
 
 const MAX_EVENTS: usize = 800;
@@ -163,6 +164,8 @@ struct Run {
     warning: Option<String>,
     cancel_requested: bool,
     cancel: Arc<AtomicBool>,
+    /// A Slurm job this decision submitted, detected from the agent's output.
+    job: Option<(String, Option<String>)>,
     seq: u64,
 }
 
@@ -195,6 +198,7 @@ impl Run {
             warning: None,
             cancel_requested: false,
             cancel: Arc::new(AtomicBool::new(false)),
+            job: None,
             seq: 0,
         }
     }
@@ -559,6 +563,7 @@ fn run_queue(
             guard.current_task = Some(task.clone());
             // A previous decision's error must not mark this one as failed.
             guard.error = None;
+            guard.job = None;
             if let Some(item) = guard.queue.get_mut(index) {
                 item.status = "running".to_string();
             }
@@ -570,15 +575,45 @@ fn run_queue(
             guard.turn("system", "decision", format!("{id} — {task}"));
         }
 
-        let observer = observer(run.clone());
+        let stop = Arc::new(AtomicBool::new(false));
+        let observer = observer(run.clone(), stop.clone());
         let cancel = lock(run)?.cancel.clone();
-        let result = agent_bridge::run_live(chapter, decision, observer, cancel);
+        let result =
+            agent_bridge::run_live(chapter, decision, observer, cancel, Some(stop.clone()));
 
         let mut guard = lock(run)?;
         guard.queue_done += 1;
 
         match result {
             Ok(agent_run) => {
+                // The agent submitted a Slurm job and the run was stopped on
+                // purpose: the decision is done, so record the job (the row
+                // then reads SQUEUED) and move to the next decision.
+                if let Some((job_id, host)) = guard.job.clone() {
+                    let block = format!(
+                        "### Job {} [pending]\n- decision: {id}\n- host: {}\n- job-id: {job_id}\n- state: pending",
+                        signing::now_iso8601(),
+                        host.as_deref().unwrap_or("unknown"),
+                    );
+                    if let Err(err) = decision_log::append(chapter, &block) {
+                        guard.push("error", "Job not recorded", err.message.clone());
+                    }
+                    if let Some(item) = guard.queue.get_mut(index) {
+                        item.status = "queued".to_string();
+                    }
+                    guard.push(
+                        "status",
+                        "Decision queued",
+                        format!("{id} submitted job {job_id}"),
+                    );
+                    guard.turn(
+                        "assistant",
+                        "queued",
+                        format!("Decision {id} submitted job {job_id}; moving on."),
+                    );
+                    continue;
+                }
+
                 let failed = agent_run.timed_out
                     || agent_run.exit_code != Some(0)
                     || guard.error.is_some();
@@ -671,7 +706,7 @@ fn chat_run(
     session: &str,
     message: &str,
 ) -> AppResult<()> {
-    let observer = observer(run.clone());
+    let observer = observer(run.clone(), Arc::new(AtomicBool::new(false)));
     let cancel = lock(run)?.cancel.clone();
     let result = agent_bridge::chat_live(chapter, decision, session, message, observer, cancel);
 
@@ -785,8 +820,61 @@ fn finish_chat(run: &Arc<Mutex<Run>>, outcome: AppResult<()>) {
     }
 }
 
-fn observer(run: Arc<Mutex<Run>>) -> StreamObserver {
-    Arc::new(move |is_stderr, line| handle_stream_line(line, is_stderr, &run))
+/// Reads `Submitted batch job <id>` out of a tool result, and the ssh host out
+/// of the command that produced it.
+fn job_from_tool(state: &Value) -> Option<(String, Option<String>)> {
+    let output = state.get("output").and_then(Value::as_str)?;
+    let job_id = submitted_job_id(output)?;
+    let host = state
+        .get("input")
+        .and_then(|input| input.get("command").or_else(|| input.get("cmd")))
+        .and_then(Value::as_str)
+        .and_then(ssh_host);
+    Some((job_id, host))
+}
+
+fn submitted_job_id(text: &str) -> Option<String> {
+    let marker = "Submitted batch job ";
+    let at = text.find(marker)? + marker.len();
+    let id: String = text[at..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    if id.is_empty() {
+        None
+    } else {
+        Some(id)
+    }
+}
+
+/// The first non-flag token after `ssh`, ignoring the options that take a value.
+fn ssh_host(command: &str) -> Option<String> {
+    let tokens: Vec<&str> = command.split_whitespace().collect();
+    let at = tokens
+        .iter()
+        .position(|token| *token == "ssh" || token.ends_with("/ssh"))?;
+    let mut index = at + 1;
+    while index < tokens.len() {
+        let token = tokens[index];
+        if token.starts_with('-') {
+            let takes_value = matches!(token, "-o" | "-p" | "-i" | "-l" | "-J" | "-F");
+            index += if takes_value { 2 } else { 1 };
+            continue;
+        }
+        return Some(token.trim_matches(|c| c == '"' || c == '\'').to_string());
+    }
+    None
+}
+
+fn observer(run: Arc<Mutex<Run>>, stop: Arc<AtomicBool>) -> StreamObserver {
+    Arc::new(move |is_stderr, line| {
+        handle_stream_line(line, is_stderr, &run);
+        // A job submission ends this decision's run: the queue moves on.
+        let submitted = run.lock().map(|guard| guard.job.is_some()).unwrap_or(false);
+        if submitted {
+            stop.store(true, Ordering::SeqCst);
+        }
+    })
 }
 
 fn handle_stream_line(line: &str, is_stderr: bool, run: &Arc<Mutex<Run>>) {
@@ -867,6 +955,20 @@ fn handle_stream_line(line: &str, is_stderr: bool, run: &Arc<Mutex<Run>>) {
                 .unwrap_or("tool")
                 .to_string();
             let state = part.get("state").unwrap_or(&Value::Null);
+            if guard.job.is_none() {
+                if let Some((job_id, host)) = job_from_tool(state) {
+                    guard.job = Some((job_id.clone(), host.clone()));
+                    guard.push(
+                        "status",
+                        "Job submitted",
+                        format!(
+                            "{job_id} on {}",
+                            host.as_deref().unwrap_or("unknown host")
+                        ),
+                    );
+                    // The observer stops this run once it sees the job.
+                }
+            }
             let status = state
                 .get("status")
                 .and_then(Value::as_str)
@@ -1197,4 +1299,46 @@ mod tests {
         assert!(view.queue.is_empty());
         assert!(!view.can_cancel);
     }
+
+    #[test]
+    fn finds_a_submitted_job_id() {
+        assert_eq!(
+            submitted_job_id("Submitted batch job 536915\n"),
+            Some("536915".to_string())
+        );
+        assert_eq!(submitted_job_id("sbatch: error: invalid"), None);
+        assert_eq!(submitted_job_id("Submitted batch job abc"), None);
+    }
+
+    #[test]
+    fn reads_a_job_and_its_host_from_a_tool_result() {
+        let state: Value = serde_json::from_str(
+            r#"{"status":"completed","input":{"command":"ssh prod \"cd /scratch/case && sbatch run.sh\""},"output":"Submitted batch job 536915\n"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            job_from_tool(&state),
+            Some(("536915".to_string(), Some("prod".to_string())))
+        );
+
+        let read: Value = serde_json::from_str(
+            r#"{"status":"completed","input":{"command":"ls"},"output":"README.md\n"}"#,
+        )
+        .unwrap();
+        assert_eq!(job_from_tool(&read), None);
+    }
+
+    #[test]
+    fn finds_the_ssh_host_of_a_submission() {
+        assert_eq!(
+            ssh_host("ssh prod \"cd /scratch && sbatch run.sh\""),
+            Some("prod".to_string())
+        );
+        assert_eq!(
+            ssh_host("ssh -o BatchMode=yes -p 22 prod sbatch run.sh"),
+            Some("prod".to_string())
+        );
+        assert_eq!(ssh_host("sbatch run.sh"), None);
+    }
+
 }

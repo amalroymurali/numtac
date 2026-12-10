@@ -157,6 +157,7 @@ pub fn run_live(
     decision: &Decision,
     observer: StreamObserver,
     cancel: Arc<AtomicBool>,
+    stop: Option<Arc<AtomicBool>>,
 ) -> AppResult<AgentRun> {
     let (id, parameters) = authorise(decision)?;
     let agent = allowed_agent(&parameters)?;
@@ -185,9 +186,20 @@ pub fn run_live(
         "The attached file is the chapter brief. Read it first, then carry out its Task section. Do not search the disk for the brief.",
         observer,
         cancel,
+        stop.clone(),
     )?;
 
-    let label = outcome_label(&spawned);
+    // A job submission stops the agent on purpose: the decision is done the
+    // moment `sbatch` returns, and the queue must move on.
+    let stopped_for_job = stop
+        .as_ref()
+        .map(|flag| flag.load(Ordering::SeqCst))
+        .unwrap_or(false);
+    let label = if stopped_for_job {
+        "queued".to_string()
+    } else {
+        outcome_label(&spawned)
+    };
     append_log(
         &chapter,
         &id,
@@ -198,7 +210,7 @@ pub fn run_live(
         &spawned,
     )?;
 
-    if spawned.cancelled {
+    if spawned.cancelled && !stopped_for_job {
         return Err(AppError::new(
             "cancelled",
             format!("decision {id} was stopped"),
@@ -738,6 +750,7 @@ fn execute_streaming(
     final_message: &str,
     observer: StreamObserver,
     cancel: Arc<AtomicBool>,
+    stop: Option<Arc<AtomicBool>>,
 ) -> AppResult<Spawned> {
     let prompt_path = std::env::temp_dir().join(prompt_name);
     std::fs::write(&prompt_path, prompt)
@@ -767,6 +780,7 @@ fn execute_streaming(
         timeout,
         Some(observer),
         cancel,
+        stop,
     );
     let _ = std::fs::remove_file(&prompt_path);
     result
@@ -808,6 +822,7 @@ fn execute_session_streaming(
         timeout,
         Some(observer),
         cancel,
+        None,
     )
 }
 
@@ -872,6 +887,7 @@ fn spawn_agent(
         Some(Duration::from_secs(timeout_seconds)),
         None,
         Arc::new(AtomicBool::new(false)),
+        None,
     )
 }
 
@@ -887,6 +903,7 @@ fn spawn_agent_streaming(
     timeout: Option<Duration>,
     observer: Option<StreamObserver>,
     cancel: Arc<AtomicBool>,
+    stop: Option<Arc<AtomicBool>>,
 ) -> AppResult<Spawned> {
     // The agent must never touch the audit log. Snapshot it before the run so a
     // raw write cannot hide behind our own append: `decision_log::append` would
@@ -917,7 +934,11 @@ fn spawn_agent_streaming(
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) => {
-                if cancel.load(Ordering::SeqCst) {
+                let job_stop = stop
+                    .as_ref()
+                    .map(|flag| flag.load(Ordering::SeqCst))
+                    .unwrap_or(false);
+                if cancel.load(Ordering::SeqCst) || job_stop {
                     let _ = child.kill();
                     let _ = child.wait();
                     cancelled = true;
@@ -2178,6 +2199,7 @@ mod tests {
             Some(Duration::from_secs(10)),
             None,
             Arc::new(AtomicBool::new(false)),
+            None,
         )
         .unwrap();
         appender.join().unwrap();
@@ -2221,6 +2243,7 @@ mod tests {
             Some(Duration::from_secs(10)),
             None,
             Arc::new(AtomicBool::new(false)),
+            None,
         )
         .err()
         .expect("the raw write was not detected");
@@ -2510,6 +2533,7 @@ mod tests {
             Some(Duration::from_secs(5)),
             Some(observer),
             Arc::new(AtomicBool::new(false)),
+            None,
         )
         .unwrap();
 
@@ -2544,6 +2568,7 @@ mod tests {
             None,
             None,
             Arc::new(AtomicBool::new(false)),
+            None,
         )
         .unwrap();
         assert!(!spawned.timed_out);
@@ -2582,6 +2607,7 @@ mod tests {
             Some(Duration::from_secs(20)),
             None,
             cancel,
+            None,
         )
         .unwrap();
         assert!(spawned.cancelled);
