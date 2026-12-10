@@ -49,8 +49,11 @@ Instructions, Results and the ScratchPad share `ProseStage`.
   popover with an inline/display toggle.
 - **Plot…** inserts a `plots/` figure at the cursor as
   `![caption](plots/file.html){#fig-id}`.
-- **✦ Agent at cursor** (⌘⏎) drafts a snippet into the buffer. Nothing reaches
-  disk until ⌘S. It is not offered in the ScratchPad.
+- **✦ Agent at cursor** (⌘⏎) opens the insertion popover: it signs an `insert`
+  decision, streams the model's **Thinking** and **Writing** as they happen,
+  and inserts the cleaned text in one transaction only when the run finishes.
+  **Stop** interrupts the session and leaves the buffer exactly as it was, and
+  nothing reaches disk until ⌘S. It is not offered in the ScratchPad.
 - **☰ Outline** shows a collapsible heading tree for the current document. It
   lists every ATX and setext heading, H1–H6, indented by level and ignoring
   fenced code blocks and YAML frontmatter. Click a heading to jump to it; use a

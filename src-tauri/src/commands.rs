@@ -36,9 +36,11 @@ pub fn open_study(path: String) -> AppResult<StudyIndex> {
 pub async fn insert_start(
     state: State<'_, InsertState>,
     chapter_path: String,
+    stage: String,
     instruction: String,
+    document: String,
 ) -> AppResult<InsertView> {
-    state.start(Path::new(&chapter_path), &instruction)
+    state.start(Path::new(&chapter_path), &stage, &instruction, &document)
 }
 
 /// The live insertion for one chapter, or an idle view.

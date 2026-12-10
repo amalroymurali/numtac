@@ -22,6 +22,7 @@ import type {
   ChatTurn,
   Decision,
   ExecutionEntry,
+  InsertView,
   PlotEntry,
   PresentDeck,
   PresentRunView,
@@ -126,6 +127,81 @@ const DEMO_CHAT_REPLY =
 
 // Post-execute records, in log order. The real backend parses them from
 // `### Agent`, `### Run`, `### Chat` and `### Job` blocks.
+type DemoInsert = { id: string; startedAt: number; cancelled: boolean }
+
+let demoInsert: DemoInsert | null = null
+
+const DEMO_INSERT_TEXT =
+  '## Why $Re_\\tau = 180$\n\n' +
+  'The friction Reynolds number $Re_\\tau = u_\\tau \\delta / \\nu$ sets the scale separation of the channel. ' +
+  'At $Re_\\tau = 180$ the near-wall cycle is resolved by the M2 mesh: the first cell stays inside $y^+ < 1$ while the run stays cheap enough to repeat.\n\n' +
+  'The reference profiles come from `data/re180-profile.csv`, digitised from Moser, Kim & Mansour (1999).'
+
+function demoInsertView(): InsertView {
+  if (!demoInsert) {
+    return {
+      chapterPath: '',
+      status: 'idle',
+      phase: 'Idle',
+      decisionId: null,
+      sessionId: null,
+      elapsedMs: 0,
+      reasoning: '',
+      text: '',
+      cleaned: null,
+      chars: 0,
+      error: null,
+      canCancel: false,
+    }
+  }
+  const elapsed = Date.now() - demoInsert.startedAt
+  const reasoning =
+    'The instruction asks for a paragraph. Reading instruct.qmd and results.qmd for the notation, then writing it.'
+  const base = {
+    chapterPath: '/demo/chapter-01',
+    decisionId: demoInsert.id,
+    sessionId: `ses_demo_${demoInsert.id}`,
+    elapsedMs: elapsed,
+    reasoning,
+    error: null as string | null,
+  }
+  if (demoInsert.cancelled) {
+    return {
+      ...base,
+      status: 'cancelled',
+      phase: 'Cancelled',
+      text: '',
+      cleaned: null,
+      chars: 0,
+      canCancel: false,
+    }
+  }
+  if (elapsed < 700) {
+    return { ...base, status: 'running', phase: 'Thinking', text: '', cleaned: null, chars: 0, canCancel: true }
+  }
+  if (elapsed < 2600) {
+    const chars = Math.min(DEMO_INSERT_TEXT.length, Math.floor((elapsed - 700) * 0.06))
+    return {
+      ...base,
+      status: 'running',
+      phase: 'Writing',
+      text: DEMO_INSERT_TEXT.slice(0, chars),
+      cleaned: null,
+      chars,
+      canCancel: true,
+    }
+  }
+  return {
+    ...base,
+    status: 'done',
+    phase: 'Done',
+    text: DEMO_INSERT_TEXT,
+    cleaned: DEMO_INSERT_TEXT,
+    chars: DEMO_INSERT_TEXT.length,
+    canCancel: false,
+  }
+}
+
 const executionsState: ExecutionEntry[] = [
   {
     kind: 'agent',
@@ -859,6 +935,56 @@ function demoStamp(): string {
         })
 
         return { decision: { ...decision }, run, insertion }
+      }
+
+      case 'insert_start': {
+        const instruction = String(args.instruction ?? '').trim()
+        if (!instruction) fail('emptyTask', 'write an instruction for the agent first')
+        const stage = String(args.stage ?? 'instruct')
+        const id = Math.random().toString(16).slice(2, 10)
+        const stamp = demoStamp()
+        const parameters = JSON.stringify({
+          agent: 'opencode',
+          model: null,
+          mode: 'insert',
+          stage,
+          task: instruction,
+          timeout_seconds: 300,
+        })
+        const decision: Decision = {
+          kind: 'decision',
+          id,
+          heading: `## Decision ${stamp} [SIGNED]`,
+          timestamp: stamp,
+          status: 'SIGNED',
+          action: `Insert into ${stage}: ${instruction}`,
+          parameters,
+          what: `Insert into ${stage}: ${instruction}`,
+          why: null,
+          signature: `demo-${id}`,
+          signedBy: 'demo',
+          signedAt: stamp,
+          line: 0,
+          raw: '',
+          verified: true,
+          historyCount: 1,
+        }
+        decisionsState.push(decision)
+        decisionBlocksState.push({ ...decision })
+        appendWorkbenchBlock(
+          `## Decision ${stamp} [SIGNED]\n- id: ${id}\n- action: ${decision.action}\n- parameters: ${parameters}\n- signature: demo-${id}\n- signed-by: demo\n- signed-at: ${stamp}`,
+        )
+        demoInsert = { id, startedAt: Date.now(), cancelled: false }
+        return demoInsertView()
+      }
+
+      case 'insert_run':
+        return demoInsertView()
+
+      case 'insert_cancel': {
+        if (!demoInsert) return false
+        demoInsert.cancelled = true
+        return true
       }
 
       case 'dispatch_agent': {

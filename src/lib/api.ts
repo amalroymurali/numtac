@@ -121,6 +121,8 @@ export interface InsertView {
   /** `idle`, `running`, `done`, `cancelled` or `failed`. */
   status: string
   phase: string
+  /** The signed decision this insertion runs under. */
+  decisionId: string | null
   sessionId: string | null
   elapsedMs: number
   reasoning: string
@@ -133,8 +135,13 @@ export interface InsertView {
 }
 
 /** Starts the live insertion; poll `insertRun` while it runs. */
-export async function insertStart(chapterPath: string, instruction: string): Promise<InsertView> {
-  return invoke<InsertView>('insert_start', { chapterPath, instruction })
+export async function insertStart(
+  chapterPath: string,
+  stage: string,
+  instruction: string,
+  document: string,
+): Promise<InsertView> {
+  return invoke<InsertView>('insert_start', { chapterPath, stage, instruction, document })
 }
 
 /** The current insertion view, or an idle one. */

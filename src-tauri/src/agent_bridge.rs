@@ -1120,7 +1120,7 @@ fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
 }
 
 /// The brief for an insertion: the target document with a marker at the cursor.
-fn build_insert_prompt(
+pub(crate) fn build_insert_prompt(
     chapter: &Path,
     stage: &str,
     instruction: &str,

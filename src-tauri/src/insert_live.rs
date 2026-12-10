@@ -4,10 +4,12 @@
 //! shows "Drafting…" and nothing else. This module drives an OpenCode session
 //! directly, the way `present_live` does for Present:
 //!
+//!   * sign an `insert` decision so the run is authorised and audited;
 //!   * create a read-only `plan` session at the chapter directory;
 //!   * subscribe to `/api/event` before sending the prompt;
 //!   * accumulate `session.reasoning.delta` and `session.text.delta`;
-//!   * interrupt the session on cancel.
+//!   * interrupt the session on cancel;
+//!   * append an `### Agent … [ok|failed|cancelled]` record for the decision.
 //!
 //! The buffer is never touched here: the caller inserts the cleaned text in one
 //! transaction when the run finishes, so a Stop leaves the document exactly as
@@ -22,8 +24,10 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::agent_bridge;
+use crate::decision_log::{self, Decision};
 use crate::error::{AppError, AppResult};
 use crate::opencode_web;
+use crate::signing;
 
 const RUN_TIMEOUT: Duration = Duration::from_secs(900);
 
@@ -36,6 +40,8 @@ pub struct InsertView {
     pub status: String,
     /// `Idle`, `Thinking`, `Writing`, `Done`, `Cancelled`, `Failed`.
     pub phase: String,
+    /// The signed decision this insertion runs under.
+    pub decision_id: Option<String>,
     pub session_id: Option<String>,
     pub elapsed_ms: u64,
     pub reasoning: String,
@@ -59,6 +65,10 @@ struct Run {
     chapter_path: String,
     status: String,
     phase: String,
+    decision_id: String,
+    agent: String,
+    model: Option<String>,
+    task: String,
     session_id: Option<String>,
     started: Instant,
     reasoning: String,
@@ -70,11 +80,15 @@ struct Run {
 }
 
 impl Run {
-    fn new(chapter: &Path) -> Self {
+    fn new(chapter: &Path, decision: &Decision) -> Self {
         Self {
             chapter_path: chapter.display().to_string(),
             status: "running".to_string(),
             phase: "Thinking".to_string(),
+            decision_id: decision.id.clone().unwrap_or_default(),
+            agent: "opencode".to_string(),
+            model: None,
+            task: decision.action.clone().unwrap_or_default(),
             session_id: None,
             started: Instant::now(),
             reasoning: String::new(),
@@ -91,6 +105,7 @@ impl Run {
             chapter_path: self.chapter_path.clone(),
             status: self.status.clone(),
             phase: self.phase.clone(),
+            decision_id: Some(self.decision_id.clone()),
             session_id: self.session_id.clone(),
             elapsed_ms: self.started.elapsed().as_millis() as u64,
             reasoning: self.reasoning.clone(),
@@ -99,6 +114,23 @@ impl Run {
             chars: self.text.chars().count(),
             error: self.error.clone(),
             can_cancel: self.status == "running",
+        }
+    }
+
+    fn idle(chapter: &Path) -> InsertView {
+        InsertView {
+            chapter_path: chapter.display().to_string(),
+            status: "idle".to_string(),
+            phase: "Idle".to_string(),
+            decision_id: None,
+            session_id: None,
+            elapsed_ms: 0,
+            reasoning: String::new(),
+            text: String::new(),
+            cleaned: None,
+            chars: 0,
+            error: None,
+            can_cancel: false,
         }
     }
 
@@ -133,39 +165,34 @@ impl InsertState {
     /// The current run, or an idle view when the chapter has none.
     pub fn view(&self, chapter: &Path) -> InsertView {
         let Some(run) = self.get(chapter) else {
-            return InsertView {
-                chapter_path: chapter.display().to_string(),
-                status: "idle".to_string(),
-                phase: "Idle".to_string(),
-                session_id: None,
-                elapsed_ms: 0,
-                reasoning: String::new(),
-                text: String::new(),
-                cleaned: None,
-                chars: 0,
-                error: None,
-                can_cancel: false,
-            };
+            return Run::idle(chapter);
         };
         run.lock()
             .map(|guard| guard.view())
             .unwrap_or_else(|_| InsertView {
-                chapter_path: chapter.display().to_string(),
-                status: "failed".to_string(),
-                phase: "Failed".to_string(),
-                session_id: None,
-                elapsed_ms: 0,
-                reasoning: String::new(),
-                text: String::new(),
-                cleaned: None,
-                chars: 0,
                 error: Some("the insertion state is poisoned".to_string()),
-                can_cancel: false,
+                ..Run::idle(chapter)
             })
     }
 
-    /// Starts a run and returns immediately; the popover polls [`view`].
-    pub fn start(&self, chapter: &Path, instruction: &str) -> AppResult<InsertView> {
+    /// Signs the decision, starts the run and returns immediately; the popover
+    /// polls [`view`].
+    pub fn start(
+        &self,
+        chapter: &Path,
+        stage: &str,
+        instruction: &str,
+        document: &str,
+    ) -> AppResult<InsertView> {
+        if stage == "decisions"
+            || stage == "scratchpad"
+            || crate::fs_guard::stage_file_name(stage).is_none()
+        {
+            return Err(AppError::new(
+                "badStage",
+                format!("cannot insert into {stage}; the ScratchPad is read-only"),
+            ));
+        }
         if instruction.trim().is_empty() {
             return Err(AppError::new(
                 "emptyTask",
@@ -176,8 +203,20 @@ impl InsertState {
             AppError::new("io", format!("cannot resolve {}: {err}", chapter.display()))
         })?;
 
+        let parameters = json!({
+            "agent": "opencode",
+            "model": Value::Null,
+            "mode": "insert",
+            "stage": stage,
+            "task": instruction.trim(),
+            "timeout_seconds": 300,
+        })
+        .to_string();
+        let action = format!("Insert into {stage}: {}", instruction.trim());
+        let decision = decision_log::sign_new(&chapter, "decision", &action, &parameters)?;
+
         let key = Self::key(&chapter);
-        let run = Arc::new(Mutex::new(Run::new(&chapter)));
+        let run = Arc::new(Mutex::new(Run::new(&chapter, &decision)));
         {
             let mut runs = self
                 .runs
@@ -187,9 +226,11 @@ impl InsertState {
         }
 
         let instruction = instruction.trim().to_string();
+        let document = document.to_string();
+        let stage = stage.to_string();
         let spawned = run.clone();
         tauri::async_runtime::spawn(async move {
-            drive(spawned, chapter, instruction).await;
+            drive(spawned, chapter, stage, instruction, document).await;
         });
 
         let view = run
@@ -223,43 +264,64 @@ impl InsertState {
     }
 }
 
-async fn drive(run: Arc<Mutex<Run>>, chapter: std::path::PathBuf, instruction: String) {
-    let result = drive_inner(&run, &chapter, &instruction).await;
-    if let Ok(mut guard) = run.lock() {
-        match result {
-            Ok(()) => {
-                if guard.terminal.is_none() {
-                    guard.terminal = Some(Terminal::Succeeded);
-                }
-            }
-            Err(err) => {
-                guard.error = Some(err.message.clone());
-                if guard.terminal.is_none() {
-                    guard.terminal = Some(Terminal::Failed(err.message));
-                }
-            }
+async fn drive(
+    run: Arc<Mutex<Run>>,
+    chapter: std::path::PathBuf,
+    stage: String,
+    instruction: String,
+    document: String,
+) {
+    let result = drive_inner(&run, &chapter, &stage, &instruction, &document).await;
+    let (status, phase, label) = match &result {
+        Ok(()) => ("done", "Done", "ok"),
+        Err(err) if err.code == "cancelled" => ("cancelled", "Cancelled", "cancelled"),
+        Err(_) => ("failed", "Failed", "failed"),
+    };
+
+    let (decision_id, agent, model, task, detail, duration) = {
+        let mut guard = match run.lock() {
+            Ok(guard) => guard,
+            Err(_) => return,
+        };
+        if let Err(err) = &result {
+            guard.error = Some(err.message.clone());
         }
-        match guard.terminal.clone() {
-            Some(Terminal::Succeeded) => guard.finish("done", "Done"),
-            Some(Terminal::Interrupted) => guard.finish("cancelled", "Cancelled"),
-            Some(Terminal::TimedOut) => {
-                guard.error = Some("the insertion timed out".to_string());
-                guard.finish("failed", "Failed");
-            }
-            Some(Terminal::Failed(message)) => {
-                guard.error = Some(message);
-                guard.finish("failed", "Failed");
-            }
-            None => guard.finish("failed", "Failed"),
-        }
-    }
+        guard.finish(status, phase);
+        let detail = if label == "ok" {
+            guard.cleaned.clone().unwrap_or_default()
+        } else {
+            guard.error.clone().unwrap_or_default()
+        };
+        (
+            guard.decision_id.clone(),
+            guard.agent.clone(),
+            guard.model.clone(),
+            guard.task.clone(),
+            detail,
+            guard.started.elapsed().as_millis() as u64,
+        )
+    };
+
+    let _ = append_agent_log(
+        &chapter,
+        &decision_id,
+        &agent,
+        model.as_deref(),
+        &task,
+        label,
+        duration,
+        &detail,
+    );
 }
 
 async fn drive_inner(
     run: &Arc<Mutex<Run>>,
     chapter: &Path,
+    stage: &str,
     instruction: &str,
+    document: &str,
 ) -> AppResult<()> {
+    let prompt = agent_bridge::build_insert_prompt(chapter, stage, instruction, document)?;
     let api = Api::connect().await?;
     let session = api.create_session(chapter, "Agent at cursor").await?;
     if let Ok(mut guard) = run.lock() {
@@ -269,7 +331,7 @@ async fn drive_inner(
     let response = api.events().await?;
     let reader = tokio::spawn(read_events(response, session.clone(), run.clone()));
 
-    if let Err(err) = api.prompt(&session, instruction).await {
+    if let Err(err) = api.prompt(&session, &prompt).await {
         reader.abort();
         return Err(err);
     }
@@ -278,7 +340,19 @@ async fn drive_inner(
     reader.abort();
 
     match terminal {
-        Terminal::Succeeded => Ok(()),
+        Terminal::Succeeded => {
+            let cleaned = run
+                .lock()
+                .map(|guard| agent_bridge::clean_insertion(&guard.text))
+                .unwrap_or_default();
+            if cleaned.trim().is_empty() {
+                return Err(AppError::new(
+                    "emptyInsertion",
+                    "the agent returned no text to insert",
+                ));
+            }
+            Ok(())
+        }
         Terminal::Interrupted => Err(AppError::new("cancelled", "the insertion was cancelled")),
         Terminal::TimedOut => {
             let _ = api.interrupt(&session).await;
@@ -286,6 +360,42 @@ async fn drive_inner(
         }
         Terminal::Failed(message) => Err(AppError::new("insertRun", message)),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn append_agent_log(
+    chapter: &Path,
+    decision_id: &str,
+    agent: &str,
+    model: Option<&str>,
+    task: &str,
+    label: &str,
+    duration_ms: u64,
+    detail: &str,
+) -> AppResult<()> {
+    let one_line = |text: &str, max: usize| {
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if flat.chars().count() <= max {
+            flat
+        } else {
+            let head: String = flat.chars().take(max).collect();
+            format!("{head}…")
+        }
+    };
+    let mut block = format!(
+        "### Agent {} [{label}]\n- decision: {decision_id}\n- agent: {agent}\n- model: {}\n- task: {}\n- exit-code: {}\n- duration-ms: {duration_ms}\n- tool-calls: 0\n",
+        signing::now_iso8601(),
+        model.unwrap_or("default"),
+        one_line(task, 200),
+        if label == "ok" { 0 } else { 1 },
+    );
+    if !detail.trim().is_empty() {
+        block.push_str(&format!(
+            "\n#### Output\n\n~~~text\n{}\n~~~\n",
+            detail.trim_end()
+        ));
+    }
+    decision_log::append(chapter, &block).map(|_| ())
 }
 
 async fn wait_terminal(run: &Arc<Mutex<Run>>, timeout: Duration) -> AppResult<Terminal> {
@@ -426,7 +536,10 @@ impl Api {
             .connect_timeout(Duration::from_secs(10))
             .build()
             .map_err(|err| {
-                AppError::new("insertApi", format!("cannot build the event client: {err}"))
+                AppError::new(
+                    "insertApi",
+                    format!("cannot build the event client: {err}"),
+                )
             })?;
         Ok(Self {
             base,
@@ -550,7 +663,25 @@ mod tests {
     use super::*;
 
     fn run() -> Arc<Mutex<Run>> {
-        Arc::new(Mutex::new(Run::new(Path::new("/tmp/chapter-01"))))
+        let decision = Decision {
+            kind: "decision".to_string(),
+            id: Some("abc12345".to_string()),
+            heading: "## Decision 2026-12-10T00:00:00Z [SIGNED]".to_string(),
+            timestamp: Some("2026-12-10T00:00:00Z".to_string()),
+            status: "SIGNED".to_string(),
+            action: Some("Insert into results: add a paragraph".to_string()),
+            parameters: Some("{}".to_string()),
+            what: None,
+            why: None,
+            signature: Some("sig".to_string()),
+            signed_by: Some("test".to_string()),
+            signed_at: Some("2026-12-10T00:00:00Z".to_string()),
+            line: 0,
+            raw: String::new(),
+            verified: true,
+            history_count: 1,
+        };
+        Arc::new(Mutex::new(Run::new(Path::new("/tmp/chapter-01"), &decision)))
     }
 
     #[test]
@@ -632,6 +763,7 @@ mod tests {
         assert_eq!(view.status, "done");
         assert_eq!(view.cleaned.as_deref(), Some("# Title\nbody"));
         assert_eq!(view.chars, 28);
+        assert_eq!(view.decision_id.as_deref(), Some("abc12345"));
         assert!(!view.can_cancel);
     }
 
@@ -642,12 +774,26 @@ mod tests {
         assert_eq!(view.status, "idle");
         assert_eq!(view.phase, "Idle");
         assert_eq!(view.chars, 0);
+        assert!(view.decision_id.is_none());
     }
 
     #[test]
     fn start_refuses_an_empty_instruction() {
         let state = InsertState::default();
-        let err = state.start(Path::new("/tmp"), "   ").unwrap_err();
+        let err = state
+            .start(Path::new("/tmp"), "results", "   ", "doc")
+            .unwrap_err();
         assert_eq!(err.code, "emptyTask");
+    }
+
+    #[test]
+    fn start_refuses_the_scratchpad_and_decisions() {
+        let state = InsertState::default();
+        for stage in ["scratchpad", "decisions"] {
+            let err = state
+                .start(Path::new("/tmp"), stage, "add a line", "doc")
+                .unwrap_err();
+            assert_eq!(err.code, "badStage", "{stage}");
+        }
     }
 }

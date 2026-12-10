@@ -1,6 +1,14 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
-  import { agentInsert, listPlots, type ChapterEntry, type PlotEntry } from '../api'
+  import {
+    insertCancel,
+    insertRun,
+    insertStart,
+    listPlots,
+    type ChapterEntry,
+    type InsertView,
+    type PlotEntry,
+  } from '../api'
   import { activeEditor } from '../activeEditor.svelte'
   import { docs } from '../docs.svelte'
   import { startColumnDrag } from '../drag'
@@ -76,6 +84,7 @@
   let open = $state(false)
   let instruction = $state('')
   let busy = $state(false)
+  let live = $state<InsertView | null>(null)
   let error = $state<string | null>(null)
   let notice = $state<string | null>(null)
   let anchor = $state({ left: 16, top: 16 })
@@ -433,6 +442,7 @@
     return out
   }
 
+  /** Polls the live run until it finishes; the buffer is untouched meanwhile. */
   async function send(): Promise<void> {
     if (!handle || !entry?.file || busy) return
 
@@ -449,23 +459,41 @@
     error = null
     handle.setReadOnly(true)
     try {
-      const result = await agentInsert(
-        chapter.path,
-        stage,
-        text,
-        markCursor(buffer, at),
-      )
-      handle.insert(at, pad(buffer, at, result.insertion))
-      open = false
-      instruction = ''
-      notice = `Inserted ${result.insertion.length} characters from ${result.decision.id} — ⌘S to save`
-      // The decision and the snippet are already in the decisions log.
-      await docs.load(chapter, 'decisions', { force: true })
+      let view = await insertStart(chapter.path, stage, text, markCursor(buffer, at))
+      live = view
+      while (view.status === 'running') {
+        await new Promise((resolve) => setTimeout(resolve, 120))
+        view = await insertRun(chapter.path)
+        live = view
+      }
+
+      if (view.status === 'done' && view.cleaned) {
+        handle.insert(at, pad(buffer, at, view.cleaned))
+        open = false
+        instruction = ''
+        notice = `Inserted ${view.cleaned.length} characters from ${view.decisionId ?? 'the agent'} — ⌘S to save`
+        // The decision and the snippet are already in the decisions log.
+        await docs.load(chapter, 'decisions', { force: true })
+      } else if (view.status === 'cancelled') {
+        error = 'Stopped. The buffer is unchanged.'
+      } else {
+        error = view.error ?? 'The insertion failed.'
+      }
     } catch (cause) {
       error = describeError(cause)
     } finally {
       busy = false
+      live = null
       handle?.setReadOnly(false)
+    }
+  }
+
+  async function stop(): Promise<void> {
+    if (!busy) return
+    try {
+      await insertCancel(chapter.path)
+    } catch (cause) {
+      error = describeError(cause)
     }
   }
 
@@ -908,6 +936,25 @@
       disabled={busy}
     ></textarea>
 
+    {#if live && busy}
+      <div class="live" aria-live="polite">
+        <div class="pane">
+          <div class="pane-head">
+            <span>{live.phase === 'Thinking' ? 'Thinking' : 'Thinking · done'}</span>
+            <span class="pane-meta">{Math.round(live.elapsedMs / 1000)} s</span>
+          </div>
+          <pre class="thinking">{live.reasoning || '…'}</pre>
+        </div>
+        <div class="pane">
+          <div class="pane-head">
+            <span>Writing</span>
+            <span class="pane-meta">{live.chars} chars</span>
+          </div>
+          <pre class="writing">{live.text}<span class="caret" aria-hidden="true">▍</span></pre>
+        </div>
+      </div>
+    {/if}
+
     {#if error}
       <p class="pop-error" role="alert">{error}</p>
     {/if}
@@ -915,18 +962,17 @@
     <div class="pop-actions">
       <span class="pop-hint">
         {busy
-          ? 'Drafting…'
+          ? 'Nothing reaches the document until the run finishes.'
           : 'The snippet lands here; nothing is saved until you press ⌘S.'}
       </span>
       <button type="button" class="ghost" disabled={busy} onclick={close}>Cancel</button>
-      <button
-        type="button"
-        class="primary"
-        disabled={busy || !instruction.trim()}
-        onclick={send}
-      >
-        {busy ? 'Drafting…' : 'Insert'}
-      </button>
+      {#if busy}
+        <button type="button" class="stop" onclick={() => void stop()}>Stop</button>
+      {:else}
+        <button type="button" class="primary" disabled={!instruction.trim()} onclick={send}>
+          Insert
+        </button>
+      {/if}
     </div>
   </div>
 {/if}
@@ -1556,6 +1602,81 @@
     margin: 0;
     font-size: 0.72rem;
     color: var(--danger);
+  }
+
+  .live {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    max-height: 18rem;
+    overflow: auto;
+  }
+
+  .pane {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel-alt);
+    overflow: hidden;
+  }
+
+  .pane-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 0.18rem 0.45rem;
+    font-size: 0.62rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .pane-meta {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .thinking,
+  .writing {
+    margin: 0;
+    padding: 0.4rem 0.5rem;
+    max-height: 8rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 0.72rem;
+    line-height: 1.45;
+  }
+
+  .thinking {
+    color: var(--muted);
+    font-style: italic;
+  }
+
+  .writing {
+    font-family: var(--cm-font, ui-monospace, Menlo, monospace);
+    color: var(--text);
+  }
+
+  .caret {
+    color: var(--accent);
+    animation: blink 1s steps(2, start) infinite;
+  }
+
+  @keyframes blink {
+    to {
+      visibility: hidden;
+    }
+  }
+
+  .stop {
+    font: inherit;
+    font-size: 0.74rem;
+    border-radius: 5px;
+    padding: 0.2rem 0.6rem;
+    cursor: pointer;
+    color: #fff;
+    background: var(--danger);
+    border: 1px solid var(--danger);
   }
 
   .pop-actions {
