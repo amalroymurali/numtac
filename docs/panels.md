@@ -47,6 +47,9 @@ Instructions, Results and the ScratchPad share `ProseStage`.
 - Markdown is styled in place; the caret's line reveals its source.
 - Maths is rendered with KaTeX. Click an equation to edit its LaTeX in a
   popover with an inline/display toggle.
+- Decision drafts live here: **New decision** in the Decisions panel appends a
+  `## Decision draft` template, and **⇪ Push as proposal** turns the draft under
+  the cursor into an unsigned proposal. Several drafts may sit in one file.
 - **Plot…** inserts a `plots/` figure at the cursor as
   `![caption](plots/file.html){#fig-id}`.
 - **✦ Agent at cursor** (⌘⏎) opens the insertion popover: it signs an `insert`
@@ -156,8 +159,12 @@ append-only `decisions.qmd`:
   signature made during a run waits for the next Execute, because the queue is
   fixed when the run starts. Execute, Build…, Run cmd, Submit and Delete stay
   disabled until it finishes.
-- **✦ Ask agent** in the composer drafts one line; the scientist reviews it,
-  presses **Add proposal**, then signs the row.
+- **New decision** does not open a dialog. It switches to the **ScratchPad** and
+  appends a `## Decision draft` template with a **What** line (the one the table
+  lists) and a **Why** section (shown only in the viewer). Write there, then
+  **⇪ Push as proposal** creates an **unsigned PROPOSED** decision and returns
+  to the table. Signing is always a separate click; nothing is ever signed
+  silently. The draft stays in the ScratchPad, so copies there are expected.
 - **EXECUTE n** opens the **Build agent** console and runs every signed,
   verified build decision that has no successful agent execution yet and whose
   last attempt did not fail. It calls the build agent sequentially, so each

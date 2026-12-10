@@ -72,32 +72,10 @@ await send('Runtime.enable')
 await send('Page.navigate', { url: `${base}/demo.html?chapter=chapter-01&stage=decisions` })
 await sleep(2500)
 
-const what = 'QA queued job'
-await evaluate(
-  `[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'New decision')?.click()`,
-)
-await waitFor(`Boolean(document.querySelector('.dialog'))`, 3_000, 'the editor popup')
-await evaluate(`(() => {
-  const input = document.querySelector('.dialog input[type="text"]')
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-  setter.call(input, ${JSON.stringify(what)})
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-})()`)
-await sleep(200)
-await evaluate(`document.querySelector('.dialog footer .primary')?.click()`)
-await waitFor(`!document.querySelector('.dialog')`, 5_000, 'the editor popup to close')
-
-const id = await evaluate(`(() => {
-  const tr = [...document.querySelectorAll('tr[data-decision]')].find((row) => row.innerText.includes(${JSON.stringify(what)}))
-  return tr?.dataset.decision ?? null
-})()`)
-assert.ok(id, 'the drafted decision has no row')
+// A signed decision from the fixture; jobs do not need a verified signature.
+const id = 'c2b8e510'
 const row = `document.querySelector('tr[data-decision="${id}"]')`
-
-await evaluate(
-  `[...${row}.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Sign')?.click()`,
-)
-await waitFor(`${row}?.innerText.includes('SIGNED')`, 5_000, 'the signature')
+await waitFor(`Boolean(${row})`, 5_000, 'the fixture decision row')
 
 // A submitted job that is still waiting in Slurm's queue.
 await evaluate(`window.__NUMTAC_DEMO__.seedJob(${JSON.stringify(id)}, 'pending')`)

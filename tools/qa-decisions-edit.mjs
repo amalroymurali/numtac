@@ -144,11 +144,19 @@ assert.equal(
   'editing a rejected decision did not return it to PROPOSED',
 )
 
-// Drafting: real typing into the What field and the Why editor.
+// The editor popup keeps what is typed into What and Why, and the viewer
+// shows the Why. New decisions are drafted in the ScratchPad now, so this
+// exercises the same dialog through Edit.
 const what = 'Distinct what line for the QA'
 const why = 'Because the QA needs a why that only the viewer shows.'
-await evaluate(`[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'New decision')?.click()`)
+await evaluate(`${row('7d1f0c4a')}.querySelector('button.edit')?.click()`)
 await waitFor(`Boolean(document.querySelector('.dialog'))`, 3_000, 'the editor popup')
+await evaluate(`(() => {
+  const el = document.querySelector('.dialog input[type="text"]')
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+  setter.call(el, '')
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+})()`)
 await evaluate(`document.querySelector('.dialog input[type="text"]')?.focus()`)
 await send('Input.insertText', { text: what })
 await evaluate(`document.querySelector('.dialog .cm-content')?.focus()`)
@@ -166,9 +174,8 @@ assert.match(
 )
 await evaluate(`document.querySelector('.dialog footer .primary')?.click()`)
 await waitFor(`!document.querySelector('.dialog')`, 5_000, 'the editor popup to close')
-const added = `[...document.querySelectorAll('tbody tr[data-decision]')].find((tr) => tr.innerText.includes(${JSON.stringify(what)}))`
-await waitFor(`Boolean(${added})`, 5_000, 'the new proposal row')
-await evaluate(`${added}.querySelector('button.what').click()`)
+await waitFor(`${row('7d1f0c4a')}?.innerText.includes('Distinct what line')`, 5_000, 'the edited row')
+await evaluate(`${row('7d1f0c4a')}.querySelector('button.what').click()`)
 await waitFor(`Boolean(document.querySelector('.log-dialog.viewer'))`, 3_000, 'the viewer')
 assert.match(
   await evaluate(`document.querySelector('.log-dialog.viewer .viewer-body')?.innerText ?? ''`),

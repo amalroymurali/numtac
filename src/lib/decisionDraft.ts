@@ -1,0 +1,90 @@
+/** Decision drafts written in the ScratchPad.
+ *
+ * A draft is a `## Decision draft` section with a `### What` and a `### Why`
+ * subsection. What becomes the one line the Decisions table lists; Why is the
+ * reasoning the viewer shows. Pushing a draft creates an unsigned PROPOSED
+ * decision — signing is always the scientist's own click.
+ */
+
+export interface DecisionDraft {
+  /** Offset of the `## Decision draft` heading. */
+  start: number
+  /** Offset just past the block. */
+  end: number
+  what: string
+  why: string
+}
+
+const HEADING = /^##\s+Decision draft\b/
+
+/** The block a new draft starts with; the caret goes under `### What`. */
+export function decisionTemplate(stamp: string): string {
+  return `\n\n## Decision draft — ${stamp}\n\n### What\n\n### Why\n\n`
+}
+
+/** Offset in `template` just after `### What`, where typing should begin. */
+export function whatOffset(template: string): number {
+  const marker = '### What'
+  const at = template.indexOf(marker)
+  if (at < 0) return template.length
+  const after = at + marker.length
+  return after + (template.slice(after).match(/^\n\n/) ? 2 : 1)
+}
+
+function section(block: string, name: string): string {
+  const heading = new RegExp(`^###\\s+${name}\\s*$`, 'm')
+  const match = block.match(heading)
+  if (!match || match.index === undefined) return ''
+  const rest = block.slice(match.index + match[0].length)
+  const next = rest.search(/^#{2,3}\s/m)
+  return (next >= 0 ? rest.slice(0, next) : rest).trim()
+}
+
+export function findDrafts(text: string): DecisionDraft[] {
+  const drafts: DecisionDraft[] = []
+  const lines = text.split('\n')
+  let offset = 0
+  let open: number | null = null
+
+  const close = (end: number): void => {
+    if (open === null) return
+    const block = text.slice(open, end)
+    drafts.push({
+      start: open,
+      end,
+      what: section(block, 'What'),
+      why: section(block, 'Why'),
+    })
+  }
+
+  for (const line of lines) {
+    if (HEADING.test(line)) {
+      close(offset)
+      open = offset
+    } else if (/^##\s+/.test(line) && open !== null) {
+      close(offset)
+      open = null
+    }
+    offset += line.length + 1
+  }
+  close(text.length)
+  return drafts
+}
+
+/** The draft the cursor sits in, or null. */
+export function draftAt(text: string, cursor: number): DecisionDraft | null {
+  return (
+    findDrafts(text).find((draft) => cursor >= draft.start && cursor <= draft.end) ??
+    null
+  )
+}
+
+/** The first non-empty line of the What section. */
+export function whatLine(what: string): string {
+  return (
+    what
+      .split('\n')
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? ''
+  )
+}

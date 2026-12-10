@@ -2,6 +2,8 @@
   import { tick, untrack } from 'svelte'
   import { agentChat, agentRunView, cancelAgentRun, decide, deleteEntry, editDecision, jobStatus, listDecisions, listExecutions, proposeEntry, runDecision, startAgentQueue, submitJob, type AgentRunView, type ChapterEntry, type Decision, type ExecutionEntry } from '../api'
   import { activity } from '../activity.svelte'
+  import { scratchDraft } from '../scratchDraft.svelte'
+  import { study } from '../study.svelte'
   import { docs } from '../docs.svelte'
   import { describeError } from '../errors'
   import { promote } from '../promote.svelte'
@@ -234,6 +236,12 @@
     composerSigned = item.signature !== null || item.status === 'SIGNED'
     composeError = null
     composerOpen = true
+  }
+
+  /** New decisions are drafted in the ScratchPad, never signed here. */
+  function startDraft(): void {
+    scratchDraft.request()
+    study.setStage('scratchpad')
   }
 
   function startCompose(kind: Kind): void {
@@ -954,7 +962,7 @@
       class="primary"
       disabled={appendLocked}
       title="Propose a decision in the editor"
-      onclick={() => startCompose('decision')}
+      onclick={() => startDraft()}
     >New decision</button>
   </div>
 </div>

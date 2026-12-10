@@ -121,21 +121,29 @@ assert.equal(
 )
 
 const text = 'Proposal added while Execute is running'
+// New decision now drafts in the ScratchPad, even while Execute runs.
 await evaluate(`[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'New decision')?.click()`)
-await sleep(500)
-await evaluate(`(() => {
-  const input = document.querySelector('.dialog input[type="text"]')
-  if (!input) throw new Error('the What field is missing')
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-  setter.call(input, ${JSON.stringify(text)})
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-})()`)
-await sleep(150)
-await evaluate(`(() => {
-  const button = document.querySelector('.dialog footer .primary')
-  if (!button) throw new Error('the Add proposal button is missing')
-  button.click()
-})()`)
+await waitFor(
+  `document.querySelector('[data-stage][aria-selected="true"]')?.dataset.stage === 'scratchpad'`,
+  5_000,
+  'the ScratchPad',
+)
+await waitFor(
+  `(document.querySelector('.cm-content')?.innerText ?? '').includes('Decision draft')`,
+  5_000,
+  'the decision template',
+)
+await evaluate(`document.querySelector('.cm-content')?.focus()`)
+await send('Input.insertText', { text })
+await sleep(250)
+await evaluate(
+  `[...document.querySelectorAll('button')].find((b) => b.innerText.includes('Push as proposal'))?.click()`,
+)
+await waitFor(
+  `document.querySelector('[data-stage][aria-selected="true"]')?.dataset.stage === 'decisions'`,
+  5_000,
+  'the Decisions panel',
+)
 
 const row = `[...document.querySelectorAll('tbody tr')].find((tr) => tr.innerText.includes(${JSON.stringify(text)}))`
 await waitFor(`Boolean(${row})`, 5_000, 'the proposal row')

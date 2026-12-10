@@ -5,11 +5,13 @@
     insertRun,
     insertStart,
     listPlots,
+    proposeEntry,
     type ChapterEntry,
     type InsertView,
     type PlotEntry,
   } from '../api'
   import { activeEditor } from '../activeEditor.svelte'
+  import { decisionTemplate, draftAt, findDrafts, whatLine, whatOffset } from '../decisionDraft'
   import { docs } from '../docs.svelte'
   import { startColumnDrag } from '../drag'
   import { describeError } from '../errors'
@@ -33,6 +35,7 @@
     type MathTarget,
   } from '../editor/livePreview'
   import type { Stage } from '../stages'
+  import { scratchDraft } from '../scratchDraft.svelte'
   import { study } from '../study.svelte'
   import { ui } from '../ui.svelte'
   import MathEditor from './MathEditor.svelte'
@@ -84,6 +87,7 @@
   let open = $state(false)
   let instruction = $state('')
   let busy = $state(false)
+  let pushing = $state(false)
   let live = $state<InsertView | null>(null)
   let error = $state<string | null>(null)
   let notice = $state<string | null>(null)
@@ -442,6 +446,59 @@
     return out
   }
 
+  /** Decision drafts living in the ScratchPad. */
+  let drafts = $derived(
+    stage === 'scratchpad' && entry ? findDrafts(entry.buffer) : [],
+  )
+
+  // A New decision request lands here: append the template and start writing.
+  $effect(() => {
+    if (stage !== 'scratchpad') return
+    if (entry?.status !== 'ready' || !handle) return
+    if (!scratchDraft.peek()) return
+    scratchDraft.take()
+    appendDraftTemplate()
+  })
+
+  function appendDraftTemplate(): void {
+    if (!handle) return
+    const buffer = handle.text()
+    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ')
+    const block = decisionTemplate(stamp)
+    const at = buffer.length
+    handle.insert(at, block)
+    handle.select(at + whatOffset(block))
+    handle.focus()
+    notice = 'Write the What line and the Why reasoning, then Push as proposal.'
+  }
+
+  /** Creates an unsigned proposal from the draft at the cursor, then switches
+   *  to the Decisions panel. Signing stays a separate, explicit click. */
+  async function pushDraft(): Promise<void> {
+    if (!entry?.file || !handle || pushing) return
+    const draft =
+      draftAt(entry.buffer, handle.cursorOffset()) ?? drafts[drafts.length - 1] ?? null
+    if (!draft) {
+      error = 'No decision draft in the ScratchPad.'
+      return
+    }
+    const what = whatLine(draft.what)
+    if (!what) {
+      error = 'Write a What line in the draft first.'
+      return
+    }
+    pushing = true
+    error = null
+    try {
+      await proposeEntry(chapter.path, 'decision', what, draft.why, what, '{}')
+      study.setStage('decisions')
+    } catch (cause) {
+      error = describeError(cause)
+    } finally {
+      pushing = false
+    }
+  }
+
   /** Polls the live run until it finishes; the buffer is untouched meanwhile. */
   async function send(): Promise<void> {
     if (!handle || !entry?.file || busy) return
@@ -659,6 +716,15 @@
     <span class="spacer"></span>
     {#if entry?.status === 'ready'}
       <span class="meta">{formatBytes(byteLength(entry.buffer))}</span>
+    {/if}
+    {#if stage === 'scratchpad' && drafts.length > 0}
+      <button
+        type="button"
+        class="push"
+        disabled={pushing}
+        title="Create an unsigned proposal from the decision draft at the cursor"
+        onclick={() => void pushDraft()}
+      >⇪ Push as proposal</button>
     {/if}
     {#if agentAllowed}
       <button
@@ -1342,6 +1408,26 @@
     color: var(--accent-2);
     font-size: 0.9em;
     margin-right: 0.1rem;
+  }
+
+  .push {
+    font: inherit;
+    font-size: 0.72rem;
+    color: var(--accent);
+    background: none;
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border-strong));
+    border-radius: 5px;
+    padding: 0.14rem 0.45rem;
+    cursor: pointer;
+  }
+
+  .push:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+
+  .push:disabled {
+    opacity: 0.5;
+    cursor: default;
   }
 
   .agent-trigger {
