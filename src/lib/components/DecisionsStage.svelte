@@ -24,6 +24,7 @@
   import { promote } from '../promote.svelte'
   import AgentConsole from './AgentConsole.svelte'
   import DecisionComposer from './DecisionComposer.svelte'
+  import DecisionGraph from './DecisionGraph.svelte'
   import AgentPanel from './AgentPanel.svelte'
   import ExecutionList from './ExecutionList.svelte'
   import QmdPreview from './QmdPreview.svelte'
@@ -70,6 +71,8 @@
   let composerOpen = $state(false)
   let logOpen = $state(false)
   let buildOpen = $state(false)
+  // The graph mounts only while it is shown, so it refetches on every switch.
+  let viewMode = $state<'table' | 'graph'>('table')
 
   let agentRunning = $derived(agentRun?.status === 'running')
   let locked = $derived(
@@ -621,6 +624,22 @@
       <span class="count">{all.length}</span>
       <span class="spacer"></span>
       <span class="hint">{queueHint}</span>
+      <span class="graph-toggle">
+        <button
+          type="button"
+          data-mode="table"
+          class:active={viewMode === 'table'}
+          title="One row per decision"
+          onclick={() => (viewMode = 'table')}
+        >Table</button>
+        <button
+          type="button"
+          data-mode="graph"
+          class:active={viewMode === 'graph'}
+          title="Every block of the log, one lane per decision"
+          onclick={() => (viewMode = 'graph')}
+        >Graph</button>
+      </span>
       <button
         type="button"
         class="ghost"
@@ -669,6 +688,8 @@
       <p class="empty">
         Nothing proposed yet. Write a surprise or a decision below, add it, then sign it.
       </p>
+    {:else if viewMode === 'graph'}
+      <DecisionGraph chapterPath={chapter.path} onopen={(id) => (viewingId = id)} />
     {:else}
       <div class="tables">
         {#each groups as group (group.key)}
@@ -1030,6 +1051,32 @@
 
   .spacer {
     flex: 1;
+  }
+
+  .graph-toggle {
+    display: inline-flex;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    overflow: hidden;
+  }
+
+  .graph-toggle button {
+    font: inherit;
+    font-size: 0.7rem;
+    color: var(--muted);
+    background: none;
+    border: none;
+    padding: 0.14rem 0.5rem;
+    cursor: pointer;
+  }
+
+  .graph-toggle button:hover {
+    background: var(--hover);
+  }
+
+  .graph-toggle button.active {
+    color: var(--text);
+    background: var(--selected);
   }
 
   .meta {
