@@ -6,7 +6,6 @@
     cancelAgentRun,
     decide,
     deleteEntry,
-    draftEntry,
     editDecision,
     listDecisions,
     listExecutions,
@@ -24,6 +23,7 @@
   import { describeError } from '../errors'
   import { promote } from '../promote.svelte'
   import AgentConsole from './AgentConsole.svelte'
+  import DecisionComposer from './DecisionComposer.svelte'
   import AgentPanel from './AgentPanel.svelte'
   import ExecutionList from './ExecutionList.svelte'
   import QmdPreview from './QmdPreview.svelte'
@@ -46,10 +46,12 @@
   let selectedId = $state<string | null>(null)
   let expandedId = $state<string | null>(null)
   let pendingDelete = $state<string | null>(null)
+  let viewingId = $state<string | null>(null)
   let editingId = $state<string | null>(null)
   let editAction = $state('')
-  let editParameters = $state('{}')
   let editText = $state('')
+  let editParametersText = $state('{}')
+  let editWhy = $state('')
   let editWasSigned = $state(false)
   let busy = $state<string | null>(null)
   let agentOpen = $state(false)
@@ -63,23 +65,23 @@
   let composeKind = $state<Kind>('decision')
   let entryText = $state('')
   let composing = $state(false)
-  let drafting = $state(false)
   let composeError = $state<string | null>(null)
   let composeNotice = $state<string | null>(null)
-  let composerEl = $state<HTMLTextAreaElement>()
+  let composerOpen = $state(false)
+  let logOpen = $state(false)
   let buildOpen = $state(false)
 
   let agentRunning = $derived(agentRun?.status === 'running')
   let locked = $derived(
-    busy !== null || agentRunning || agentStarting || composing || drafting,
+    busy !== null || agentRunning || agentStarting || composing,
   )
   // Proposals and signatures are app-authored appends, so they stay available
   // while Execute runs; only another run, command, or rewrite is locked.
   let appendLocked = $derived(
-    busy !== null || agentStarting || composing || drafting,
+    busy !== null || agentStarting || composing,
   )
   let busyIndicator = $derived(
-    busy !== null || agentRunning || agentStarting || agentSending || drafting,
+    busy !== null || agentRunning || agentStarting || agentSending,
   )
 
   $effect(() => {
@@ -175,8 +177,9 @@
     if (!canEdit(item) || !item.id) return
     editingId = item.id
     editAction = item.action ?? ''
-    editParameters = item.parameters ?? '{}'
-    editText = bodyOf(item)
+    editParametersText = item.parameters ?? '{}'
+    editText = item.what ?? item.action ?? ''
+    editWhy = item.why ?? ''
     editWasSigned = item.signature !== null || item.status === 'SIGNED'
     actionError = null
     notice = null
@@ -185,17 +188,10 @@
   function cancelEdit(): void {
     editingId = null
     editAction = ''
-    editParameters = '{}'
+    editParametersText = '{}'
     editText = ''
+    editWhy = ''
     editWasSigned = false
-  }
-
-  /** The free-text part of a block: everything after the `- key: value` lines. */
-  function bodyOf(item: Decision): string {
-    const lines = item.raw.split('\n')
-    let index = 1
-    while (index < lines.length && lines[index].startsWith('- ')) index += 1
-    return lines.slice(index).join('\n').trim()
   }
 
   async function saveEdit(item: Decision): Promise<void> {
@@ -206,7 +202,14 @@
     actionError = null
     notice = null
     try {
-      await editDecision(target.path, id, editAction, editParameters, editText)
+      await editDecision(
+        target.path,
+        id,
+        editAction,
+        editParametersText,
+        editText,
+        editWhy,
+      )
       if (chapter.path !== target.path) return
       const wasSigned = editWasSigned
       cancelEdit()
@@ -338,8 +341,8 @@
       entryText = draft
       composeError = null
       composeNotice = 'From the ScratchPad chat — review it, then Add proposal.'
+      composerOpen = true
       promote.takeDecisionDraft()
-      void tick().then(() => composerEl?.focus())
     })
   })
 
@@ -557,16 +560,22 @@
     expandedId = expandedId === id ? null : id
   }
 
-  async function add(): Promise<void> {
-    const text = entryText.trim()
-    if (!text || appendLocked) return
+  async function add(
+    kind: Kind,
+    what: string,
+    why: string,
+    action: string,
+    parameters: string,
+  ): Promise<void> {
+    if (!what.trim() || appendLocked) return
 
     composing = true
     composeError = null
     composeNotice = null
     try {
-      const decision = await proposeEntry(chapter.path, composeKind, text)
+      const decision = await proposeEntry(chapter.path, kind, what, why, action, parameters)
       entryText = ''
+      composerOpen = false
       selectedId = decision.id
       await reloadLog()
       composeNotice = `Proposed ${decision.kind} ${decision.id} — sign it in the table`
@@ -574,28 +583,6 @@
       composeError = describeError(cause)
     } finally {
       composing = false
-    }
-  }
-
-  async function draft(): Promise<void> {
-    if (locked) return
-
-    drafting = true
-    composeError = null
-    composeNotice = null
-    try {
-      const result = await draftEntry(
-        chapter.path,
-        composeKind,
-        entryText.trim() || 'Draft a one-line entry from the chapter documents.',
-      )
-      entryText = result.text
-      await reloadLog()
-      composeNotice = `Draft ready — review it and press Add proposal`
-    } catch (cause) {
-      composeError = describeError(cause)
-    } finally {
-      drafting = false
     }
   }
 
@@ -707,7 +694,7 @@
                           >{short(item.id)}</button>
                         </td>
                         <td class="mono">{item.timestamp ?? '—'}</td>
-                        <td class="entry">{item.action ?? item.heading}</td>
+                        <td class="entry"><button type="button" class="what" title="Open this decision" onclick={() => (viewingId = item.id)}>{item.what ?? item.action ?? item.heading}</button></td>
                         <td>
                           <span
                             class="status"
@@ -793,20 +780,30 @@
                           <td colspan="7">
                             <div class="edit-form">
                               <label>
-                                <span>Action</span>
+                                <span>What</span>
                                 <input
                                   type="text"
-                                  bind:value={editAction}
-                                  placeholder="One line: what the agent should do"
+                                  bind:value={editText}
+                                  placeholder="One line: the choice, shown in the list"
+                                  spellcheck="false"
                                 />
                               </label>
                               <label>
-                                <span>Parameters</span>
-                                <input type="text" bind:value={editParameters} placeholder={'{}'} />
+                                <span>Why</span>
+                                <textarea
+                                  rows="4"
+                                  bind:value={editWhy}
+                                  placeholder="The reasoning, shown when the row is opened"
+                                  spellcheck="false"
+                                ></textarea>
                               </label>
                               <label>
-                                <span>Text</span>
-                                <textarea rows="4" bind:value={editText} placeholder="Optional notes, kept with the decision"></textarea>
+                                <span>Action (what the agent runs)</span>
+                                <input type="text" bind:value={editAction} placeholder="Defaults to What" spellcheck="false" />
+                              </label>
+                              <label>
+                                <span>Parameters</span>
+                                <input type="text" bind:value={editParametersText} placeholder={'{}'} spellcheck="false" />
                               </label>
                               <p class="edit-hint">
                                 {#if editWasSigned}
@@ -840,80 +837,47 @@
     {/if}
   </section>
 
-  <section class="composer">
-    <header class="panel-head">
-      <h3>Propose an entry</h3>
-      <div class="kind" role="group" aria-label="Entry kind">
-        <button
-          type="button"
-          class:active={composeKind === 'surprise'}
-          onclick={() => (composeKind = 'surprise')}
-        >Surprise</button>
-        <button
-          type="button"
-          class:active={composeKind === 'decision'}
-          onclick={() => (composeKind = 'decision')}
-        >Decision</button>
-      </div>
-      <span class="spacer"></span>
-      <span class="hint">proposals stay unsigned until you sign them</span>
-    </header>
-
-    <div class="composer-body">
-      <textarea
-        bind:this={composerEl}
-        bind:value={entryText}
-        placeholder={composeKind === 'surprise'
-          ? 'An unexpected observation, e.g. the inlet profile was flipped in the first 395 attempt…'
-          : 'A choice and its reason, e.g. rerun Re_tau = 395 on M2 before touching the domain length…'}
-        spellcheck="false"
-        disabled={appendLocked}
-      ></textarea>
-
-      <div class="composer-actions">
-        {#if composeError}
-          <span class="error-text">{composeError}</span>
-        {:else if composeNotice}
-          <span class="ok-text">{composeNotice}</span>
-        {/if}
-        <span class="spacer"></span>
-        <button
-          type="button"
-          class="ghost"
-          disabled={locked}
-          title="Ask the agent for a one-line draft; nothing is signed until you add and sign it"
-          onclick={draft}
-        >{drafting ? 'Drafting…' : '✦ Ask agent'}</button>
-        <button
-          type="button"
-          class="primary"
-          disabled={!entryText.trim() || appendLocked}
-          onclick={add}
-        >{composing ? 'Adding…' : 'Add proposal'}</button>
-      </div>
-    </div>
-  </section>
-
-  <section class="log">
-    <header class="panel-head">
-      <h3>Log</h3>
-      <span class="badge">append-only</span>
-      <span class="spacer"></span>
-      {#if entry?.file}
-        <span class="meta">{entry.file.bytes} B</span>
-      {/if}
-    </header>
-
-    <div class="log-body" bind:this={logBody}>
-      {#if entry?.status === 'ready' && entry.file}
-        <QmdPreview text={entry.file.text} chapterId={chapter.id} />
-      {:else if entry?.status === 'error'}
-        <p class="empty error">{entry.error}</p>
-      {:else}
-        <p class="empty">Loading decisions.qmd…</p>
-      {/if}
-    </div>
-  </section>
+  <div class="compose-bar">
+    {#if composeError}
+      <span class="error-text">{composeError}</span>
+    {:else if composeNotice}
+      <span class="ok-text">{composeNotice}</span>
+    {:else}
+      <span class="hint">Proposals stay unsigned until you sign them.</span>
+    {/if}
+    <span class="spacer"></span>
+    <button
+      type="button"
+      class="ghost"
+      disabled={appendLocked}
+      title="Read the append-only log"
+      onclick={() => (logOpen = true)}
+    >Log</button>
+    <button
+      type="button"
+      class="ghost"
+      disabled={appendLocked}
+      title="Propose an unexpected observation"
+      onclick={() => {
+        composeKind = 'surprise'
+        entryText = ''
+        composeError = null
+        composerOpen = true
+      }}
+    >New surprise</button>
+    <button
+      type="button"
+      class="primary"
+      disabled={appendLocked}
+      title="Propose a decision in the editor"
+      onclick={() => {
+        composeKind = 'decision'
+        entryText = ''
+        composeError = null
+        composerOpen = true
+      }}
+    >New decision</button>
+  </div>
 </div>
 
 <AgentPanel bind:open={buildOpen} />
@@ -927,6 +891,86 @@
   oncancel={() => void cancelAgent()}
   onsend={sendAgentMessage}
 />
+
+{#if viewingId}
+  {@const viewed = all.find((item) => item.id === viewingId)}
+  {#if viewed}
+    <div
+      class="log-backdrop"
+      role="presentation"
+      onclick={(event) => {
+        if (event.target === event.currentTarget) viewingId = null
+      }}
+    >
+      <div class="log-dialog viewer" role="dialog" aria-modal="true" aria-label="Decision">
+        <header>
+          <h2>Decision {short(viewed.id)}</h2>
+          <span class="status-badge">{viewed.status}</span>
+          {#if viewed.verified}<span class="tick" title="signature verified">✓</span>{/if}
+          <span class="spacer"></span>
+          <button type="button" class="ghost" onclick={() => (viewingId = null)}>✕</button>
+        </header>
+        <div class="viewer-body">
+          <h3>What</h3>
+          <p>{viewed.what ?? viewed.action ?? '—'}</p>
+          <h3>Why</h3>
+          <p class="why">{viewed.why ?? '—'}</p>
+          <h3>Runs</h3>
+          <p class="mono">{viewed.action ?? '—'}</p>
+          <p class="mono muted">parameters: {viewed.parameters ?? '{}'}</p>
+          <h3>Signature</h3>
+          <p class="mono muted">
+            {viewed.signature ? `${short(viewed.signature, 16)} · ${viewed.signedBy ?? 'unknown'} · ${viewed.signedAt ?? ''}` : 'unsigned'}
+          </p>
+          <p class="mono muted">{viewed.historyCount} block{viewed.historyCount === 1 ? '' : 's'} in the log</p>
+        </div>
+      </div>
+    </div>
+  {/if}
+{/if}
+
+<DecisionComposer
+  bind:open={composerOpen}
+  initialKind={composeKind}
+  initialWhat={entryText}
+  initialWhy={''}
+  initialAction={''}
+  initialParameters={'{}'}
+  busy={composing}
+  error={composeError}
+  onadd={(kind, what, why, action, parameters) => void add(kind, what, why, action, parameters)}
+/>
+
+{#if logOpen}
+  <div
+    class="log-backdrop"
+    role="presentation"
+    onclick={(event) => {
+      if (event.target === event.currentTarget) logOpen = false
+    }}
+  >
+    <div class="log-dialog" role="dialog" aria-modal="true" aria-label="Decision log">
+      <header>
+        <h2>Log</h2>
+        <span class="badge">append-only</span>
+        <span class="spacer"></span>
+        {#if entry?.file}
+          <span class="meta">{entry.file.bytes} B</span>
+        {/if}
+        <button type="button" class="ghost" onclick={() => (logOpen = false)}>✕</button>
+      </header>
+      <div class="log-body" bind:this={logBody}>
+        {#if entry?.status === 'ready' && entry.file}
+          <QmdPreview text={entry.file.text} chapterId={chapter.id} />
+        {:else if entry?.status === 'error'}
+          <p class="empty error">{entry.error}</p>
+        {:else}
+          <p class="empty">Loading decisions.qmd…</p>
+        {/if}
+      </div>
+    </div>
+  </div>
+{/if}
 
 <style>
   .decisions-stage {
@@ -1288,42 +1332,6 @@
     white-space: normal;
   }
 
-  .kind {
-    display: flex;
-    gap: 1px;
-    border: 1px solid var(--border-strong);
-    border-radius: 5px;
-    overflow: hidden;
-  }
-
-  .kind button {
-    font: inherit;
-    font-size: 0.68rem;
-    color: var(--muted);
-    background: none;
-    border: none;
-    padding: 0.12rem 0.5rem;
-    cursor: pointer;
-  }
-
-  .kind button.active {
-    background: var(--selected);
-    color: var(--text);
-  }
-
-  .composer {
-    flex: 0 0 auto;
-    border-bottom: 1px solid var(--border);
-    background: var(--panel);
-  }
-
-  .composer-body {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-    padding: 0.45rem 0.7rem 0.55rem;
-  }
-
   textarea {
     font-family: var(--mono);
     font-size: 0.76rem;
@@ -1343,29 +1351,6 @@
     outline-offset: 0;
   }
 
-  .composer-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-  }
-
-  .composer-actions .primary {
-    font: inherit;
-    font-size: 0.76rem;
-    font-weight: 500;
-    color: #fff;
-    background: var(--accent);
-    border: 1px solid var(--accent);
-    border-radius: 5px;
-    padding: 0.22rem 0.7rem;
-    cursor: pointer;
-  }
-
-  .composer-actions .primary:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-
   .error-text {
     font-size: 0.72rem;
     color: var(--danger);
@@ -1374,13 +1359,6 @@
   .ok-text {
     font-size: 0.72rem;
     color: var(--ok);
-  }
-
-  .log {
-    flex: 1 1 34%;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
   }
 
   .log-body {
@@ -1454,5 +1432,62 @@
     background: var(--selected);
     border-color: var(--border-strong);
     color: var(--text);
+  }
+
+  .compose-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.45rem 0.6rem;
+    border-top: 1px solid var(--border);
+    background: var(--panel-alt);
+  }
+
+  .compose-bar .hint {
+    font-size: 0.76rem;
+    color: var(--muted);
+  }
+
+  .log-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4vh 5vw;
+    background: color-mix(in srgb, var(--bg, #000) 55%, transparent);
+  }
+
+  .log-dialog {
+    display: flex;
+    flex-direction: column;
+    width: min(900px, 100%);
+    max-height: 84vh;
+    background: var(--panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+
+  .log-dialog header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.55rem 0.7rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel-alt);
+  }
+
+  .log-dialog header h2 {
+    margin: 0;
+    font-size: 0.88rem;
+    font-weight: 600;
+  }
+
+  .log-dialog .log-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
   }
 </style>

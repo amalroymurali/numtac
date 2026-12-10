@@ -2,7 +2,9 @@
 //!
 //! A chapter root may contain **exactly** the seven stage `.qmd` files, the
 //! dashboard page, and **exactly** three subdirectories. Anything else is a
-//! schema violation and the chapter must not be opened.
+//! schema violation and the chapter must not be opened. The single exception is
+//! `.DS_Store`, which Finder may create when a folder is browsed; it is ignored
+//! rather than allowed, so the rest of the closed schema stays strict.
 //!
 //! Phase 0 implements the read-side check only. Every mutating operation
 //! added in later phases must be routed through this module.
@@ -72,6 +74,17 @@ pub fn is_allowed_chapter_entry(name: &str) -> bool {
     CHAPTER_FILES.contains(&name) || CHAPTER_DIRS.contains(&name)
 }
 
+/// Finder metadata that macOS drops into a folder when it is browsed. It is
+/// not part of the study, so it is ignored instead of being allowed: the
+/// closed schema still rejects every other extra entry.
+pub const IGNORED_CHAPTER_ENTRIES: [&str; 1] = [".DS_Store"];
+
+/// True when a chapter-root entry is Finder noise that must not invalidate the
+/// chapter. Only `.DS_Store` is ignored; other hidden files stay violations.
+pub fn is_ignored_chapter_entry(name: &str) -> bool {
+    IGNORED_CHAPTER_ENTRIES.contains(&name)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EntryKind {
     File,
@@ -119,10 +132,11 @@ pub fn validate_chapter_schema(chapter: &Path) -> Result<(), Vec<Violation>> {
                 format!("cannot read directory entry: {err}"),
             )]
         })?;
-        present.push((
-            entry.file_name().to_string_lossy().into_owned(),
-            classify(&entry),
-        ));
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_ignored_chapter_entry(&name) {
+            continue;
+        }
+        present.push((name, classify(&entry)));
     }
 
     let mut violations = Vec::new();
@@ -437,6 +451,27 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let chapter = valid_chapter(tmp.path(), "chapter-01");
         assert_eq!(validate_chapter_schema(&chapter), Ok(()));
+    }
+
+    #[test]
+    fn ignores_ds_store_at_the_chapter_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path(), "chapter-01");
+        fs::write(chapter.join(".DS_Store"), b"finder metadata").unwrap();
+
+        assert_eq!(validate_chapter_schema(&chapter), Ok(()));
+    }
+
+    #[test]
+    fn still_rejects_other_hidden_entries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path(), "chapter-01");
+        fs::write(chapter.join(".hidden"), "not finder metadata\n").unwrap();
+
+        let violations = validate_chapter_schema(&chapter).unwrap_err();
+        assert!(violations
+            .iter()
+            .any(|v| v.path == ".hidden" && v.kind == ViolationKind::UnexpectedEntry));
     }
 
     #[test]

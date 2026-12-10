@@ -54,9 +54,15 @@ editDecision(
   id: string,
   action: string,
   parameters: string,
-  text: string,
+  what: string,
+  why: string,
 ): Promise<Decision>
 ```
+
+A block carries a `### What` section (the one line the panel lists) and a
+`### Why` section (the reasoning, shown only in the viewer). Both enter the
+signature under the `v2` canonical form; blocks signed before that keep
+verifying under the v1 forms.
 
 **Execution is the only lock.** A decision can be edited whatever its current
 answer is — proposed, signed, rejected, postponed or deferred — and editing a

@@ -47,6 +47,10 @@ pub struct Decision {
     pub status: String,
     pub action: Option<String>,
     pub parameters: Option<String>,
+    /// The `### What` section: the one line the panel lists.
+    pub what: Option<String>,
+    /// The `### Why` section: the reasoning, shown only in the viewer.
+    pub why: Option<String>,
     pub signature: Option<String>,
     pub signed_by: Option<String>,
     pub signed_at: Option<String>,
@@ -203,6 +207,8 @@ pub fn parse_decisions(text: &str) -> Vec<Decision> {
             status,
             action: None,
             parameters: None,
+            what: None,
+            why: None,
             signature: None,
             signed_by: None,
             signed_at: None,
@@ -238,12 +244,74 @@ pub fn parse_decisions(text: &str) -> Vec<Decision> {
             cursor += 1;
         }
 
-        decision.raw = lines[index..cursor].join("\n");
+        // The body runs to the next block: another `## Decision`/`## Surprise`
+        // heading, a post-execute heading (`### Agent`, `### Run`, …), or EOF.
+        let body_start = cursor;
+        while cursor < lines.len() {
+            let line = lines[cursor];
+            if line.starts_with("## ") || is_run_heading(line) {
+                break;
+            }
+            cursor += 1;
+        }
+        let body = lines[body_start..cursor].join("\n");
+        decision.what = section_of(&body, "What");
+        decision.why = section_of(&body, "Why");
+
+        decision.raw = lines[index..cursor].join("\n").trim_end().to_string();
         decisions.push(decision);
         index = cursor;
     }
 
     decisions
+}
+
+/// True for the post-execute headings that end a decision block.
+fn is_run_heading(line: &str) -> bool {
+    ["### Agent ", "### Run ", "### Chat ", "### Job "]
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
+}
+
+/// Reads one `### <name>` section of a block body.
+fn section_of(body: &str, name: &str) -> Option<String> {
+    let heading = format!("### {name}");
+    let mut lines = body.lines();
+    let mut inside = false;
+    let mut out: Vec<&str> = Vec::new();
+    for line in lines.by_ref() {
+        if inside {
+            if line.starts_with("### ") || line.starts_with("## ") {
+                break;
+            }
+            out.push(line);
+        } else if line.trim() == heading {
+            inside = true;
+        }
+    }
+    if !inside {
+        return None;
+    }
+    let text = out.join("\n").trim().to_string();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+/// Renders the What/Why sections for a block.
+fn sections(what: &str, why: &str) -> String {
+    let mut out = String::new();
+    let what = what.trim();
+    let why = why.trim();
+    if !what.is_empty() {
+        out.push_str(&format!("\n\n### What\n\n{what}"));
+    }
+    if !why.is_empty() {
+        out.push_str(&format!("\n\n### Why\n\n{why}"));
+    }
+    out
 }
 
 fn split_status(rest: &str) -> (Option<String>, String) {
@@ -527,6 +595,22 @@ fn verify_with_key(key: &[u8], decision: &Decision) -> bool {
     let action = decision.action.as_deref().unwrap_or("");
     let parameters = decision.parameters.as_deref().unwrap_or("");
 
+    // Current blocks sign the What and Why sections too.
+    let current = signing::canonical_v2(
+        &decision.kind,
+        id,
+        action,
+        parameters,
+        decision.what.as_deref().unwrap_or(""),
+        decision.why.as_deref().unwrap_or(""),
+        &decision.status,
+        signed_by,
+        signed_at,
+    );
+    if signing::verify_with(key, &current, signature) {
+        return true;
+    }
+
     let payload = signing::canonical_with_kind(
         &decision.kind,
         id,
@@ -566,16 +650,33 @@ pub fn sign_new(
 /// reach the agent, but pressing Render is not a decision the scientist made,
 /// so it must not appear in the Decisions panel.
 pub fn sign_unlogged(
-    _chapter: &Path,
+    chapter: &Path,
     kind: &str,
     action: &str,
     parameters: &str,
 ) -> AppResult<Decision> {
+    sign_unlogged_with(chapter, kind, action, parameters, "", "")
+}
+
+/// Like [`sign_unlogged`], but records the What and Why sections too.
+pub fn sign_unlogged_with(
+    chapter: &Path,
+    kind: &str,
+    action: &str,
+    parameters: &str,
+    what: &str,
+    why: &str,
+) -> AppResult<Decision> {
     let kind = normalize_kind(kind)?;
     let action = one_line(action);
     let parameters = one_line(parameters);
-    if action.is_empty() {
-        return Err(AppError::new("emptyAction", "a decision needs an action"));
+    let what = what.trim().to_string();
+    let why = why.trim().to_string();
+    if action.is_empty() && what.is_empty() {
+        return Err(AppError::new(
+            "emptyAction",
+            "a decision needs an action or a What",
+        ));
     }
 
     let id = signing::new_id();
@@ -583,11 +684,13 @@ pub fn sign_unlogged(
     let signed_by = signing::current_user();
     let signed_at = signing::now_iso8601();
 
-    let payload = signing::canonical_with_kind(
+    let payload = signing::canonical_v2(
         &kind,
         &id,
         &action,
         &parameters,
+        &what,
+        &why,
         &status,
         &signed_by,
         &signed_at,
@@ -596,7 +699,8 @@ pub fn sign_unlogged(
 
     let heading = format!("## {} {signed_at} [{status}]", kind_heading(&kind));
     let block = format!(
-        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}"
+        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}{}",
+        sections(&what, &why)
     );
 
     Ok(Decision {
@@ -607,6 +711,8 @@ pub fn sign_unlogged(
         status,
         action: Some(action),
         parameters: Some(parameters),
+        what: (!what.is_empty()).then_some(what),
+        why: (!why.is_empty()).then_some(why),
         signature: Some(signature),
         signed_by: Some(signed_by),
         signed_at: Some(signed_at),
@@ -628,11 +734,28 @@ pub fn propose(
     action: &str,
     parameters: &str,
 ) -> AppResult<Decision> {
+    propose_with(chapter, kind, action, parameters, "", "")
+}
+
+/// Like [`propose`], but records the What and Why sections too.
+pub fn propose_with(
+    chapter: &Path,
+    kind: &str,
+    action: &str,
+    parameters: &str,
+    what: &str,
+    why: &str,
+) -> AppResult<Decision> {
     let kind = normalize_kind(kind)?;
     let action = one_line(action);
     let parameters = one_line(parameters);
-    if action.is_empty() {
-        return Err(AppError::new("emptyAction", "a decision needs an action"));
+    let what = what.trim().to_string();
+    let why = why.trim().to_string();
+    if action.is_empty() && what.is_empty() {
+        return Err(AppError::new(
+            "emptyAction",
+            "a decision needs an action or a What",
+        ));
     }
 
     let id = signing::new_id();
@@ -640,7 +763,8 @@ pub fn propose(
     let status = "PROPOSED".to_string();
     let heading = format!("## {} {timestamp} [{status}]", kind_heading(&kind));
     let block = format!(
-        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}"
+        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}{}",
+        sections(&what, &why)
     );
 
     append(chapter, &block)?;
@@ -653,6 +777,8 @@ pub fn propose(
         status,
         action: Some(action),
         parameters: Some(parameters),
+        what: (!what.is_empty()).then_some(what),
+        why: (!why.is_empty()).then_some(why),
         signature: None,
         signed_by: None,
         signed_at: None,
@@ -688,15 +814,19 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
 
     let action = one_line(current.action.as_deref().unwrap_or(""));
     let parameters = one_line(current.parameters.as_deref().unwrap_or("{}"));
+    let what = current.what.clone().unwrap_or_default();
+    let why = current.why.clone().unwrap_or_default();
     let kind = current.kind.clone();
     let signed_by = signing::current_user();
     let signed_at = signing::now_iso8601();
 
-    let payload = signing::canonical_with_kind(
+    let payload = signing::canonical_v2(
         &kind,
         id,
         &action,
         &parameters,
+        &what,
+        &why,
         &status,
         &signed_by,
         &signed_at,
@@ -705,7 +835,8 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
 
     let heading = format!("## {} {signed_at} [{status}]", kind_heading(&kind));
     let block = format!(
-        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}"
+        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}{}",
+        sections(&what, &why)
     );
 
     append(chapter, &block)?;
@@ -718,6 +849,8 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
         status,
         action: Some(action),
         parameters: Some(parameters),
+        what: (!what.is_empty()).then_some(what),
+        why: (!why.is_empty()).then_some(why),
         signature: Some(signature),
         signed_by: Some(signed_by),
         signed_at: Some(signed_at),
@@ -840,13 +973,16 @@ pub fn edit_decision(
     id: &str,
     action: &str,
     parameters: &str,
-    text: &str,
+    what: &str,
+    why: &str,
 ) -> AppResult<Decision> {
     let action = one_line(action);
     if action.is_empty() {
         return Err(AppError::new("emptyAction", "a decision needs an action"));
     }
     let parameters = one_line(parameters);
+    let what = what.trim().to_string();
+    let why = why.trim().to_string();
 
     if !chapter.is_dir() {
         return Err(AppError::new(
@@ -910,14 +1046,10 @@ pub fn edit_decision(
     let timestamp = signing::now_iso8601();
     let status = "PROPOSED".to_string();
     let heading = format!("## {} {timestamp} [{status}]", kind_heading(&kind));
-    let mut block = format!(
-        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}"
+    let block = format!(
+        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}{}",
+        sections(&what, &why)
     );
-    let body = text.trim();
-    if !body.is_empty() {
-        block.push_str("\n\n");
-        block.push_str(body);
-    }
 
     let mut after = remove_blocks(log, &matching);
     let separator = if after.is_empty() {
@@ -953,6 +1085,8 @@ pub fn edit_decision(
         status,
         action: Some(action),
         parameters: Some(parameters),
+        what: (!what.is_empty()).then_some(what),
+        why: (!why.is_empty()).then_some(why),
         signature: None,
         signed_by: None,
         signed_at: None,
@@ -1327,13 +1461,110 @@ mod tests {
     }
 
     #[test]
+    fn propose_with_records_the_what_and_why_sections() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+
+        propose_with(
+            &chapter,
+            "decision",
+            "Insert both end caps",
+            "{}",
+            "Both caps recorded in one run",
+            "Only the curved surfaces were recorded before.",
+        )
+        .unwrap();
+
+        let listed = list_decisions(&chapter).unwrap();
+        let row = listed.first().unwrap();
+        assert_eq!(row.what.as_deref(), Some("Both caps recorded in one run"));
+        assert_eq!(
+            row.why.as_deref(),
+            Some("Only the curved surfaces were recorded before.")
+        );
+        let log = fs::read_to_string(chapter.join(DECISIONS_FILE)).unwrap();
+        assert!(log.contains("### What"));
+        assert!(log.contains("### Why"));
+    }
+
+    #[test]
+    fn a_signed_decision_verifies_with_its_what_and_why() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+
+        let decision = sign_unlogged_with(
+            &chapter,
+            "decision",
+            "Insert both end caps",
+            "{}",
+            "Both caps recorded in one run",
+            "Only the curved surfaces were recorded before.",
+        )
+        .unwrap();
+
+        assert!(decision.verified, "a v2 signature did not verify");
+        assert!(verify(&decision));
+    }
+
+    #[test]
+    fn a_transition_keeps_the_what_and_why() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        let proposal = propose_with(
+            &chapter,
+            "decision",
+            "Insert both end caps",
+            "{}",
+            "Both caps recorded in one run",
+            "Only the curved surfaces were recorded before.",
+        )
+        .unwrap();
+
+        transition(&chapter, &proposal.id.clone().unwrap(), "SIGNED").unwrap();
+
+        let row = list_decisions(&chapter).unwrap().into_iter().next().unwrap();
+        assert_eq!(row.status, "SIGNED");
+        assert!(row.verified, "the transition signature did not verify");
+        assert_eq!(row.what.as_deref(), Some("Both caps recorded in one run"));
+        assert_eq!(
+            row.why.as_deref(),
+            Some("Only the curved surfaces were recorded before.")
+        );
+    }
+
+    #[test]
+    fn editing_replaces_the_what_and_why() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        let proposal = propose_with(&chapter, "decision", "Old", "{}", "Old what", "Old why")
+            .unwrap();
+
+        edit_decision(
+            &chapter,
+            &proposal.id.clone().unwrap(),
+            "New action",
+            "{}",
+            "New what",
+            "New why",
+        )
+        .unwrap();
+
+        let row = list_decisions(&chapter).unwrap().into_iter().next().unwrap();
+        assert_eq!(row.what.as_deref(), Some("New what"));
+        assert_eq!(row.why.as_deref(), Some("New why"));
+        assert_eq!(row.action.as_deref(), Some("New action"));
+    }
+
+    #[test]
     fn editing_an_unsigned_proposal_replaces_its_text() {
         let tmp = tempfile::tempdir().unwrap();
         let chapter = chapter(tmp.path());
         let proposal = propose(&chapter, "decision", "Run the coarse sweep", "{}").unwrap();
         let id = proposal.id.clone().unwrap();
 
-        let edited = edit_decision(&chapter, &id, "Run the fine sweep", "{\"dx\": 2}", "").unwrap();
+        let edited = edit_decision(&chapter, &id, "Run the fine sweep", "{\"dx\": 2}", "", "").unwrap();
 
         assert_eq!(edited.action.as_deref(), Some("Run the fine sweep"));
         assert_eq!(edited.status, "PROPOSED");
@@ -1351,7 +1582,7 @@ mod tests {
         let id = proposal.id.clone().unwrap();
         transition(&chapter, &id, "SIGNED").unwrap();
 
-        let edited = edit_decision(&chapter, &id, "Run the sweep twice", "{}", "").unwrap();
+        let edited = edit_decision(&chapter, &id, "Run the sweep twice", "{}", "", "").unwrap();
 
         assert_eq!(edited.status, "PROPOSED");
         assert!(edited.signature.is_none(), "the signature survived the edit");
@@ -1373,7 +1604,7 @@ mod tests {
         )
         .unwrap();
 
-        let error = edit_decision(&chapter, &id, "Something else", "{}", "").unwrap_err();
+        let error = edit_decision(&chapter, &id, "Something else", "{}", "", "").unwrap_err();
         assert_eq!(error.code, "executedDecision");
     }
 
@@ -1388,7 +1619,7 @@ mod tests {
         transition(&chapter, &id, "SIGNED").unwrap();
 
         // The history holds a rejection, but the current answer is SIGNED.
-        let edited = edit_decision(&chapter, &id, "Run the sweep twice", "{}", "").unwrap();
+        let edited = edit_decision(&chapter, &id, "Run the sweep twice", "{}", "", "").unwrap();
         assert_eq!(edited.status, "PROPOSED");
     }
 
@@ -1401,7 +1632,7 @@ mod tests {
         let id = proposal.id.clone().unwrap();
         transition(&chapter, &id, "REJECTED").unwrap();
 
-        let edited = edit_decision(&chapter, &id, "Run the sweep after all", "{}", "").unwrap();
+        let edited = edit_decision(&chapter, &id, "Run the sweep after all", "{}", "", "").unwrap();
         assert_eq!(edited.status, "PROPOSED");
     }
 
@@ -1414,7 +1645,7 @@ mod tests {
         let id = proposal.id.clone().unwrap();
         transition(&chapter, &id, "POSTPONED").unwrap();
 
-        let edited = edit_decision(&chapter, &id, "Run the sweep next month", "{}", "").unwrap();
+        let edited = edit_decision(&chapter, &id, "Run the sweep next month", "{}", "", "").unwrap();
         assert_eq!(edited.status, "PROPOSED");
     }
 
@@ -1425,7 +1656,7 @@ mod tests {
         let first = propose(&chapter, "decision", "Run the coarse sweep", "{}").unwrap();
         let second = propose(&chapter, "decision", "Run the fine sweep", "{}").unwrap();
 
-        edit_decision(&chapter, &first.id.clone().unwrap(), "Run the very coarse sweep", "{}", "")
+        edit_decision(&chapter, &first.id.clone().unwrap(), "Run the very coarse sweep", "{}", "", "")
             .unwrap();
 
         let log = fs::read_to_string(chapter.join(DECISIONS_FILE)).unwrap();

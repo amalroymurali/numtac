@@ -23,6 +23,10 @@ Anything else — a stray `notes.txt`, a `.bak` copy, an `archive/` folder, a
 symlink standing in for a file — is a **violation**. Symlinks are not followed:
 a chapter root must hold real files and real folders.
 
+The one exception is `.DS_Store`: macOS writes it when Finder browses a folder,
+so it is **ignored** rather than allowed. Every other extra entry, including
+other hidden files, is still a violation.
+
 ## A study root contains
 
 - zero or more chapter folders (any name; `chapter-NN` sorts by its number),

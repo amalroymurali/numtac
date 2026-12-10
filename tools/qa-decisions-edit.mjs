@@ -121,6 +121,15 @@ assert.match(
   'the scientist was not told to sign again',
 )
 
+// The list shows What; Why appears only when the row is opened.
+await evaluate(`${row('7d1f0c4a')}.querySelector('button.what').click()`)
+await waitFor(`Boolean(document.querySelector('.log-dialog.viewer'))`, 3_000, 'the viewer popup')
+const viewed = await evaluate(`document.querySelector('.log-dialog.viewer .viewer-body')?.innerText ?? ''`)
+assert.match(viewed, /What/, 'the viewer has no What section')
+assert.match(viewed, /cheapest one that resolves the buffer layer/, 'the viewer lost the Why text')
+await evaluate(`document.querySelector('.log-dialog.viewer header .ghost')?.click()`)
+await sleep(300)
+
 // A rejected decision is still a draft: it can be rewritten and proposed again.
 await evaluate(`${row('7d1f0c4a')}.querySelector('button[title^="Reject"]')?.click() ?? null`)
 await sleep(700)
@@ -152,6 +161,7 @@ writeFileSync(out, Buffer.from(shot.data, 'base64'))
 
 console.log('edit: an unsigned proposal is replaced in place and stays PROPOSED')
 console.log('edit: a signed decision loses its signature and must be signed again')
+console.log('view: the list shows What, the viewer shows Why')
 console.log('edit: a rejected decision can be rewritten and proposed again')
 console.log('edit: an executed decision offers no Edit button')
 console.log(`screenshot: ${out}`)

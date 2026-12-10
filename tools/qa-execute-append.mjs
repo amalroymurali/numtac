@@ -119,17 +119,18 @@ assert.equal(
 )
 
 const text = 'Proposal added while Execute is running'
+await evaluate(`[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'New decision')?.click()`)
+await sleep(500)
 await evaluate(`(() => {
-  const textarea = document.querySelector('.composer textarea')
-  if (!textarea) throw new Error('the proposal textarea is missing')
-  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
-  setter.call(textarea, ${JSON.stringify(text)})
-  textarea.dispatchEvent(new Event('input', { bubbles: true }))
+  const input = document.querySelector('.dialog input[type="text"]')
+  if (!input) throw new Error('the What field is missing')
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+  setter.call(input, ${JSON.stringify(text)})
+  input.dispatchEvent(new Event('input', { bubbles: true }))
 })()`)
 await sleep(150)
 await evaluate(`(() => {
-  const button = [...document.querySelectorAll('.composer button')]
-    .find((candidate) => candidate.textContent.trim() === 'Add proposal')
+  const button = document.querySelector('.dialog footer .primary')
   if (!button) throw new Error('the Add proposal button is missing')
   button.click()
 })()`)

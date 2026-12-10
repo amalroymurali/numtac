@@ -91,6 +91,14 @@ additional right column.
   saved. The block is not a decision: Decisions stays the only signed,
   append-only surface, and Instructions stays read-only for the session.
 
+A decision carries two prose sections: **What** — one line, the choice, shown
+in the panel's list — and **Why** — the reasoning, shown only when the row is
+opened in the viewer popup. Drafting is the scientist's own words: the editor
+popup is a markdown editor with a What field, a Why editor and (behind a
+toggle) the action and parameters; there is deliberately no LLM drafting
+button, so a decision is never justified by the model's reasoning. The
+append-only log lives behind the **Log** button.
+
 A decision's text stays editable until it is executed, whatever its current
 answer is: a rejected or postponed decision can be rewritten and proposed
 again. **Edit** rewrites the block in place — the old text is deleted and a

@@ -257,43 +257,40 @@ if (process.env.QA_PANELS === '1') {
   })`)
   await clickTab('Decisions')
 
+  // The log lives behind its button now.
+  await evaluate(`[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'Log')?.click()`)
+  await sleep(400)
   state.initial = await evaluate(`JSON.stringify({
     groups: [...document.querySelectorAll('.group-head h4')].map((el) => el.innerText),
     surpriseRows: document.querySelectorAll('.group:nth-child(1) tbody tr').length,
     decisionRows: document.querySelectorAll('.group:nth-child(2) tbody tr').length,
-    composerKind: document.querySelector('.kind button.active')?.innerText,
-    signDisabled: [...document.querySelectorAll('.composer .primary')][0]?.disabled,
-    logHasSurprise: (document.querySelector('.log-body')?.innerText ?? '').includes('Surprise'),
+    logHasSurprise: (document.querySelector('.log-dialog .log-body')?.innerText ?? '').includes('Surprise'),
   })`)
+  await evaluate(`document.querySelector('.log-dialog header .ghost')?.click()`)
+  await sleep(200)
 
+  // Drafting is the scientist's own words: no LLM button, a What field and a
+  // Why editor in a dialog.
+  await evaluate(`[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'New surprise')?.click()`)
+  await sleep(500)
   await evaluate(`(() => {
-    const el = document.querySelector('.composer textarea')
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
-    setter.call(el, 'The wall-clock drift on M2 was larger than the reported error bar.')
-    el.dispatchEvent(new Event('input', { bubbles: true }))
+    const input = document.querySelector('.dialog input[type="text"]')
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    setter.call(input, 'The wall-clock drift on M2 was larger than the reported error bar.')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
   })()`)
   await sleep(250)
   state.ready = await evaluate(`JSON.stringify({
-    signDisabled: [...document.querySelectorAll('.composer .primary')][0]?.disabled,
+    addDisabled: document.querySelector('.dialog footer .primary')?.disabled,
+    hasAskAgent: [...document.querySelectorAll('button')].some((b) => b.innerText.includes('Ask agent')),
   })`)
 
-  await evaluate("document.querySelector('.composer .primary')?.click()")
+  await evaluate(`document.querySelector('.dialog footer .primary')?.click()`)
   await sleep(900)
   state.added = await evaluate(`JSON.stringify({
     surpriseRows: document.querySelectorAll('.group:nth-child(1) tbody tr').length,
-    notice: document.querySelector('.composer .ok-text')?.innerText ?? null,
-    logHasDrift: (document.querySelector('.log-body')?.innerText ?? '').includes('wall-clock drift'),
+    notice: document.querySelector('.compose-bar .ok-text')?.innerText ?? null,
   })`)
-
-  await evaluate("[...document.querySelectorAll('.composer .ghost')].find((b) => b.innerText.includes('Ask agent'))?.click()")
-  await sleep(1700)
-  state.drafted = await evaluate(`JSON.stringify({
-    text: document.querySelector('.composer textarea')?.value,
-    notice: document.querySelector('.composer .ok-text')?.innerText ?? null,
-  })`)
-
-  const shot = await send('Page.captureScreenshot', { format: 'png' })
-  writeFileSync(out, Buffer.from(shot.data, 'base64'))
 
   await clickTab('ScratchPad')
   state.scratchpad = await evaluate(`JSON.stringify({

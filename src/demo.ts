@@ -419,6 +419,8 @@ function demoAgentDecision(mode: string, action: string, task: string): Decision
     status: 'SIGNED',
     action,
     parameters,
+    what: action,
+    why: null,
     signature: `demo-${id}`,
     signedBy: 'demo',
     signedAt: stamp,
@@ -438,6 +440,8 @@ function demoPresentDecision(mode: string, action: string): Decision {
     timestamp: stamp,
     status: 'SIGNED',
     action,
+    what: action,
+    why: null,
     parameters: JSON.stringify({
       mode,
       agent: 'demo',
@@ -654,6 +658,8 @@ function demoStamp(): string {
           status: 'PROPOSED',
           action,
           parameters,
+          what: String(args.what ?? action),
+          why: String(args.why ?? '') || null,
           signature: null,
           signedBy: null,
           signedAt: null,
@@ -780,6 +786,8 @@ function demoStamp(): string {
           status: 'SIGNED',
           action: `Insert into ${stage}: ${instruction}`,
           parameters,
+          what: `Insert into ${stage}: ${instruction}`,
+          why: null,
           signature: `demo-${id}`,
           signedBy: 'demo',
           signedAt: stamp,
@@ -865,6 +873,8 @@ function demoStamp(): string {
           status: 'SIGNED',
           action: text.replace(/\s+/g, ' ').slice(0, 120),
           parameters,
+          what: text.replace(/\s+/g, ' ').slice(0, 120),
+          why: null,
           signature: `demo-${id}`,
           signedBy: 'demo',
           signedAt: stamp,
@@ -1282,8 +1292,8 @@ function demoStamp(): string {
         if (kind !== 'surprise' && kind !== 'decision') {
           fail('unknownKind', `a block is a decision or a surprise, not ${kind}`)
         }
-        const text = String(args.text ?? '').trim()
-        if (!text) fail('emptyAction', 'a decision needs an action')
+        const text = String(args.what ?? args.text ?? '').trim()
+        if (!text) fail('emptyAction', 'a decision needs a What')
 
         const id = Math.random().toString(16).slice(2, 10)
         const stamp = demoStamp()
@@ -1295,6 +1305,8 @@ function demoStamp(): string {
           status: 'SIGNED',
           action: text,
           parameters: '{}',
+          what: text,
+          why: null,
           signature: `demo-${id}`,
           signedBy: 'demo',
           signedAt: stamp,
@@ -1328,6 +1340,8 @@ function demoStamp(): string {
           status: 'PROPOSED',
           action: text,
           parameters: '{}',
+          what: String(args.what ?? text),
+          why: String(args.why ?? '') || null,
           signature: null,
           signedBy: null,
           signedAt: null,
@@ -1361,6 +1375,8 @@ function demoStamp(): string {
           timestamp: stamp,
           status: 'SIGNED',
           action: `Draft a ${kind}: ${instruction}`,
+          what: `Draft a ${kind}: ${instruction}`,
+          why: null,
           parameters: JSON.stringify({ agent: 'opencode', mode: 'draft', kind, task: instruction }),
           signature: `demo-${id}`,
           signedBy: 'demo',
@@ -1434,6 +1450,8 @@ function demoStamp(): string {
           status: 'SIGNED',
           action: `Chat (read-only): ${text.replace(/\s+/g, ' ').slice(0, 120)}`,
           parameters,
+          what: null,
+          why: null,
           signature: `demo-${id}`,
           signedBy: 'demo',
           signedAt: stamp,

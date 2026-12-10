@@ -1046,6 +1046,8 @@ mod tests {
             status: "SIGNED".to_string(),
             action: Some("task".to_string()),
             parameters: Some(parameters.to_string()),
+            what: None,
+            why: None,
             signature: None,
             signed_by: None,
             signed_at: None,

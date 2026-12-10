@@ -166,6 +166,10 @@ export interface Decision {
   status: string
   action: string | null
   parameters: string | null
+  /** The `### What` section: the one line the panel lists. */
+  what: string | null
+  /** The `### Why` section: shown only in the viewer. */
+  why: string | null
   signature: string | null
   signedBy: string | null
   signedAt: string | null
@@ -725,14 +729,16 @@ export async function editDecision(
   id: string,
   action: string,
   parameters: string,
-  text: string,
+  what: string,
+  why: string,
 ): Promise<Decision> {
   return invoke<Decision>('edit_decision', {
     chapterPath,
     id,
     action,
     parameters,
-    text,
+    what,
+    why,
   })
 }
 
@@ -740,9 +746,19 @@ export async function editDecision(
 export async function proposeEntry(
   chapterPath: string,
   kind: 'decision' | 'surprise',
-  text: string,
+  what: string,
+  why: string,
+  action: string,
+  parameters: string,
 ): Promise<Decision> {
-  return invoke<Decision>('propose_entry', { chapterPath, kind, text })
+  return invoke<Decision>('propose_entry', {
+    chapterPath,
+    kind,
+    what,
+    why,
+    action,
+    parameters,
+  })
 }
 
 /**

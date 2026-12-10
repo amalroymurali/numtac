@@ -44,9 +44,17 @@ pub fn edit_decision(
     id: String,
     action: String,
     parameters: String,
-    text: String,
+    what: String,
+    why: String,
 ) -> AppResult<Decision> {
-    decision_log::edit_decision(Path::new(&chapter_path), &id, &action, &parameters, &text)
+    decision_log::edit_decision(
+        Path::new(&chapter_path),
+        &id,
+        &action,
+        &parameters,
+        &what,
+        &why,
+    )
 }
 
 /// Appends one unsigned `[web edit]` block for a direct write the shared
@@ -249,8 +257,32 @@ pub fn add_entry(chapter_path: String, kind: String, text: String) -> AppResult<
 
 /// Appends an unsigned proposal; the row's Sign button calls `decide`.
 #[tauri::command]
-pub fn propose_entry(chapter_path: String, kind: String, text: String) -> AppResult<Decision> {
-    decision_log::propose(Path::new(&chapter_path), &kind, text.trim(), "{}")
+pub fn propose_entry(
+    chapter_path: String,
+    kind: String,
+    what: String,
+    why: String,
+    action: String,
+    parameters: String,
+) -> AppResult<Decision> {
+    let action = if action.trim().is_empty() {
+        what.clone()
+    } else {
+        action
+    };
+    let parameters = if parameters.trim().is_empty() {
+        "{}".to_string()
+    } else {
+        parameters
+    };
+    decision_log::propose_with(
+        Path::new(&chapter_path),
+        &kind,
+        action.trim(),
+        parameters.trim(),
+        what.trim(),
+        why.trim(),
+    )
 }
 
 /// Deletes an unsigned proposal. A signed or executed entry is refused.

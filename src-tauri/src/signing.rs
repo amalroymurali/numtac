@@ -118,6 +118,23 @@ pub fn canonical_with_kind(
     )
 }
 
+/// The canonical form that also covers the decision's What and Why sections.
+pub fn canonical_v2(
+    kind: &str,
+    id: &str,
+    action: &str,
+    parameters: &str,
+    what: &str,
+    why: &str,
+    status: &str,
+    signed_by: &str,
+    signed_at: &str,
+) -> String {
+    format!(
+        "numtacstudio/decision/v2\nkind:{kind}\nid:{id}\naction:{action}\nparameters:{parameters}\nwhat:{what}\nwhy:{why}\nstatus:{status}\nsigned-by:{signed_by}\nsigned-at:{signed_at}\n"
+    )
+}
+
 pub fn sign_with(key: &[u8], payload: &str) -> String {
     let mut mac = HmacSha256::new_from_slice(key).expect("HMAC accepts any key length");
     mac.update(payload.as_bytes());
