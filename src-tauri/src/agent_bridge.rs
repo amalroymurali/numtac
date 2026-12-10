@@ -1028,22 +1028,61 @@ fn read_lines<R: Read>(
     (String::from_utf8_lossy(&raw).into_owned(), truncated, parsed)
 }
 
-/// The prose documents the build brief embeds, with their byte sizes.
+/// The prose documents the build brief embeds, with the byte size each one
+/// contributes (after capping).
 ///
 /// `dashboard.html` is deliberately absent: it is HTML, not part of the prose
-/// brief. The live console shows this list so the scientist can see that
-/// `instruct.qmd` and the other stage files are really attached.
+/// brief. `decisions.qmd` is absent too: the append-only audit log grows to
+/// hundreds of kilobytes, and embedding it once pushed the brief past what the
+/// model could take in. The live console shows this list so the scientist can
+/// see exactly what was attached.
 pub fn brief_inventory(chapter: &Path) -> Vec<(String, u64)> {
     CHAPTER_FILES
         .iter()
-        .filter(|file| **file != "dashboard.html")
-        .map(|file| {
-            let bytes = std::fs::metadata(chapter.join(file))
-                .map(|metadata| metadata.len())
-                .unwrap_or(0);
-            (file.to_string(), bytes)
+        .filter_map(|file| {
+            brief_text(file, &chapter.join(file))
+                .map(|text| (file.to_string(), text.len() as u64))
         })
         .collect()
+}
+
+/// `instruct.qmd` is the chapter's own brief, so it gets a larger share than
+/// the working documents. Everything is capped: an agent needs the shape of a
+/// document, not its whole history.
+const INSTRUCT_LIMIT: usize = 64_000;
+const DOCUMENT_LIMIT: usize = 12_000;
+
+/// The text of one file as it enters the brief, or `None` when the file is not
+/// part of it.
+fn brief_text(file: &str, path: &Path) -> Option<String> {
+    if file == "dashboard.html" || file == "decisions.qmd" {
+        return None;
+    }
+    let limit = if file == "instruct.qmd" {
+        INSTRUCT_LIMIT
+    } else {
+        DOCUMENT_LIMIT
+    };
+    let text = std::fs::read_to_string(path).unwrap_or_else(|_| "(unreadable)".to_string());
+    Some(truncate_chars(&text, limit))
+}
+
+/// Truncates on a character boundary and says so, so the agent knows the rest
+/// exists and does not invent it.
+fn truncate_chars(text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_string();
+    }
+    let mut end = limit;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!(
+        "{}\n\n… (truncated: {} of {} bytes shown)",
+        &text[..end],
+        end,
+        text.len()
+    )
 }
 
 /// The brief handed to the agent: the task, the prose documents, the rules.
@@ -1054,13 +1093,15 @@ fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
     prompt.push_str("\n\n## Chapter documents\n\n");
 
     for file in CHAPTER_FILES {
-        if file == "dashboard.html" {
+        let Some(text) = brief_text(file, &chapter.join(file)) else {
             continue;
-        }
-        let path = chapter.join(file);
-        let text = std::fs::read_to_string(&path).unwrap_or_else(|_| "(unreadable)".to_string());
+        };
         prompt.push_str(&format!("### {file}\n\n~~~markdown\n{}\n~~~\n\n", text.trim_end()));
     }
+
+    prompt.push_str(
+        "The decisions log is not included: the Task above is the decision to carry out.\n\n",
+    );
 
     append_plot_inventory(&mut prompt, chapter);
 
@@ -2561,11 +2602,12 @@ mod tests {
         }
 
         let inventory = brief_inventory(&chapter);
-        assert_eq!(inventory.len(), 7);
+        assert_eq!(inventory.len(), 6);
         assert!(inventory
             .iter()
             .any(|(file, bytes)| file == "instruct.qmd" && *bytes == 10));
         assert!(!inventory.iter().any(|(file, _)| file == "dashboard.html"));
+        assert!(!inventory.iter().any(|(file, _)| file == "decisions.qmd"));
     }
 
     #[test]
@@ -2607,6 +2649,11 @@ mod tests {
                 assert!(!prompt.contains("content of dashboard.html"));
                 continue;
             }
+            if file == "decisions.qmd" {
+                // The append-only log is far too large to embed.
+                assert!(!prompt.contains("content of decisions.qmd"));
+                continue;
+            }
             assert!(prompt.contains(file), "missing {file}");
             assert!(prompt.contains(&format!("content of {file}")));
         }
@@ -2615,6 +2662,34 @@ mod tests {
         assert!(prompt.contains("#### Progress"));
         assert!(prompt.contains("Never edit `decisions.qmd`, `instruct.qmd`"));
         assert!(prompt.contains("`dashboard.html`"));
+    }
+
+    #[test]
+    fn the_brief_leaves_out_the_decisions_log_and_caps_working_documents() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = tmp.path().join("chapter-01");
+        std::fs::create_dir_all(&chapter).unwrap();
+        for file in crate::fs_guard::CHAPTER_FILES {
+            std::fs::write(chapter.join(file), "# placeholder\n").unwrap();
+        }
+        std::fs::write(
+            chapter.join("decisions.qmd"),
+            "DECISIONS-MARKER ".repeat(1000),
+        )
+        .unwrap();
+        std::fs::write(
+            chapter.join("scratchpad.qmd"),
+            "SCRATCH-MARKER ".repeat(2000),
+        )
+        .unwrap();
+
+        let prompt = build_prompt(&chapter, "carry out the task").unwrap();
+        assert!(
+            !prompt.contains("DECISIONS-MARKER"),
+            "the audit log entered the brief"
+        );
+        assert!(prompt.contains("truncated"), "the large document was not capped");
+        assert!(prompt.len() < 40_000, "the brief is {} bytes", prompt.len());
     }
 
     #[test]

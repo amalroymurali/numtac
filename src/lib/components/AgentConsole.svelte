@@ -226,8 +226,9 @@
                 {/each}
               </ul>
               <p class="hint">
-                These documents are embedded in the prompt.
-                <code>dashboard.html</code> is served separately.
+                These documents are embedded in the prompt, capped.
+                <code>dashboard.html</code> is served separately and the
+                <code>decisions.qmd</code> audit log is left out.
               </p>
             {/if}
           </section>
