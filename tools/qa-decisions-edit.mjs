@@ -68,19 +68,18 @@ async function waitFor(expression, timeout = 10_000, label = expression) {
 const row = (id) => `document.querySelector('[data-decision="${id}"]')`
 
 async function editRow(id, action) {
+  await evaluate(`${row(id)}.querySelector('button.edit').click()`)
+  await waitFor(`Boolean(document.querySelector('.dialog'))`, 3_000, 'the editor popup')
   await evaluate(`(() => {
-    const tr = ${row(id)}
-    tr.querySelector('button.edit').click()
-  })()`)
-  await waitFor(`Boolean(${row(id)}.nextElementSibling?.querySelector('.edit-form'))`, 3_000, 'the editor row')
-  await evaluate(`(() => {
-    const form = ${row(id)}.nextElementSibling.querySelector('.edit-form')
-    const input = form.querySelector('input[type="text"]')
-    input.value = ${JSON.stringify(action)}
+    const input = document.querySelector('.dialog input[type="text"]')
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    setter.call(input, ${JSON.stringify(action)})
     input.dispatchEvent(new Event('input', { bubbles: true }))
-    form.querySelector('button.save').click()
   })()`)
-  await sleep(700)
+  await sleep(200)
+  await evaluate(`document.querySelector('.dialog footer .primary')?.click()`)
+  await waitFor(`!document.querySelector('.dialog')`, 5_000, 'the editor popup to close')
+  await sleep(400)
 }
 
 await send('Page.enable')

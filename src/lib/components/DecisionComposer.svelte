@@ -13,6 +13,8 @@
     initialParameters = '{}',
     busy = false,
     error = null,
+    heading = 'Propose an entry',
+    submitLabel = 'Add proposal',
     onadd,
   }: {
     open: boolean
@@ -23,6 +25,8 @@
     initialParameters: string
     busy: boolean
     error: string | null
+    heading?: string
+    submitLabel?: string
     onadd: (kind: Kind, what: string, why: string, action: string, parameters: string) => void
   } = $props()
 
@@ -93,7 +97,7 @@
   >
     <div class="dialog" role="dialog" aria-modal="true" aria-label="New decision">
       <header>
-        <h2>Propose an entry</h2>
+        <h2>{heading}</h2>
         <div class="kind" role="group" aria-label="Entry kind">
           <button
             type="button"
@@ -166,7 +170,7 @@
         <span class="spacer"></span>
         <button type="button" class="ghost" disabled={busy} onclick={close}>Cancel</button>
         <button type="button" class="primary" disabled={!canAdd} onclick={submit}>
-          {busy ? 'Adding…' : 'Add proposal'}
+          {busy ? 'Saving…' : submitLabel}
         </button>
       </footer>
     </div>

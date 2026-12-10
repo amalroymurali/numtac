@@ -47,12 +47,13 @@
   let expandedId = $state<string | null>(null)
   let pendingDelete = $state<string | null>(null)
   let viewingId = $state<string | null>(null)
+  /** Non-null while the editor popup is editing that decision. */
   let editingId = $state<string | null>(null)
-  let editAction = $state('')
-  let editText = $state('')
-  let editParametersText = $state('{}')
-  let editWhy = $state('')
-  let editWasSigned = $state(false)
+  let composerWhat = $state('')
+  let composerWhy = $state('')
+  let composerAction = $state('')
+  let composerParameters = $state('{}')
+  let composerSigned = $state(false)
   let busy = $state<string | null>(null)
   let agentOpen = $state(false)
   let agentRun = $state<AgentRunView | null>(null)
@@ -63,7 +64,6 @@
   let logBody = $state<HTMLDivElement>()
 
   let composeKind = $state<Kind>('decision')
-  let entryText = $state('')
   let composing = $state(false)
   let composeError = $state<string | null>(null)
   let composeNotice = $state<string | null>(null)
@@ -176,50 +176,60 @@
   function startEdit(item: Decision): void {
     if (!canEdit(item) || !item.id) return
     editingId = item.id
-    editAction = item.action ?? ''
-    editParametersText = item.parameters ?? '{}'
-    editText = item.what ?? item.action ?? ''
-    editWhy = item.why ?? ''
-    editWasSigned = item.signature !== null || item.status === 'SIGNED'
-    actionError = null
-    notice = null
+    composeKind = item.kind
+    composerWhat = item.what ?? item.action ?? ''
+    composerWhy = item.why ?? ''
+    composerAction = item.action ?? ''
+    composerParameters = item.parameters ?? '{}'
+    composerSigned = item.signature !== null || item.status === 'SIGNED'
+    composeError = null
+    composerOpen = true
+  }
+
+  function startCompose(kind: Kind): void {
+    editingId = null
+    composeKind = kind
+    composerWhat = ''
+    composerWhy = ''
+    composerAction = ''
+    composerParameters = '{}'
+    composerSigned = false
+    composeError = null
+    composerOpen = true
   }
 
   function cancelEdit(): void {
     editingId = null
-    editAction = ''
-    editParametersText = '{}'
-    editText = ''
-    editWhy = ''
-    editWasSigned = false
+    composerOpen = false
+    composerSigned = false
   }
 
-  async function saveEdit(item: Decision): Promise<void> {
-    if (!item.id || editingId !== item.id || locked) return
+  async function saveEdit(
+    id: string,
+    what: string,
+    why: string,
+    action: string,
+    parameters: string,
+  ): Promise<void> {
+    if (locked) return
     const target = chapter
-    const id = item.id
+    const wasSigned = composerSigned
     busy = id
     actionError = null
     notice = null
+    composing = true
     try {
-      await editDecision(
-        target.path,
-        id,
-        editAction,
-        editParametersText,
-        editText,
-        editWhy,
-      )
+      await editDecision(target.path, id, action, parameters, what, why)
       if (chapter.path !== target.path) return
-      const wasSigned = editWasSigned
       cancelEdit()
       await reloadLog()
       notice = wasSigned
         ? `Edited ${short(id)} — its signature was cleared; sign it again.`
         : `Edited proposal ${short(id)}.`
     } catch (cause) {
-      if (chapter.path === target.path) actionError = describeError(cause)
+      if (chapter.path === target.path) composeError = describeError(cause)
     } finally {
+      composing = false
       busy = null
     }
   }
@@ -338,7 +348,12 @@
     if (draft === null) return
     untrack(() => {
       composeKind = 'decision'
-      entryText = draft
+      editingId = null
+      composerWhat = draft
+      composerWhy = ''
+      composerAction = ''
+      composerParameters = '{}'
+      composerSigned = false
       composeError = null
       composeNotice = 'From the ScratchPad chat — review it, then Add proposal.'
       composerOpen = true
@@ -574,7 +589,6 @@
     composeNotice = null
     try {
       const decision = await proposeEntry(chapter.path, kind, what, why, action, parameters)
-      entryText = ''
       composerOpen = false
       selectedId = decision.id
       await reloadLog()
@@ -775,57 +789,6 @@
                           </td>
                         </tr>
                       {/if}
-                      {#if editingId === item.id}
-                        <tr class="edit-row">
-                          <td colspan="7">
-                            <div class="edit-form">
-                              <label>
-                                <span>What</span>
-                                <input
-                                  type="text"
-                                  bind:value={editText}
-                                  placeholder="One line: the choice, shown in the list"
-                                  spellcheck="false"
-                                />
-                              </label>
-                              <label>
-                                <span>Why</span>
-                                <textarea
-                                  rows="4"
-                                  bind:value={editWhy}
-                                  placeholder="The reasoning, shown when the row is opened"
-                                  spellcheck="false"
-                                ></textarea>
-                              </label>
-                              <label>
-                                <span>Action (what the agent runs)</span>
-                                <input type="text" bind:value={editAction} placeholder="Defaults to What" spellcheck="false" />
-                              </label>
-                              <label>
-                                <span>Parameters</span>
-                                <input type="text" bind:value={editParametersText} placeholder={'{}'} spellcheck="false" />
-                              </label>
-                              <p class="edit-hint">
-                                {#if editWasSigned}
-                                  This decision is signed. Saving clears the signature, so it must be
-                                  signed again.
-                                {:else}
-                                  Saving replaces the block; the id stays the same.
-                                {/if}
-                              </p>
-                              <div class="edit-actions">
-                                <button type="button" onclick={cancelEdit}>Cancel</button>
-                                <button
-                                  type="button"
-                                  class="save"
-                                  disabled={busy === item.id || editAction.trim().length === 0}
-                                  onclick={() => void saveEdit(item)}
-                                >{busy === item.id ? 'Saving…' : 'Save'}</button>
-                              </div>
-                            </div>
-                          </td>
-                        </tr>
-                      {/if}
                     {/each}
                   </tbody>
                 </table>
@@ -858,24 +821,14 @@
       class="ghost"
       disabled={appendLocked}
       title="Propose an unexpected observation"
-      onclick={() => {
-        composeKind = 'surprise'
-        entryText = ''
-        composeError = null
-        composerOpen = true
-      }}
+      onclick={() => startCompose('surprise')}
     >New surprise</button>
     <button
       type="button"
       class="primary"
       disabled={appendLocked}
       title="Propose a decision in the editor"
-      onclick={() => {
-        composeKind = 'decision'
-        entryText = ''
-        composeError = null
-        composerOpen = true
-      }}
+      onclick={() => startCompose('decision')}
     >New decision</button>
   </div>
 </div>
@@ -932,13 +885,18 @@
 <DecisionComposer
   bind:open={composerOpen}
   initialKind={composeKind}
-  initialWhat={entryText}
-  initialWhy={''}
-  initialAction={''}
-  initialParameters={'{}'}
+  initialWhat={composerWhat}
+  initialWhy={composerWhy}
+  initialAction={composerAction}
+  initialParameters={composerParameters}
   busy={composing}
   error={composeError}
-  onadd={(kind, what, why, action, parameters) => void add(kind, what, why, action, parameters)}
+  heading={editingId ? 'Edit decision' : 'Propose an entry'}
+  submitLabel={editingId ? 'Save' : 'Add proposal'}
+  onadd={(kind, what, why, action, parameters) => {
+    if (editingId) void saveEdit(editingId, what, why, action, parameters)
+    else void add(kind, what, why, action, parameters)
+  }}
 />
 
 {#if logOpen}
@@ -1332,25 +1290,6 @@
     white-space: normal;
   }
 
-  textarea {
-    font-family: var(--mono);
-    font-size: 0.76rem;
-    line-height: 1.5;
-    color: var(--text);
-    background: var(--bg);
-    border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    padding: 0.4rem 0.55rem;
-    resize: vertical;
-    min-height: 2.9rem;
-    max-height: 7rem;
-  }
-
-  textarea:focus {
-    outline: 2px solid var(--accent);
-    outline-offset: 0;
-  }
-
   .error-text {
     font-size: 0.72rem;
     color: var(--danger);
@@ -1380,58 +1319,6 @@
 
   .empty.error {
     color: var(--danger);
-  }
-
-  .edit-row td {
-    background: var(--panel-alt);
-    border-bottom: 1px solid var(--border);
-  }
-
-  .edit-form {
-    display: grid;
-    gap: 0.5rem;
-    padding: 0.75rem 0.9rem;
-  }
-
-  .edit-form label {
-    display: grid;
-    gap: 0.25rem;
-    font-size: 0.76rem;
-    color: var(--muted);
-  }
-
-  .edit-form input,
-  .edit-form textarea {
-    font: inherit;
-    font-size: 0.82rem;
-    color: var(--text);
-    background: var(--panel);
-    border: 1px solid var(--border-strong);
-    border-radius: 5px;
-    padding: 0.35rem 0.5rem;
-  }
-
-  .edit-form textarea {
-    resize: vertical;
-    min-height: 4.5rem;
-  }
-
-  .edit-hint {
-    margin: 0;
-    font-size: 0.74rem;
-    color: var(--muted);
-  }
-
-  .edit-actions {
-    display: flex;
-    gap: 0.4rem;
-    justify-content: flex-end;
-  }
-
-  .edit-actions .save {
-    background: var(--selected);
-    border-color: var(--border-strong);
-    color: var(--text);
   }
 
   .compose-bar {
