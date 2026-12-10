@@ -25,6 +25,17 @@ struct Parameters {
     time_limit: Option<String>,
 }
 
+/// The state a Poke read back for a submitted job.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobState {
+    pub host: String,
+    pub job_id: String,
+    /// `pending`, `running`, `completed`, `failed` or `unknown`.
+    pub state: String,
+    pub raw: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JobSubmission {
@@ -151,6 +162,117 @@ pub fn submit(chapter: &Path, decision: &Decision) -> AppResult<JobSubmission> {
     })
 }
 
+/// Reads a submitted job's Slurm state and records it.
+///
+/// A Poke is the only thing that talks to the cluster after submission: no
+/// background watcher runs. `squeue` answers while the job is queued or
+/// running; once it leaves the queue, `sacct` answers with the final state.
+pub fn status(chapter: &Path, decision: &Decision) -> AppResult<JobState> {
+    let id = decision
+        .id
+        .clone()
+        .ok_or_else(|| AppError::new("unknownDecision", "decision has no id"))?;
+
+    let executions = decision_log::list_executions(chapter)?;
+    let job = executions
+        .iter()
+        .rev()
+        .find(|entry| entry.kind == "job" && entry.decision_id == id && entry.job_id.is_some())
+        .ok_or_else(|| {
+            AppError::new("noJob", format!("decision {id} has no submitted job"))
+        })?;
+
+    let host = job
+        .host
+        .clone()
+        .ok_or_else(|| AppError::new("noJob", "the job record has no host"))?;
+    let job_id = job.job_id.clone().unwrap_or_default();
+    if !safe_token(&host) || !safe_token(&job_id) {
+        return Err(AppError::new(
+            "badParameters",
+            "the job record looks unsafe",
+        ));
+    }
+
+    let (state, raw) = query(&host, &job_id)?;
+    let block = format!(
+        "### Job {} [{state}]\n- decision: {id}\n- host: {host}\n- job-id: {job_id}\n- state: {state}",
+        signing::now_iso8601(),
+    );
+    decision_log::append(chapter, &block)?;
+
+    Ok(JobState {
+        host,
+        job_id,
+        state,
+        raw,
+    })
+}
+
+fn query(host: &str, job_id: &str) -> AppResult<(String, String)> {
+    let queued = run_ssh(host, &format!("squeue -h -j {job_id} -o %T"))?;
+    let live = queued.lines().next().unwrap_or("").trim().to_string();
+    if !live.is_empty() {
+        return Ok((normalise(&live), queued));
+    }
+
+    let finished = run_ssh(host, &format!("sacct -n -X -j {job_id} -o State"))?;
+    let state = finished
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    if state.is_empty() {
+        return Ok(("unknown".to_string(), format!("{queued}\n{finished}")));
+    }
+    Ok((normalise(state), finished))
+}
+
+fn run_ssh(host: &str, remote: &str) -> AppResult<String> {
+    let output = Command::new("ssh")
+        .arg("-o")
+        .arg("BatchMode=yes")
+        .arg(host)
+        .arg(remote)
+        .output()
+        .map_err(|err| AppError::new("sshFailed", format!("cannot run ssh: {err}")))?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(AppError::new(
+            "sshFailed",
+            format!(
+                "ssh exited with {}: {}",
+                output.status,
+                stderr.trim().lines().next().unwrap_or("no output")
+            ),
+        ));
+    }
+    Ok(stdout)
+}
+
+/// Slurm's vocabulary, narrowed to the four states the panel shows.
+fn normalise(state: &str) -> String {
+    let first = state
+        .trim()
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_end_matches('+')
+        .to_string();
+    match first.as_str() {
+        "pending" | "configuring" | "resizing" | "requeued" => "pending".to_string(),
+        "running" | "completing" | "suspended" | "signaling" => "running".to_string(),
+        "completed" => "completed".to_string(),
+        "failed" | "cancelled" | "timeout" | "node_fail" | "preempted" | "out_of_memory"
+        | "boot_fail" | "deadline" => "failed".to_string(),
+        "" => "unknown".to_string(),
+        other => other.to_string(),
+    }
+}
+
 /// Slurm answers `Submitted batch job 12345`.
 pub fn parse_job_id(text: &str) -> Option<String> {
     text.lines().find_map(|line| {
@@ -181,6 +303,18 @@ fn safe_path(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalises_slurm_states() {
+        assert_eq!(normalise("PENDING"), "pending");
+        assert_eq!(normalise("PENDING (Priority)"), "pending");
+        assert_eq!(normalise("RUNNING"), "running");
+        assert_eq!(normalise("COMPLETED"), "completed");
+        assert_eq!(normalise("COMPLETED+"), "completed");
+        assert_eq!(normalise("CANCELLED by 4812"), "failed");
+        assert_eq!(normalise("NODE_FAIL"), "failed");
+        assert_eq!(normalise(""), "unknown");
+    }
 
     #[test]
     fn parses_a_slurm_job_id() {

@@ -275,6 +275,11 @@ export interface ExecutionEntry {
   toolCalls: AgentToolCall[]
   output: string
   stderr: string
+  /** `### Job` records: where the job runs and its Slurm id. */
+  host?: string | null
+  remoteDir?: string | null
+  script?: string | null
+  jobId?: string | null
 }
 
 export interface AgentDispatch {
@@ -876,6 +881,23 @@ export async function submitJob(
   decisionId: string,
 ): Promise<JobSubmission> {
   return invoke<JobSubmission>('submit_job', { chapterPath, decisionId })
+}
+
+/** A Poke's answer: the submitted job's Slurm state. */
+export interface JobState {
+  host: string
+  jobId: string
+  /** `pending`, `running`, `completed`, `failed` or `unknown`. */
+  state: string
+  raw: string
+}
+
+/** Reads a submitted job's Slurm state and records it. */
+export async function jobStatus(
+  chapterPath: string,
+  decisionId: string,
+): Promise<JobState> {
+  return invoke<JobState>('job_status', { chapterPath, decisionId })
 }
 
 /** Study root given on the command line, if any. */

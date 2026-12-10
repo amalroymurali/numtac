@@ -20,7 +20,7 @@ use crate::insert_live::{InsertState, InsertView};
 use crate::present_live::{self, PresentChat, PresentLiveState, PresentRunView};
 use crate::preview_server::{self, PlotEntry, PreviewInfo, PreviewServer};
 use crate::provenance::{self, ProvenanceReport};
-use crate::ssh_bridge::{self, JobSubmission};
+use crate::ssh_bridge::{self, JobState, JobSubmission};
 use crate::decision_log::{self, Decision};
 
 /// Validates a study root and returns its chapter index.
@@ -806,6 +806,14 @@ pub fn submit_job(chapter_path: String, decision_id: String) -> AppResult<JobSub
     let chapter = Path::new(&chapter_path);
     let decision = find_decision(chapter, &decision_id)?;
     ssh_bridge::submit(chapter, &decision)
+}
+
+/// Pokes a submitted job: reads its Slurm state and appends a Job record.
+#[tauri::command]
+pub fn job_status(chapter_path: String, decision_id: String) -> AppResult<JobState> {
+    let chapter = Path::new(&chapter_path);
+    let decision = find_decision(chapter, &decision_id)?;
+    ssh_bridge::status(chapter, &decision)
 }
 
 fn find_decision(chapter: &Path, decision_id: &str) -> AppResult<Decision> {

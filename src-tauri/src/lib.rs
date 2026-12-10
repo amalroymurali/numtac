@@ -188,6 +188,7 @@ pub fn run() {
             commands::opencode_chat_url,
             commands::opencode_last_reply,
             commands::submit_job,
+            commands::job_status,
             commands::initial_study,
             commands::app_info
         ])

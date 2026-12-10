@@ -95,6 +95,11 @@ pub struct ExecutionEntry {
     pub tool_calls: Vec<ToolCall>,
     pub output: String,
     pub stderr: String,
+    /// `### Job` records: where the job runs and its Slurm id.
+    pub host: Option<String>,
+    pub remote_dir: Option<String>,
+    pub script: Option<String>,
+    pub job_id: Option<String>,
 }
 
 /// One append made by this process, keyed by the whole-log fingerprints before
@@ -441,6 +446,10 @@ pub fn parse_executions(text: &str) -> Vec<ExecutionEntry> {
             tool_calls: Vec::new(),
             output: String::new(),
             stderr: String::new(),
+            host: None,
+            remote_dir: None,
+            script: None,
+            job_id: None,
         };
 
         index += 1;
@@ -458,6 +467,10 @@ pub fn parse_executions(text: &str) -> Vec<ExecutionEntry> {
                     "task" => entry.task = Some(value),
                     "user" if entry.task.is_none() => entry.task = Some(value),
                     "command" => entry.command = Some(value),
+                    "host" => entry.host = Some(value),
+                    "remote-dir" => entry.remote_dir = Some(value),
+                    "script" => entry.script = Some(value),
+                    "job-id" => entry.job_id = Some(value),
                     "exit-code" => {
                         entry.exit_code = value.parse::<i32>().ok();
                     }

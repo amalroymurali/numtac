@@ -187,6 +187,12 @@ append-only `decisions.qmd`:
   `job`). Click it to expand the update, its tool calls and its output.
 - **Run cmd** runs a decision's allow-listed shell command; **Submit** sends a
   job over SSH. These are separate from the LLM execute queue.
+- A submitted job makes its decision **executed**: the decision was carried out
+  the moment `sbatch` returned, so the row locks. The status cell then shows the
+  job's last known Slurm state — **QUEUED** while it waits (e.g.
+  `PENDING (Priority)`), then **RUNNING**, **EXECUTED** or **FAILED**. Nothing
+  polls: **Poke** is the only call to the cluster, and it appends a `### Job`
+  record with the state it read (`squeue`, falling back to `sacct`).
 - **✦ Build…** opens the ad-hoc build agent. It is the only build-mode entry
   point outside the queue, and it still signs a decision before running.
 - The log below the composer renders the whole file read-only.

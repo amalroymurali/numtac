@@ -1,23 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
-  import {
-    agentChat,
-    agentRunView,
-    cancelAgentRun,
-    decide,
-    deleteEntry,
-    editDecision,
-    listDecisions,
-    listExecutions,
-    proposeEntry,
-    runDecision,
-    startAgentQueue,
-    submitJob,
-    type AgentRunView,
-    type ChapterEntry,
-    type Decision,
-    type ExecutionEntry,
-  } from '../api'
+  import { agentChat, agentRunView, cancelAgentRun, decide, deleteEntry, editDecision, jobStatus, listDecisions, listExecutions, proposeEntry, runDecision, startAgentQueue, submitJob, type AgentRunView, type ChapterEntry, type Decision, type ExecutionEntry } from '../api'
   import { activity } from '../activity.svelte'
   import { docs } from '../docs.svelte'
   import { describeError } from '../errors'
@@ -56,6 +39,7 @@
   let composerParameters = $state('{}')
   let composerSigned = $state(false)
   let busy = $state<string | null>(null)
+  let poking = $state<string | null>(null)
   let agentOpen = $state(false)
   let agentRun = $state<AgentRunView | null>(null)
   let agentStarting = $state(false)
@@ -153,8 +137,46 @@
 
   function isExecuted(item: Decision): boolean {
     return executionsFor(item.id).some(
-      (entry) => entry.kind === 'agent' && entry.status === 'ok',
+      (entry) =>
+        (entry.kind === 'agent' && entry.status === 'ok') || entry.kind === 'job',
     )
+  }
+
+  /** The latest `### Job` record, or null. */
+  function latestJob(item: Decision): ExecutionEntry | null {
+    const jobs = executionsFor(item.id).filter((entry) => entry.kind === 'job')
+    return jobs.length > 0 ? jobs[jobs.length - 1] : null
+  }
+
+  /** A job's Slurm state, as the panel names it. */
+  function jobLabel(state: string): string {
+    switch (state) {
+      case 'pending':
+        return 'QUEUED'
+      case 'running':
+        return 'RUNNING'
+      case 'completed':
+        return 'EXECUTED'
+      case 'failed':
+        return 'FAILED'
+      default:
+        return 'UNKNOWN'
+    }
+  }
+
+  function jobClass(state: string): string {
+    switch (state) {
+      case 'pending':
+        return 'job-pending'
+      case 'running':
+        return 'job-running'
+      case 'completed':
+        return 'job-done'
+      case 'failed':
+        return 'job-failed'
+      default:
+        return ''
+    }
   }
 
   /** The most recent agent run for an id, or null. */
@@ -532,6 +554,26 @@
     await startQueue([item.id])
   }
 
+  /** Ask the cluster for a submitted job's state; the only post-submit call. */
+  async function poke(item: Decision): Promise<void> {
+    if (!item.id || locked || poking === item.id) return
+    const target = chapter
+    const id = item.id
+    poking = id
+    actionError = null
+    notice = null
+    try {
+      const state = await jobStatus(target.path, id)
+      if (chapter.path !== target.path) return
+      await reloadLog()
+      notice = `Job ${state.jobId} on ${state.host}: ${state.state}`
+    } catch (cause) {
+      if (chapter.path === target.path) actionError = describeError(cause)
+    } finally {
+      poking = null
+    }
+  }
+
   async function cancelAgent(): Promise<void> {
     const target = chapter
     try {
@@ -765,21 +807,29 @@
                         <td class="mono">{item.timestamp ?? '—'}</td>
                         <td class="entry"><button type="button" class="what" title="Open this decision" onclick={() => (viewingId = item.id)}>{item.what ?? item.action ?? item.heading}</button></td>
                         <td>
-                          <span
-                            class="status"
-                            class:signed={item.status === 'SIGNED'}
-                            class:proposed={item.status === 'PROPOSED'}
-                            class:rejected={item.status === 'REJECTED'}
-                            class:postponed={item.status === 'POSTPONED'}
-                            class:deferred={item.status === 'DEFERRED'}
-                          >
-                            {item.status}
-                          </span>
+                          {#if latestJob(item)}
+                            {@const job = latestJob(item)}
+                            <span
+                              class="status {jobClass(job?.status ?? '')}"
+                              title="the job's last known Slurm state"
+                            >{jobLabel(job?.status ?? '')}</span>
+                          {:else}
+                            <span
+                              class="status"
+                              class:signed={item.status === 'SIGNED'}
+                              class:proposed={item.status === 'PROPOSED'}
+                              class:rejected={item.status === 'REJECTED'}
+                              class:postponed={item.status === 'POSTPONED'}
+                              class:deferred={item.status === 'DEFERRED'}
+                            >
+                              {item.status}
+                            </span>
+                            {#if isExecuted(item)}
+                              <span class="executed" title="executed by the build agent">executed</span>
+                            {/if}
+                          {/if}
                           {#if item.verified}
                             <span class="tick" title="signature verified">✓</span>
-                          {/if}
-                          {#if isExecuted(item)}
-                            <span class="executed" title="executed by the build agent">executed</span>
                           {/if}
                           {#if isFailed(item)}
                             <span class="failed" title="the last run did not succeed">failed</span>
@@ -834,6 +884,15 @@
                               title="Run this decision again; it stays out of the queue until you retry it"
                               onclick={() => void retry(item)}
                             >Retry</button>
+                          {/if}
+                          {#if latestJob(item)}
+                            <button
+                              type="button"
+                              class="poke"
+                              disabled={locked || poking === item.id}
+                              title="Ask the cluster for this job's current state; nothing polls on its own"
+                              onclick={() => void poke(item)}
+                            >{poking === item.id ? 'Poking…' : 'Poke'}</button>
                           {/if}
                           {#if canDelete(item)}
                             <button
@@ -1309,6 +1368,37 @@
     margin-left: 0.25rem;
   }
 
+  .job {
+    font-size: 0.6rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    padding: 0 0.3rem;
+    margin-left: 0.25rem;
+  }
+
+  .job-pending {
+    color: var(--warn);
+    border-color: color-mix(in srgb, var(--warn) 40%, var(--border));
+  }
+
+  .job-running {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  }
+
+  .job-done {
+    color: var(--ok);
+    border-color: color-mix(in srgb, var(--ok) 40%, var(--border));
+  }
+
+  .job-failed {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+  }
+
   .tick {
     color: var(--ok);
     font-size: 0.7rem;
@@ -1357,6 +1447,11 @@
   .actions button.retry {
     color: var(--danger);
     border-color: color-mix(in srgb, var(--danger) 35%, var(--border-strong));
+  }
+
+  .actions button.poke {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 35%, var(--border-strong));
   }
 
   .actions button.delete.confirm {

@@ -1409,6 +1409,28 @@ function demoStamp(): string {
       case 'submit_job':
         fail('sshNotConfigured', 'the demo backend has no cluster to submit to')
 
+      case 'job_status': {
+        const id = String(args.decisionId ?? '')
+        const jobs = executionsState.filter(
+          (entry) => entry.kind === 'job' && entry.decisionId === id,
+        )
+        if (jobs.length === 0) fail('noJob', `decision ${id} has no submitted job`)
+        const last = jobs[jobs.length - 1]
+        const next = last.status === 'pending' ? 'running' : 'completed'
+        executionsState.push({
+          ...last,
+          status: next,
+          timestamp: demoStamp(),
+          line: executionsState.length + 1,
+        })
+        return {
+          host: last.host ?? 'prod',
+          jobId: last.jobId ?? '0',
+          state: next,
+          raw: next,
+        }
+      }
+
       case 'check_provenance': {
         // `?broken=1` shows the failure state of the provenance panel.
         if (new URLSearchParams(location.search).get('broken') === '1') {
@@ -2105,6 +2127,30 @@ function demoExternalEdit(chapterId: string, stage: Stage, text: string): void {
         what: `Seeded block ${i + 1}`,
       })
     }
+  },
+  /** Record a submitted job so the queued/executed rules can be exercised. */
+  seedJob(id: string, state = 'pending') {
+    executionsState.push({
+      kind: 'job',
+      timestamp: demoStamp(),
+      status: state,
+      decisionId: id,
+      line: executionsState.length + 1,
+      agent: null,
+      model: null,
+      task: null,
+      command: 'sbatch run.sh',
+      exitCode: null,
+      durationMs: null,
+      cost: null,
+      toolCalls: [],
+      output: '',
+      stderr: '',
+      host: 'prod',
+      remoteDir: '/scratch/chapter-01',
+      script: 'run.sh',
+      jobId: '481223',
+    })
   },
   /** Record a failed agent run so the retry rules can be exercised. */
   failExecution(id: string, status = 'failed') {
