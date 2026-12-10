@@ -21,6 +21,25 @@ collapsed state is remembered across restarts, like the pane width.
 **Settings…** item (**⌘,**). Both show the same dialog: document text size,
 editor font and colours, and the panel layout.
 
+## Keyboard shortcuts
+
+The app menu carries every studio command, and the same keys work without it.
+**⌘/** opens a cheat sheet listing them.
+
+| Keys | Action |
+| ---- | ------ |
+| ⌘O / ⌘S / ⌘R | open a study / save the document / rescan the study |
+| ⌘\\ | show or hide the chapter list |
+| ⌘= / ⌘− / ⌘0 | larger / smaller / reset document text |
+| ⌘, / ⌘/ | Preferences / this list |
+| ⌘1 … ⌘8 | jump to a panel, in tab-strip order (⌘7 Dashboard, ⌘8 Decisions) |
+| Alt+← / Alt+→ | move the current tab left or right |
+| ⌘⏎ | Agent at cursor |
+| Esc | close a dialog or popover |
+
+The panel numbers follow the tabs **as displayed**: dragging a tab changes which
+number selects it.
+
 ## Live editor panels
 
 Instructions, Results and the ScratchPad share `ProseStage`.
