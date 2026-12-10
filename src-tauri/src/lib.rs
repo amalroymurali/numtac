@@ -30,6 +30,9 @@ pub mod web_edit_audit;
 
 mod commands;
 
+use tauri::menu::{AboutMetadata, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::{Emitter, Manager};
+
 use agent_live::AgentLiveState;
 use opencode_web::OpenCodeWebState;
 use present_live::PresentLiveState;
@@ -44,6 +47,105 @@ pub fn run() {
         .manage(PresentLiveState::default())
         .manage(AgentLiveState::default())
         .manage(insert_live::InsertState::default())
+        .setup(|app| {
+            // The default macOS menu has no Settings item and none of the
+            // studio's commands. Every item emits its id as a `menu` event;
+            // App.svelte runs the same function as the matching key handler.
+            let settings = MenuItemBuilder::with_id("settings", "Settings…")
+                .accelerator("CmdOrCtrl+,")
+                .build(app)?;
+            let app_menu = SubmenuBuilder::new(app, "NumTacStudio")
+                .about(Some(AboutMetadata::default()))
+                .separator()
+                .item(&settings)
+                .separator()
+                .services()
+                .separator()
+                .hide()
+                .hide_others()
+                .show_all()
+                .separator()
+                .quit()
+                .build()?;
+
+            let open = MenuItemBuilder::with_id("open", "Open Study…")
+                .accelerator("CmdOrCtrl+O")
+                .build(app)?;
+            let save = MenuItemBuilder::with_id("save", "Save")
+                .accelerator("CmdOrCtrl+S")
+                .build(app)?;
+            let rescan = MenuItemBuilder::with_id("rescan", "Rescan Study")
+                .accelerator("CmdOrCtrl+R")
+                .build(app)?;
+            let file_menu = SubmenuBuilder::new(app, "File")
+                .item(&open)
+                .item(&save)
+                .item(&rescan)
+                .separator()
+                .close_window()
+                .build()?;
+
+            let edit_menu = SubmenuBuilder::new(app, "Edit")
+                .undo()
+                .redo()
+                .separator()
+                .cut()
+                .copy()
+                .paste()
+                .select_all()
+                .build()?;
+
+            let hide_sidebar = MenuItemBuilder::with_id("hide-sidebar", "Hide Chapter List")
+                .accelerator("CmdOrCtrl+\\")
+                .build(app)?;
+            let larger = MenuItemBuilder::with_id("font-larger", "Larger Text")
+                .accelerator("CmdOrCtrl+=")
+                .build(app)?;
+            let smaller = MenuItemBuilder::with_id("font-smaller", "Smaller Text")
+                .accelerator("CmdOrCtrl+-")
+                .build(app)?;
+            let reset_text = MenuItemBuilder::with_id("font-reset", "Reset Text")
+                .accelerator("CmdOrCtrl+0")
+                .build(app)?;
+            let shortcuts = MenuItemBuilder::with_id("shortcuts", "Keyboard Shortcuts")
+                .accelerator("CmdOrCtrl+/")
+                .build(app)?;
+            let view_menu = SubmenuBuilder::new(app, "View")
+                .item(&hide_sidebar)
+                .separator()
+                .item(&larger)
+                .item(&smaller)
+                .item(&reset_text)
+                .separator()
+                .item(&shortcuts)
+                .separator()
+                .fullscreen()
+                .build()?;
+
+            let window_menu = SubmenuBuilder::new(app, "Window")
+                .minimize()
+                .maximize()
+                .separator()
+                .close_window()
+                .build()?;
+
+            let menu = MenuBuilder::new(app)
+                .items(&[
+                    &app_menu,
+                    &file_menu,
+                    &edit_menu,
+                    &view_menu,
+                    &window_menu,
+                ])
+                .build()?;
+            app.set_menu(menu)?;
+            Ok(())
+        })
+        .on_menu_event(|app, event| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.emit("menu", event.id().0.clone());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::open_study,
             commands::save_stage_file,

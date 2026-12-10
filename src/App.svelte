@@ -4,20 +4,61 @@
   import ChapterList from './lib/components/ChapterList.svelte'
   import StagePane from './lib/components/StagePane.svelte'
   import SettingsDialog from './lib/components/SettingsDialog.svelte'
+  import ShortcutsDialog from './lib/components/ShortcutsDialog.svelte'
   import StageTabs from './lib/components/StageTabs.svelte'
   import { startColumnDrag } from './lib/drag'
   import { docs } from './lib/docs.svelte'
-  import { isTextStage } from './lib/stages'
+  import { isTextStage, type Stage } from './lib/stages'
   import { study } from './lib/study.svelte'
   import { FONT_DEFAULT, FONT_MAX, FONT_MIN, ui } from './lib/ui.svelte'
+
+  async function openStudy(): Promise<void> {
+    await study.chooseRoot()
+  }
+
+  async function saveCurrent(): Promise<void> {
+    const chapter = study.selected
+    if (!chapter || !isTextStage(study.stage) || study.stage === 'decisions') return
+    await docs.save(chapter.id, study.stage)
+  }
+
+  async function rescanStudy(): Promise<void> {
+    if (!study.index) return
+    if (docs.hasDirty()) {
+      study.error = 'Save or reload the edited document before rescanning the study.'
+      return
+    }
+    await study.reload()
+  }
+
+  /** The eight panels in the order the tab strip shows them. */
+  function stageAt(index: number): Stage | null {
+    const order: Stage[] = [...ui.stageOrder, 'dashboard', 'decisions']
+    return order[index] ?? null
+  }
 
   async function onKeydown(event: KeyboardEvent) {
     if (!event.metaKey) return
     const key = event.key.toLowerCase()
 
+    if (/^[1-8]$/.test(key)) {
+      const stage = stageAt(Number(key) - 1)
+      if (stage) {
+        event.preventDefault()
+        study.setStage(stage)
+      }
+      return
+    }
+
+    if (key === '/') {
+      event.preventDefault()
+      shortcutsOpen = true
+      return
+    }
+
     if (key === 'o') {
       event.preventDefault()
-      await study.chooseRoot()
+      await openStudy()
       return
     }
 
@@ -25,17 +66,14 @@
       const chapter = study.selected
       if (!chapter || !isTextStage(study.stage) || study.stage === 'decisions') return
       event.preventDefault()
-      await docs.save(chapter.id, study.stage)
+      await saveCurrent()
       return
     }
 
-    if (key === 'r' && study.index) {
+    if (key === 'r') {
+      if (!study.index) return
       event.preventDefault()
-      if (docs.hasDirty()) {
-        study.error = 'Save or reload the edited document before rescanning the study.'
-        return
-      }
-      await study.reload()
+      await rescanStudy()
       return
     }
 
@@ -47,6 +85,7 @@
 
   let studyName = $derived(study.index?.name ?? 'No study open')
   let settingsOpen = $state(false)
+  let shortcutsOpen = $state(false)
 
   // `NumTacStudio.app --args <study-root>` opens a study without the picker.
   onMount(() => {
@@ -58,6 +97,51 @@
         // Running in a plain browser (demo harness): no backend, nothing to do.
       }
     })()
+  })
+
+  // The macOS menu emits its item id; run the same function the key handler
+  // does. In the demo harness there is no event bridge.
+  onMount(() => {
+    let unlisten: (() => void) | null = null
+    void import('@tauri-apps/api/event')
+      .then(({ listen }) =>
+        listen<string>('menu', (event) => {
+          switch (event.payload) {
+            case 'settings':
+              settingsOpen = true
+              break
+            case 'shortcuts':
+              shortcutsOpen = true
+              break
+            case 'open':
+              void openStudy()
+              break
+            case 'save':
+              void saveCurrent()
+              break
+            case 'rescan':
+              void rescanStudy()
+              break
+            case 'hide-sidebar':
+              ui.toggleSidebar()
+              break
+            case 'font-larger':
+              ui.stepFont(1)
+              break
+            case 'font-smaller':
+              ui.stepFont(-1)
+              break
+            case 'font-reset':
+              ui.resetFont()
+              break
+          }
+        }),
+      )
+      .then((fn) => {
+        unlisten = fn
+      })
+      .catch(() => {})
+    return () => unlisten?.()
   })
 
   function startSidebarDrag(event: PointerEvent): void {
@@ -211,6 +295,7 @@
   </footer>
 
   <SettingsDialog bind:open={settingsOpen} />
+  <ShortcutsDialog bind:open={shortcutsOpen} />
 </div>
 
 <style>

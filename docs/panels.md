@@ -17,6 +17,10 @@ The chapter list on the left is collapsible: the **«** button in its header (or
 **⌘\\**) hides it, and the narrow rail's **»** button restores it. The open or
 collapsed state is remembered across restarts, like the pane width.
 
+**Preferences** opens from the **⚙** button in the header or from the app menu's
+**Settings…** item (**⌘,**). Both show the same dialog: document text size,
+editor font and colours, and the panel layout.
+
 ## Live editor panels
 
 Instructions, Results and the ScratchPad share `ProseStage`.
