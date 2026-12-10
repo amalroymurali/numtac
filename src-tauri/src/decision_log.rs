@@ -353,6 +353,15 @@ pub fn list_decisions(chapter: &Path) -> AppResult<Vec<Decision>> {
     Ok(summarise(parse_decisions(&file.text)))
 }
 
+/// Every block of the log, in file order, with no collapsing.
+///
+/// The graph needs the transitions; `list_decisions` keeps only the latest
+/// block per id.
+pub fn list_blocks(chapter: &Path) -> AppResult<Vec<Decision>> {
+    let file = fs_guard::read_stage_file(chapter, "decisions")?;
+    Ok(parse_decisions(&file.text))
+}
+
 /// Collapses the parsed blocks to the latest per id and verifies each one.
 pub fn summarise(all: Vec<Decision>) -> Vec<Decision> {
     use std::collections::HashMap;
@@ -1868,5 +1877,24 @@ stderr line
         let decisions = list_decisions(&chapter).unwrap();
         assert_eq!(decisions.len(), 1);
         assert_eq!(decisions[0].status, "SIGNED");
+    }
+
+    #[test]
+    fn list_blocks_keeps_every_block_in_file_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        fs::write(
+            chapter.join(DECISIONS_FILE),
+            "## Decision 2026-11-28T09:12:00Z [PROPOSED]\n- id: abc12345\n- action: first\n\n\
+             ## Decision 2026-11-29T09:12:00Z [SIGNED]\n- id: abc12345\n- action: first\n\n\
+             ## Decision 2026-11-30T09:12:00Z [EXECUTED]\n- id: abc12345\n- action: first\n",
+        )
+        .unwrap();
+
+        let blocks = list_blocks(&chapter).unwrap();
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0].status, "PROPOSED");
+        assert_eq!(blocks[2].status, "EXECUTED");
+        assert_eq!(list_decisions(&chapter).unwrap().len(), 1);
     }
 }

@@ -54,6 +54,7 @@ pub fn run() {
             commands::list_plots,
             commands::check_provenance,
             commands::list_decisions,
+            commands::list_decision_blocks,
             commands::list_executions,
             commands::decide,
             commands::run_decision,

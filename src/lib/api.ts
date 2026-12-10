@@ -685,6 +685,11 @@ export async function listDecisions(chapterPath: string): Promise<Decision[]> {
   return invoke<Decision[]>('list_decisions', { chapterPath })
 }
 
+/** Every block of the log in file order; the graph needs the transitions. */
+export async function listDecisionBlocks(chapterPath: string): Promise<Decision[]> {
+  return invoke<Decision[]>('list_decision_blocks', { chapterPath })
+}
+
 /** Reads the post-execute records (agent, run, chat, job) from the log. */
 export async function listExecutions(chapterPath: string): Promise<ExecutionEntry[]> {
   return invoke<ExecutionEntry[]>('list_executions', { chapterPath })

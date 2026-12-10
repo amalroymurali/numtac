@@ -144,6 +144,12 @@ pub fn list_decisions(chapter_path: String) -> AppResult<Vec<Decision>> {
     decision_log::list_decisions(Path::new(&chapter_path))
 }
 
+/// Every block of the decisions log, for the graph. Read-only.
+#[tauri::command]
+pub fn list_decision_blocks(chapter_path: String) -> AppResult<Vec<Decision>> {
+    decision_log::list_blocks(Path::new(&chapter_path))
+}
+
 /// Appends a signed status transition for a decision.
 #[tauri::command]
 pub fn decide(
