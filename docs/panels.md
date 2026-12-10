@@ -162,6 +162,16 @@ append-only `decisions.qmd`:
   point outside the queue, and it still signs a decision before running.
 - The log below the composer renders the whole file read-only.
 
+The **Table | Graph** toggle in the panel header swaps the two tables for a
+read-only graph of the whole log. Time runs down the page — blocks that share a
+timestamp share a row — and every decision id gets its own vertical lane, so a
+decision's history reads top to bottom. Each block is a node coloured by its
+status; consecutive blocks of a lane are joined by an edge labelled `signed`,
+`executed`, `rejected`, `postponed` or `revised`. The last block of a lane is
+the current state at full opacity and the earlier ones are muted. Clicking a
+node opens the same viewer popup as the row. The graph is read-only and shows
+only what the log records: it draws no cross-decision relations.
+
 ## Dashboard
 
 The panel loads `/dashboard/<chapter>` from the loopback preview server. The
