@@ -189,7 +189,7 @@ append-only `decisions.qmd`:
   job over SSH. These are separate from the LLM execute queue.
 - A submitted job makes its decision **executed**: the decision was carried out
   the moment `sbatch` returned, so the row locks. The status cell then shows the
-  job's last known Slurm state — **QUEUED** while it waits (e.g.
+  job's last known Slurm state — **SQUEUED** while it waits (e.g.
   `PENDING (Priority)`), then **RUNNING**, **EXECUTED** or **FAILED**. Nothing
   polls: **Poke** is the only call to the cluster, and it appends a `### Job`
   record with the state it read (`squeue`, falling back to `sacct`).

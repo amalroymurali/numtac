@@ -111,7 +111,7 @@ const queued = await evaluate(`JSON.stringify({
   edit: [...${row}?.querySelectorAll('button') ?? []].some((b) => b.innerText.trim() === 'Edit'),
 })`)
 const seen = JSON.parse(queued)
-assert.equal(seen.text, 'QUEUED', 'a pending job is not shown as QUEUED')
+assert.equal(seen.text, 'SQUEUED', 'a pending job is not shown as SQUEUED')
 assert.ok(seen.poke, 'a queued job has no Poke button')
 assert.ok(!seen.edit, 'a submitted decision is still editable')
 
@@ -128,7 +128,7 @@ assert.match(
 
 const { data } = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(data, 'base64'))
-console.log('job: a pending job reads QUEUED and locks the decision')
+console.log('job: a pending job reads SQUEUED and locks the decision')
 console.log('job: Poke reads the cluster state and the row follows it')
 console.log(`screenshot: ${out}`)
 socket.close()

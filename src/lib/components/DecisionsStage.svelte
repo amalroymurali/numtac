@@ -152,7 +152,7 @@
   function jobLabel(state: string): string {
     switch (state) {
       case 'pending':
-        return 'QUEUED'
+        return 'SQUEUED'
       case 'running':
         return 'RUNNING'
       case 'completed':
