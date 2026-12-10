@@ -1327,8 +1327,9 @@ function demoStamp(): string {
         if (kind !== 'surprise' && kind !== 'decision') {
           fail('unknownKind', `a block is a decision or a surprise, not ${kind}`)
         }
-        const text = String(args.text ?? '').trim()
-        if (!text) fail('emptyAction', 'a decision needs an action')
+        const text = String(args.what ?? args.text ?? '').trim()
+        const why = String(args.why ?? '')
+        if (!text) fail('emptyAction', 'a decision needs a What')
 
         const id = Math.random().toString(16).slice(2, 10)
         const stamp = demoStamp()
@@ -1340,8 +1341,8 @@ function demoStamp(): string {
           status: 'PROPOSED',
           action: text,
           parameters: '{}',
-          what: String(args.what ?? text),
-          why: String(args.why ?? '') || null,
+          what: text,
+          why: why || null,
           signature: null,
           signedBy: null,
           signedAt: null,

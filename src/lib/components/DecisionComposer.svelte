@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import QmdEditor from './QmdEditor.svelte'
 
   type Kind = 'decision' | 'surprise'
@@ -35,15 +36,25 @@
 
   // A fresh draft each time the dialog opens, whether from the button or from
   // a reply promoted out of the ScratchPad chat.
+  let seeded = $state(false)
   $effect(() => {
-    if (!open) return
-    kind = initialKind
-    what = initialWhat
-    why = initialWhy
-    action = initialAction || initialWhat
-    parameters = initialParameters || '{}'
-    showAdvanced = initialAction.trim().length > 0
-    revision += 1
+    if (!open) {
+      seeded = false
+      return
+    }
+    if (seeded) return
+    // Seed once per opening. Reading the props here would make this effect
+    // re-run on every keystroke and reset what the scientist typed.
+    untrack(() => {
+      kind = initialKind
+      what = initialWhat
+      why = initialWhy
+      action = initialAction || initialWhat
+      parameters = initialParameters || '{}'
+      showAdvanced = initialAction.trim().length > 0
+      revision += 1
+      seeded = true
+    })
   })
 
   let canAdd = $derived(what.trim().length > 0 && !busy)
