@@ -1342,7 +1342,7 @@ fn append_present_log(
 }
 
 /// Removes a fence that wraps the whole answer and any echoed marker.
-fn clean_insertion(text: &str) -> String {
+pub(crate) fn clean_insertion(text: &str) -> String {
     let mut body = text.trim().to_string();
 
     for fence in ["```", "~~~"] {

@@ -115,6 +115,38 @@ export async function readStageFile(
   return invoke<StageFile>('read_stage_file', { chapterPath, stage })
 }
 
+/** A snapshot of the live Agent-at-cursor insertion for one chapter. */
+export interface InsertView {
+  chapterPath: string
+  /** `idle`, `running`, `done`, `cancelled` or `failed`. */
+  status: string
+  phase: string
+  sessionId: string | null
+  elapsedMs: number
+  reasoning: string
+  text: string
+  /** The text to insert once the run is `done`. */
+  cleaned: string | null
+  chars: number
+  error: string | null
+  canCancel: boolean
+}
+
+/** Starts the live insertion; poll `insertRun` while it runs. */
+export async function insertStart(chapterPath: string, instruction: string): Promise<InsertView> {
+  return invoke<InsertView>('insert_start', { chapterPath, instruction })
+}
+
+/** The current insertion view, or an idle one. */
+export async function insertRun(chapterPath: string): Promise<InsertView> {
+  return invoke<InsertView>('insert_run', { chapterPath })
+}
+
+/** Stops the insertion; the buffer is left exactly as it was. */
+export async function insertCancel(chapterPath: string): Promise<boolean> {
+  return invoke<boolean>('insert_cancel', { chapterPath })
+}
+
 /** The audit block appended for one direct pane write. */
 export interface WebEditAudit {
   block: string

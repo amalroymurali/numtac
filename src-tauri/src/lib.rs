@@ -18,6 +18,7 @@ pub mod chapter_index;
 pub mod decision_log;
 pub mod error;
 pub mod fs_guard;
+pub mod insert_live;
 pub mod opencode_web;
 pub mod present;
 pub mod present_live;
@@ -42,6 +43,7 @@ pub fn run() {
         .manage(OpenCodeWebState::default())
         .manage(PresentLiveState::default())
         .manage(AgentLiveState::default())
+        .manage(insert_live::InsertState::default())
         .invoke_handler(tauri::generate_handler![
             commands::open_study,
             commands::save_stage_file,
@@ -62,6 +64,9 @@ pub fn run() {
             commands::agent_chat,
             commands::dispatch_agent,
             commands::agent_insert,
+            commands::insert_start,
+            commands::insert_run,
+            commands::insert_cancel,
             commands::build_present,
             commands::load_present,
             commands::render_present_full,

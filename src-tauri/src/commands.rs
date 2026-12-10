@@ -16,6 +16,7 @@ use crate::error::{AppError, AppResult};
 use crate::fs_guard::{self, StageFile};
 use crate::opencode_web::{self, ChatSession, LastReply, OpenCodeWebState};
 use crate::present::{self, PresentBuild, PresentDeck, PresentFull, PresentSlidePreview};
+use crate::insert_live::{InsertState, InsertView};
 use crate::present_live::{self, PresentChat, PresentLiveState, PresentRunView};
 use crate::preview_server::{self, PlotEntry, PreviewInfo, PreviewServer};
 use crate::provenance::{self, ProvenanceReport};
@@ -28,6 +29,31 @@ use crate::decision_log::{self, Decision};
 #[tauri::command]
 pub fn open_study(path: String) -> AppResult<StudyIndex> {
     chapter_index::open_study(&path)
+}
+
+/// Starts a live Agent-at-cursor insertion; the popover polls `insert_run`.
+#[tauri::command(async)]
+pub async fn insert_start(
+    state: State<'_, InsertState>,
+    chapter_path: String,
+    instruction: String,
+) -> AppResult<InsertView> {
+    state.start(Path::new(&chapter_path), &instruction)
+}
+
+/// The live insertion for one chapter, or an idle view.
+#[tauri::command]
+pub fn insert_run(state: State<'_, InsertState>, chapter_path: String) -> InsertView {
+    state.view(Path::new(&chapter_path))
+}
+
+/// Interrupts the live insertion; the buffer is left untouched.
+#[tauri::command(async)]
+pub async fn insert_cancel(
+    state: State<'_, InsertState>,
+    chapter_path: String,
+) -> AppResult<bool> {
+    state.cancel(Path::new(&chapter_path)).await
 }
 
 /// Reads one of the seven text stage files of a chapter. Read-only.
