@@ -609,8 +609,24 @@ fn run_queue(
                     );
                 }
                 Err(err) => {
+                    // A job with no host cannot be checked, but that is not a
+                    // failed decision: it stays queued and the queue moves on.
+                    let unknown_host = err.code == "noHost";
+                    if unknown_host {
+                        // Record the dead end so the decision leaves the queue
+                        // and the row reads UNKNOWN; a manual Poke still works.
+                        let block = format!(
+                            "### Job {} [unknown]\n- decision: {id}\n- host: unknown\n- job-id: {job_id}\n- state: unknown",
+                            signing::now_iso8601(),
+                        );
+                        let _ = decision_log::append(chapter, &block);
+                    }
                     if let Some(item) = guard.queue.get_mut(index) {
-                        item.status = "failed".to_string();
+                        item.status = if unknown_host {
+                            "unknown".to_string()
+                        } else {
+                            "failed".to_string()
+                        };
                     }
                     guard.push("error", "Job check failed", err.message.clone());
                     guard.turn("assistant", "error", err.message.clone());

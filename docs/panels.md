@@ -182,7 +182,9 @@ append-only `decisions.qmd`:
   `Submitted batch job <id>` — the app records a `### Job [pending]` entry,
   **stops that decision's run and moves to the next one**, so a long queue never
   holds the queue up; the row then reads SQUEUED and Poke brings it back. The
-  host for Poke is read from the `ssh <host> …` in the same tool call.
+  host for Poke is read from the `ssh <host> …` in the same tool call, or from
+  the decision's `host` parameter. When neither exists the job is recorded as
+  **UNKNOWN** and leaves the queue — the app never runs `ssh unknown …`.
   The console streams the model's reasoning, tool calls, tool outputs and stderr
   as they happen; a failure is shown in the activity log, in the conversation
   and in a banner, so the model's own error message reaches the scientist

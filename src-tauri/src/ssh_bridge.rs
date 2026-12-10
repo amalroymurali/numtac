@@ -182,10 +182,24 @@ pub fn status(chapter: &Path, decision: &Decision) -> AppResult<JobState> {
             AppError::new("noJob", format!("decision {id} has no submitted job"))
         })?;
 
+    // The host is whatever the submitting tool showed: `ssh prod … sbatch`
+    // records `prod`, a local `sbatch` records nothing. Fall back to the
+    // decision's own `host` parameter, then say so rather than running
+    // `ssh unknown …` and reporting a DNS failure.
     let host = job
         .host
         .clone()
-        .ok_or_else(|| AppError::new("noJob", "the job record has no host"))?;
+        .filter(|value| !value.trim().is_empty() && value != "unknown")
+        .or_else(|| parameter_host(decision))
+        .ok_or_else(|| {
+            AppError::new(
+                "noHost",
+                format!(
+                    "job {} has no ssh host in its record; Poke cannot ask the cluster. Add `host` to the decision's parameters, or check the job on the cluster yourself.",
+                    job.job_id.clone().unwrap_or_default()
+                ),
+            )
+        })?;
     let job_id = job.job_id.clone().unwrap_or_default();
     if !safe_token(&host) || !safe_token(&job_id) {
         return Err(AppError::new(
@@ -207,6 +221,18 @@ pub fn status(chapter: &Path, decision: &Decision) -> AppResult<JobState> {
         state,
         raw,
     })
+}
+
+/// The `host` a decision declares in its parameters, if any.
+fn parameter_host(decision: &Decision) -> Option<String> {
+    let parameters = decision.parameters.as_deref()?;
+    let value: serde_json::Value = serde_json::from_str(parameters).ok()?;
+    value
+        .get("host")
+        .and_then(|host| host.as_str())
+        .map(str::trim)
+        .filter(|host| !host.is_empty())
+        .map(str::to_string)
 }
 
 fn query(host: &str, job_id: &str) -> AppResult<(String, String)> {
