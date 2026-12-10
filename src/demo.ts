@@ -121,7 +121,25 @@ const DEMO_CHAT_REPLY =
 
 // Post-execute records, in log order. The real backend parses them from
 // `### Agent`, `### Run`, `### Chat` and `### Job` blocks.
-const executionsState: ExecutionEntry[] = []
+const executionsState: ExecutionEntry[] = [
+  {
+    kind: 'agent',
+    timestamp: '2026-12-04T09:30:00Z',
+    status: 'ok',
+    decisionId: '9c4e2a11',
+    line: 0,
+    agent: 'opencode',
+    model: 'demo',
+    task: 'The inlet profile was flipped in the first Re_tau run',
+    command: null,
+    exitCode: 0,
+    durationMs: 62_000,
+    cost: null,
+    toolCalls: [],
+    output: 'The inlet profile was corrected and the run completed.',
+    stderr: '',
+  },
+]
 
 // Present is generated under _site by the real backend. The harness keeps a
 // canned deck so the slide list, fast slide preview and full-deck iframe can
@@ -614,6 +632,52 @@ function demoStamp(): string {
           `## ${heading} ${stamp} [${decision.status}]\n- kind: ${decision.kind}\n- id: ${decision.id}\n- action: ${decision.action ?? ''}\n- parameters: ${decision.parameters ?? '{}'}\n- signature: demo-${decision.historyCount}\n- signed-by: demo\n- signed-at: ${stamp}`,
         )
         return { ...decision }
+      }
+
+      case 'edit_decision': {
+        const index = decisionsState.findIndex((entry) => entry.id === args.id)
+        if (index < 0) fail('unknownDecision', `no decision with id ${String(args.id)}`)
+        const decision = decisionsState[index]
+        if (executionsState.some((entry) => entry.decisionId === decision.id)) {
+          fail('executedDecision', 'an executed decision cannot be edited')
+        }
+        if (!['PROPOSED', 'UNMARKED', 'SIGNED'].includes(decision.status)) {
+          fail('notEditable', `${decision.status} cannot be edited`)
+        }
+        const stamp = demoStamp()
+        const heading = `## Decision ${stamp} [PROPOSED]`
+        const action = String(args.action)
+        const parameters = String(args.parameters)
+        const text = String(args.text).trim()
+        const block = `${heading}\n- kind: ${decision.kind}\n- id: ${decision.id}\n- action: ${action}\n- parameters: ${parameters}${text ? `\n\n${text}` : ''}`
+        const edited: Decision = {
+          ...decision,
+          heading,
+          timestamp: stamp,
+          status: 'PROPOSED',
+          action,
+          parameters,
+          signature: null,
+          signedBy: null,
+          signedAt: null,
+          verified: false,
+          historyCount: 1,
+          raw: block,
+        }
+        decisionsState[index] = edited
+        const key = 'chapter-01::decisions'
+        const file = files.get(key)
+        if (file && decision.raw) {
+          const next = file.text.replace(decision.raw, block)
+          files.set(key, {
+            ...file,
+            text: next,
+            bytes: byteLength(next),
+            modifiedAtMs: Date.now(),
+            fingerprint: nextFingerprint(),
+          })
+        }
+        return { ...edited }
       }
 
       case 'delete_entry': {

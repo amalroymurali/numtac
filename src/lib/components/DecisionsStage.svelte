@@ -7,6 +7,7 @@
     decide,
     deleteEntry,
     draftEntry,
+    editDecision,
     listDecisions,
     listExecutions,
     proposeEntry,
@@ -45,6 +46,11 @@
   let selectedId = $state<string | null>(null)
   let expandedId = $state<string | null>(null)
   let pendingDelete = $state<string | null>(null)
+  let editingId = $state<string | null>(null)
+  let editAction = $state('')
+  let editParameters = $state('{}')
+  let editText = $state('')
+  let editWasSigned = $state(false)
   let busy = $state<string | null>(null)
   let agentOpen = $state(false)
   let agentRun = $state<AgentRunView | null>(null)
@@ -153,6 +159,66 @@
     if (executionsFor(item.id).length > 0) return false
     // A log rewrite during another decisions run would trip its tamper guard.
     return !activity.isRunning('decisions')
+  }
+
+  /** Editable until an execution record exists; editing a signed row unsigns it. */
+  function canEdit(item: Decision): boolean {
+    if (!item.id || locked) return false
+    if (item.status !== 'PROPOSED' && item.status !== 'UNMARKED' && item.status !== 'SIGNED') {
+      return false
+    }
+    if (executionsFor(item.id).length > 0) return false
+    return !activity.isRunning('decisions')
+  }
+
+  function startEdit(item: Decision): void {
+    if (!canEdit(item) || !item.id) return
+    editingId = item.id
+    editAction = item.action ?? ''
+    editParameters = item.parameters ?? '{}'
+    editText = bodyOf(item)
+    editWasSigned = item.signature !== null || item.status === 'SIGNED'
+    actionError = null
+    notice = null
+  }
+
+  function cancelEdit(): void {
+    editingId = null
+    editAction = ''
+    editParameters = '{}'
+    editText = ''
+    editWasSigned = false
+  }
+
+  /** The free-text part of a block: everything after the `- key: value` lines. */
+  function bodyOf(item: Decision): string {
+    const lines = item.raw.split('\n')
+    let index = 1
+    while (index < lines.length && lines[index].startsWith('- ')) index += 1
+    return lines.slice(index).join('\n').trim()
+  }
+
+  async function saveEdit(item: Decision): Promise<void> {
+    if (!item.id || editingId !== item.id || locked) return
+    const target = chapter
+    const id = item.id
+    busy = id
+    actionError = null
+    notice = null
+    try {
+      await editDecision(target.path, id, editAction, editParameters, editText)
+      if (chapter.path !== target.path) return
+      const wasSigned = editWasSigned
+      cancelEdit()
+      await reloadLog()
+      notice = wasSigned
+        ? `Edited ${short(id)} — its signature was cleared; sign it again.`
+        : `Edited proposal ${short(id)}.`
+    } catch (cause) {
+      if (chapter.path === target.path) actionError = describeError(cause)
+    } finally {
+      busy = null
+    }
   }
 
   // A delete is a two-click action; let the confirmation expire.
@@ -630,7 +696,7 @@
                   </thead>
                   <tbody>
                     {#each group.rows as item (item.id ?? item.line)}
-                      <tr class:selected={selectedId === item.id}>
+                      <tr class:selected={selectedId === item.id} data-decision={item.id}>
                         <td class="mono">
                           <button
                             type="button"
@@ -690,6 +756,17 @@
                               onclick={() => act(item, action.status)}
                             >{action.label}</button>
                           {/each}
+                          {#if canEdit(item)}
+                            <button
+                              type="button"
+                              class="edit"
+                              disabled={locked || busy === item.id}
+                              title={item.signature
+                                ? 'Edit this decision; its signature is cleared and it must be signed again'
+                                : 'Edit this proposal'}
+                              onclick={() => startEdit(item)}
+                            >Edit</button>
+                          {/if}
                           {#if canDelete(item)}
                             <button
                               type="button"
@@ -708,6 +785,47 @@
                         <tr class="exec-row">
                           <td colspan="7">
                             <ExecutionList entries={executionsFor(item.id)} chapterId={chapter.id} />
+                          </td>
+                        </tr>
+                      {/if}
+                      {#if editingId === item.id}
+                        <tr class="edit-row">
+                          <td colspan="7">
+                            <div class="edit-form">
+                              <label>
+                                <span>Action</span>
+                                <input
+                                  type="text"
+                                  bind:value={editAction}
+                                  placeholder="One line: what the agent should do"
+                                />
+                              </label>
+                              <label>
+                                <span>Parameters</span>
+                                <input type="text" bind:value={editParameters} placeholder={'{}'} />
+                              </label>
+                              <label>
+                                <span>Text</span>
+                                <textarea rows="4" bind:value={editText} placeholder="Optional notes, kept with the decision"></textarea>
+                              </label>
+                              <p class="edit-hint">
+                                {#if editWasSigned}
+                                  This decision is signed. Saving clears the signature, so it must be
+                                  signed again.
+                                {:else}
+                                  Saving replaces the block; the id stays the same.
+                                {/if}
+                              </p>
+                              <div class="edit-actions">
+                                <button type="button" onclick={cancelEdit}>Cancel</button>
+                                <button
+                                  type="button"
+                                  class="save"
+                                  disabled={busy === item.id || editAction.trim().length === 0}
+                                  onclick={() => void saveEdit(item)}
+                                >{busy === item.id ? 'Saving…' : 'Save'}</button>
+                              </div>
+                            </div>
                           </td>
                         </tr>
                       {/if}
@@ -1284,5 +1402,57 @@
 
   .empty.error {
     color: var(--danger);
+  }
+
+  .edit-row td {
+    background: var(--panel-alt);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .edit-form {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.75rem 0.9rem;
+  }
+
+  .edit-form label {
+    display: grid;
+    gap: 0.25rem;
+    font-size: 0.76rem;
+    color: var(--muted);
+  }
+
+  .edit-form input,
+  .edit-form textarea {
+    font: inherit;
+    font-size: 0.82rem;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 0.35rem 0.5rem;
+  }
+
+  .edit-form textarea {
+    resize: vertical;
+    min-height: 4.5rem;
+  }
+
+  .edit-hint {
+    margin: 0;
+    font-size: 0.74rem;
+    color: var(--muted);
+  }
+
+  .edit-actions {
+    display: flex;
+    gap: 0.4rem;
+    justify-content: flex-end;
+  }
+
+  .edit-actions .save {
+    background: var(--selected);
+    border-color: var(--border-strong);
+    color: var(--text);
   }
 </style>

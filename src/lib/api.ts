@@ -715,6 +715,27 @@ export async function addEntry(
   return invoke<Decision>('add_entry', { chapterPath, kind, text })
 }
 
+/**
+ * Replaces a decision's text: the old block is deleted and a fresh unsigned
+ * `PROPOSED` block with the same id is appended. Refused once the decision has
+ * an execution record.
+ */
+export async function editDecision(
+  chapterPath: string,
+  id: string,
+  action: string,
+  parameters: string,
+  text: string,
+): Promise<Decision> {
+  return invoke<Decision>('edit_decision', {
+    chapterPath,
+    id,
+    action,
+    parameters,
+    text,
+  })
+}
+
 /** Appends an unsigned proposal; the row's Sign button calls `decide`. */
 export async function proposeEntry(
   chapterPath: string,

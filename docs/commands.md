@@ -42,6 +42,32 @@ Errors: `unknownStage`, `notADirectory`, `notFound`, `wrongType`, `notUtf8`,
 `io`. Non-UTF-8 files are refused rather than lossily converted, so a later
 lossless save can never corrupt bytes.
 
+## `edit_decision`
+
+Replaces a decision's text. The old block is deleted and one fresh, unsigned
+`PROPOSED` block with the same id is appended, in a single atomic write — the
+frontend shows it as an edit of the same row.
+
+```ts
+editDecision(
+  chapterPath: string,
+  id: string,
+  action: string,
+  parameters: string,
+  text: string,
+): Promise<Decision>
+```
+
+**Execution is the only lock.** A signed decision can still be edited; the edit
+drops its signature, so the log never keeps a signature over text it no longer
+covers, and the decision must be signed again. `id`, `kind` and the creation
+time of the block are not editable.
+
+Errors: `unknownDecision`, `executedDecision` (an execution record exists),
+`notEditable` (`REJECTED`/`DEFERRED`/`POSTPONED`), `emptyAction`, `logChanged`
+(the log moved while the edit was being typed), `invalidChapter`, plus the
+write errors of `decisions.qmd`.
+
 ## `audit_web_edit`
 
 Appends one unsigned `### Agent … [web edit]` block to `decisions.qmd` for a

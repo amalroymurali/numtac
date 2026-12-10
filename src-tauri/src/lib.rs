@@ -73,6 +73,7 @@ pub fn run() {
             commands::add_entry,
             commands::propose_entry,
             commands::delete_entry,
+            commands::edit_decision,
             commands::draft_entry,
             commands::chat_send,
             commands::chat_history,

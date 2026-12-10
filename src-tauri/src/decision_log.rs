@@ -829,6 +829,150 @@ pub fn delete_unsigned(chapter: &Path, id: &str) -> AppResult<Decision> {
         .expect("matching is not empty"))
 }
 
+/// Replaces a decision's text: its blocks are deleted and one fresh, unsigned
+/// `PROPOSED` block with the same id is appended, in a single atomic write.
+///
+/// Execution is the only lock. A signed decision can still be edited, and the
+/// edit drops the signature — the log never keeps a signature over text it no
+/// longer covers — so the decision must be signed again.
+pub fn edit_decision(
+    chapter: &Path,
+    id: &str,
+    action: &str,
+    parameters: &str,
+    text: &str,
+) -> AppResult<Decision> {
+    let action = one_line(action);
+    if action.is_empty() {
+        return Err(AppError::new("emptyAction", "a decision needs an action"));
+    }
+    let parameters = one_line(parameters);
+
+    if !chapter.is_dir() {
+        return Err(AppError::new(
+            "notADirectory",
+            format!("chapter is not a folder: {}", chapter.display()),
+        ));
+    }
+
+    let _guard = append_lock()
+        .lock()
+        .map_err(|_| AppError::new("io", "the decision log lock is poisoned"))?;
+
+    let chapter = chapter.canonicalize().map_err(|err| {
+        AppError::new("io", format!("cannot resolve {}: {err}", chapter.display()))
+    })?;
+
+    if let Err(violations) = fs_guard::validate_chapter_schema(&chapter) {
+        return Err(AppError::new(
+            "invalidChapter",
+            format!(
+                "refusing to write into a chapter that violates the closed schema ({} violation(s))",
+                violations.len()
+            ),
+        ));
+    }
+
+    let path = chapter.join(DECISIONS_FILE);
+    let before = fs::read(&path)
+        .map_err(|err| AppError::new("notFound", format!("cannot read {}: {err}", path.display())))?;
+    let log = std::str::from_utf8(&before)
+        .map_err(|_| AppError::new("notUtf8", format!("{} is not valid UTF-8", path.display())))?;
+
+    let blocks = parse_decisions(log);
+    let matching: Vec<&Decision> = blocks
+        .iter()
+        .filter(|decision| decision.id.as_deref() == Some(id))
+        .collect();
+    if matching.is_empty() {
+        return Err(AppError::new(
+            "unknownDecision",
+            format!("no decision with id {id}"),
+        ));
+    }
+
+    if parse_executions(log)
+        .iter()
+        .any(|entry| entry.decision_id == id)
+    {
+        return Err(AppError::new(
+            "executedDecision",
+            format!("{id} has an execution record; an executed decision cannot be edited"),
+        ));
+    }
+
+    for block in &matching {
+        if !matches!(block.status.as_str(), "PROPOSED" | "UNMARKED" | "SIGNED") {
+            return Err(AppError::new(
+                "notEditable",
+                format!(
+                    "{id} is {}; only a proposal or a signed decision can be edited",
+                    block.status
+                ),
+            ));
+        }
+    }
+
+    let kind = matching
+        .last()
+        .map(|block| block.kind.clone())
+        .unwrap_or_else(|| "decision".to_string());
+    let timestamp = signing::now_iso8601();
+    let status = "PROPOSED".to_string();
+    let heading = format!("## {} {timestamp} [{status}]", kind_heading(&kind));
+    let mut block = format!(
+        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}"
+    );
+    let body = text.trim();
+    if !body.is_empty() {
+        block.push_str("\n\n");
+        block.push_str(body);
+    }
+
+    let mut after = remove_blocks(log, &matching);
+    let separator = if after.is_empty() {
+        ""
+    } else if after.ends_with("\n\n") {
+        ""
+    } else if after.ends_with('\n') {
+        "\n"
+    } else {
+        "\n\n"
+    };
+    after.push_str(separator);
+    after.push_str(&block);
+    after.push('\n');
+
+    // The log may have moved while the edit was being typed.
+    let current = fs::read(&path)
+        .map_err(|err| AppError::new("io", format!("cannot re-read {}: {err}", path.display())))?;
+    if current != before {
+        return Err(AppError::new(
+            "logChanged",
+            "the log changed while the decision was being edited; reload and try again",
+        ));
+    }
+
+    write_atomic(&path, after.as_bytes())?;
+
+    Ok(Decision {
+        kind,
+        id: Some(id.to_string()),
+        heading,
+        timestamp: Some(timestamp),
+        status,
+        action: Some(action),
+        parameters: Some(parameters),
+        signature: None,
+        signed_by: None,
+        signed_at: None,
+        line: 0,
+        raw: block,
+        verified: false,
+        history_count: 1,
+    })
+}
+
 /// Removes the parsed blocks from the log text, keeping every other byte.
 fn remove_blocks(text: &str, blocks: &[&Decision]) -> String {
     let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
@@ -1190,6 +1334,86 @@ mod tests {
             delete_unsigned(&chapter, "no-such-id").unwrap_err().code,
             "unknownDecision"
         );
+    }
+
+    #[test]
+    fn editing_an_unsigned_proposal_replaces_its_text() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        let proposal = propose(&chapter, "decision", "Run the coarse sweep", "{}").unwrap();
+        let id = proposal.id.clone().unwrap();
+
+        let edited = edit_decision(&chapter, &id, "Run the fine sweep", "{\"dx\": 2}", "").unwrap();
+
+        assert_eq!(edited.action.as_deref(), Some("Run the fine sweep"));
+        assert_eq!(edited.status, "PROPOSED");
+        let log = fs::read_to_string(chapter.join(DECISIONS_FILE)).unwrap();
+        assert!(!log.contains("Run the coarse sweep"), "the old text survived");
+        assert_eq!(log.matches(&format!("- id: {id}")).count(), 1, "the id appears twice");
+    }
+
+    #[test]
+    fn editing_a_signed_decision_clears_its_signature() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        let proposal = propose(&chapter, "decision", "Run the sweep", "{}").unwrap();
+        let id = proposal.id.clone().unwrap();
+        transition(&chapter, &id, "SIGNED").unwrap();
+
+        let edited = edit_decision(&chapter, &id, "Run the sweep twice", "{}", "").unwrap();
+
+        assert_eq!(edited.status, "PROPOSED");
+        assert!(edited.signature.is_none(), "the signature survived the edit");
+        let log = fs::read_to_string(chapter.join(DECISIONS_FILE)).unwrap();
+        assert!(!log.contains("- signature:"), "a signature is still in the log");
+        assert!(!log.contains("[SIGNED]"), "the signed transition survived");
+    }
+
+    #[test]
+    fn editing_an_executed_decision_is_refused() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        let proposal = propose(&chapter, "decision", "Run the sweep", "{}").unwrap();
+        let id = proposal.id.clone().unwrap();
+        append(
+            &chapter,
+            &format!("### Agent 2026-12-08T10:00:00Z [ok]\n- decision: {id}\n- agent: opencode\n"),
+        )
+        .unwrap();
+
+        let error = edit_decision(&chapter, &id, "Something else", "{}", "").unwrap_err();
+        assert_eq!(error.code, "executedDecision");
+    }
+
+    #[test]
+    fn editing_a_rejected_decision_is_refused() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        let proposal = propose(&chapter, "decision", "Run the sweep", "{}").unwrap();
+        let id = proposal.id.clone().unwrap();
+        transition(&chapter, &id, "REJECTED").unwrap();
+
+        let error = edit_decision(&chapter, &id, "Run the sweep", "{}", "").unwrap_err();
+        assert_eq!(error.code, "notEditable");
+    }
+
+    #[test]
+    fn editing_keeps_every_other_block() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        let first = propose(&chapter, "decision", "Run the coarse sweep", "{}").unwrap();
+        let second = propose(&chapter, "decision", "Run the fine sweep", "{}").unwrap();
+
+        edit_decision(&chapter, &first.id.clone().unwrap(), "Run the very coarse sweep", "{}", "")
+            .unwrap();
+
+        let log = fs::read_to_string(chapter.join(DECISIONS_FILE)).unwrap();
+        assert!(log.contains("Run the fine sweep"));
+        assert!(log.contains("Run the very coarse sweep"));
+        assert!(log.contains(&format!("- id: {}", second.id.unwrap())));
     }
 
     #[test]

@@ -36,6 +36,19 @@ pub fn read_stage_file(chapter_path: String, stage: String) -> AppResult<StageFi
     fs_guard::read_stage_file(Path::new(&chapter_path), &stage)
 }
 
+/// Replaces a decision's text by deleting its blocks and appending one fresh
+/// unsigned `PROPOSED` block with the same id. Execution is the only lock.
+#[tauri::command]
+pub fn edit_decision(
+    chapter_path: String,
+    id: String,
+    action: String,
+    parameters: String,
+    text: String,
+) -> AppResult<Decision> {
+    decision_log::edit_decision(Path::new(&chapter_path), &id, &action, &parameters, &text)
+}
+
 /// Appends one unsigned `[web edit]` block for a direct write the shared
 /// OpenCode pane made to a prose stage file.
 #[tauri::command]
