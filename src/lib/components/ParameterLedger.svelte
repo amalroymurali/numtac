@@ -1,6 +1,9 @@
 <script lang="ts">
   import {
+    indexParameters,
     parameterIndex,
+    parameterIndexStatus,
+    type IndexStatus,
     type ParameterEntry,
     type ParameterIndex,
     type ParameterValue,
@@ -16,13 +19,25 @@
   }: { chapterPath: string; onopen: (id: string) => void } = $props()
 
   let index = $state<ParameterIndex | null>(null)
+  let status = $state<IndexStatus | null>(null)
   let error = $state<string | null>(null)
+  let indexError = $state<string | null>(null)
   let loading = $state(true)
+  let indexing = $state(false)
   let filter = $state('')
   /** `null` means "now"; a number is a position in the log. */
   let asOf = $state<number | null>(null)
   let expanded = $state<string | null>(null)
   let focus = $state<string | null>(null)
+
+  async function reload(): Promise<void> {
+    const [nextIndex, nextStatus] = await Promise.all([
+      parameterIndex(chapterPath),
+      parameterIndexStatus(chapterPath),
+    ])
+    index = nextIndex
+    status = nextStatus
+  }
 
   $effect(() => {
     const target = chapterPath
@@ -31,9 +46,13 @@
     error = null
     void (async () => {
       try {
-        const next = await parameterIndex(target)
+        const [nextIndex, nextStatus] = await Promise.all([
+          parameterIndex(target),
+          parameterIndexStatus(target),
+        ])
         if (cancelled) return
-        index = next
+        index = nextIndex
+        status = nextStatus
       } catch (cause) {
         if (cancelled) return
         index = null
@@ -46,6 +65,20 @@
       cancelled = true
     }
   })
+
+  async function runIndex(): Promise<void> {
+    if (indexing) return
+    indexing = true
+    indexError = null
+    try {
+      status = await indexParameters(chapterPath)
+      await reload()
+    } catch (cause) {
+      indexError = describeError(cause)
+    } finally {
+      indexing = false
+    }
+  }
 
   let order = $derived(index?.order ?? [])
   let atNow = $derived(asOf === null || asOf >= order.length - 1)
@@ -60,21 +93,30 @@
     )
   }
 
-  /** The other parameters that changed with the focused one, in either direction. */
-  let linked = $derived.by(() => {
-    const names = new Set<string>()
-    if (!focus || !index) return names
+  /**
+   * The parameters the focused one links to: the ones a single decision changed
+   * with it (a fact in the log) and the ones the agent judged it depends on.
+   * The two sets are kept apart so the UI can mark an inference as such.
+   */
+  let links = $derived.by(() => {
+    const proven = new Set<string>()
+    const inferred = new Set<string>()
+    if (!focus || !index) return { proven, inferred }
     const entry = index.parameters.find((item) => item.name === focus)
-    if (!entry) return names
+    if (!entry) return { proven, inferred }
     const shown = valueAt(entry, asOf)
-    for (const name of shown?.changedWith ?? []) names.add(name)
+    for (const name of shown?.changedWith ?? []) proven.add(name)
+    for (const name of shown?.dependsOn ?? []) inferred.add(name)
     for (const item of index.parameters) {
       if (item.name === focus) continue
       const value = valueAt(item, asOf)
-      if (value?.changedWith.includes(focus)) names.add(item.name)
+      if (value?.changedWith.includes(focus)) proven.add(item.name)
+      if (value?.dependsOn.includes(focus)) inferred.add(item.name)
     }
-    return names
+    for (const name of proven) inferred.delete(name)
+    return { proven, inferred }
   })
+  let linked = $derived(links.proven)
 
   let groups = $derived.by(() => {
     const needle = filter.trim().toLowerCase()
@@ -132,12 +174,30 @@
   <p class="note error" role="alert">{error}</p>
 {:else if loading}
   <p class="note">Indexing the decisions…</p>
-{:else if total === 0}
-  <p class="note">
-    No parameter has been decided yet. Add a <code>### Values</code> section to a
-    decision (<code>- mesh.dx = 1.6 mm</code>) and it appears here.
-  </p>
 {:else}
+  {#if status && (status.pending > 0 || status.indexed > 0)}
+    <div class="index-bar">
+      <span class="index-state">
+        {status.explicit} recorded · {status.indexed} inferred
+        {#if status.pending > 0}· {status.pending} not yet indexed{/if}
+      </span>
+      <span class="spacer"></span>
+      {#if indexing}
+        <span class="index-busy">Reading the decisions…</span>
+      {:else if status.pending > 0}
+        <button type="button" class="ghost small" onclick={runIndex}>
+          {status.indexed > 0
+            ? `Re-index (${status.pending} changed)`
+            : `Index with the agent (${status.pending})`}
+        </button>
+      {:else if status.indexed > 0}
+        <span class="index-done">the agent's reading is current</span>
+      {/if}
+    </div>
+  {/if}
+  {#if indexError}
+    <p class="note error" role="alert">{indexError}</p>
+  {/if}
   <div class="ledger-bar">
     <input
       type="search"
@@ -179,7 +239,11 @@
             class="param"
             class:focus={focus === entry.name}
             class:linked={linked.has(entry.name)}
-            class:dimmed={focus !== null && focus !== entry.name && !linked.has(entry.name)}
+            class:inferred-link={links.inferred.has(entry.name)}
+            class:dimmed={focus !== null &&
+              focus !== entry.name &&
+              !linked.has(entry.name) &&
+              !links.inferred.has(entry.name)}
             data-parameter={entry.name}
           >
             <button
@@ -193,7 +257,9 @@
               onblur={() => (focus = null)}
             >
               <span class="name">{entry.name}</span>
-              <span class="value">{shown?.value ?? '—'}</span>
+              <span class="value" class:inferred={shown?.inferred}>
+                {shown?.inferred ? '~' : ''}{shown?.value ?? '—'}
+              </span>
               {#if pending.length > 0}
                 <span class="pending" title="an unsigned opinion, not the value in force">
                   proposed: {pending.map((item) => item.value).join(' / ')}
@@ -215,12 +281,17 @@
                     title="Open this decision"
                     onclick={() => onopen(value.decisionId)}
                   >
-                    <span class="hvalue">{value.value}</span>
+                    <span class="hvalue" class:inferred={value.inferred}>
+                      {value.inferred ? '~' : ''}{value.value}
+                    </span>
                     <span class="hstatus {statusTone(value.status)}">{value.status}</span>
                     <span class="hwhen">{when(value.timestamp)}</span>
                     <span class="hwhat">{value.what ?? '—'}</span>
                     {#if value.changedWith.length > 0}
                       <span class="hlink">changed with {value.changedWith.join(', ')}</span>
+                    {/if}
+                    {#if value.dependsOn.length > 0}
+                      <span class="hdep">depends on {value.dependsOn.join(', ')}</span>
                     {/if}
                   </button>
                 {/each}
@@ -234,13 +305,41 @@
       </section>
     {/each}
 
-    {#if groups.length === 0}
+    {#if total === 0}
+      <p class="note">
+        No parameter is indexed yet. The ledger reads the decisions table; the
+        quantities a decision set are inferred by the index agent. Explicit
+        <code>### Values</code> sections are used as written.
+      </p>
+    {:else if groups.length === 0}
       <p class="note">No parameter matches “{filter}”.</p>
     {/if}
   </div>
 {/if}
 
 <style>
+  .index-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.3rem 0.7rem;
+    border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--accent) 5%, transparent);
+    flex: none;
+  }
+
+  .index-state,
+  .index-busy,
+  .index-done {
+    font-size: 0.7rem;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .index-busy {
+    color: var(--warn);
+  }
+
   .ledger-bar {
     display: flex;
     align-items: center;
@@ -337,6 +436,12 @@
     box-shadow: inset 2px 0 0 var(--accent);
   }
 
+  .param.inferred-link {
+    border-color: color-mix(in srgb, var(--muted) 45%, var(--border));
+    border-style: dashed;
+    box-shadow: inset 2px 0 0 var(--muted);
+  }
+
   .param.dimmed {
     opacity: 0.45;
   }
@@ -377,6 +482,12 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .value.inferred,
+  .hvalue.inferred {
+    color: var(--muted);
+    font-style: italic;
   }
 
   .pending {
@@ -435,7 +546,7 @@
 
   .hist {
     display: grid;
-    grid-template-columns: minmax(7rem, auto) auto auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(7rem, auto) auto auto minmax(0, 1fr) auto auto;
     align-items: baseline;
     gap: 0.5rem;
     width: 100%;
@@ -490,6 +601,12 @@
   .hlink {
     font-size: 0.66rem;
     color: var(--accent);
+    white-space: nowrap;
+  }
+
+  .hdep {
+    font-size: 0.66rem;
+    color: var(--muted);
     white-space: nowrap;
   }
 

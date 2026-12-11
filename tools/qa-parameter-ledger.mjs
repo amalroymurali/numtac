@@ -107,6 +107,46 @@ assert.match(history[0].when, /\d{2} \w{3} \d{2}:\d{2}/, 'the decision time is n
 assert.equal(history[1].link, 'changed with domain.length', 'the link to the co-changed value is missing')
 console.log('ledger: the history is reverse-chronological with readable times and links')
 
+// 2b. The index agent is explicit, and its reading is marked and linked.
+assert.equal(
+  await evaluate(`Boolean(${row('recording.fwh_period')})`),
+  false,
+  'a block with no recorded values is already in the ledger',
+)
+await evaluate(
+  `[...document.querySelectorAll('.index-bar button')].find((b) => /Index with the agent/.test(b.innerText))?.click()`,
+)
+await waitFor(`Boolean(${row('recording.fwh_period')})`, 5_000, 'the inferred parameter')
+assert.equal(
+  await evaluate(valueOf('recording.fwh_period')),
+  '~16',
+  'the inferred value is not shown with its mark',
+)
+assert.ok(
+  await evaluate(
+    `${row('recording.fwh_period')}?.querySelector('.value')?.classList.contains('inferred')`,
+  ),
+  'an inferred value is not marked',
+)
+await evaluate(`${row('recording.fwh_period')}.querySelector('.row')?.click()`)
+await waitFor(
+  `Boolean(${row('recording.fwh_period')}.querySelector('.hist'))`,
+  3_000,
+  'the inferred history',
+)
+assert.match(
+  await evaluate(`${row('recording.fwh_period')}.querySelector('.hdep')?.innerText ?? ''`),
+  /depends on mesh\.dx/,
+  'the inferred dependency is missing',
+)
+await evaluate(`${row('recording.fwh_period')}.querySelector('.row')?.click()`)
+assert.match(
+  await evaluate(`document.querySelector('.index-bar .index-done')?.innerText ?? ''`),
+  /current/,
+  'the index does not say its reading is current',
+)
+console.log('ledger: the index agent fills unindexed blocks and marks its reading')
+
 // 3. Hovering a parameter highlights what changed with it.
 await evaluate(`${row('domain.length')}.querySelector('.row')?.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }))`)
 await sleep(150)
@@ -160,6 +200,7 @@ await evaluate(`(() => {
   setter.call(input, '')
   input.dispatchEvent(new Event('input', { bubbles: true }))
 })()`)
+await evaluate(`${row('mesh.dx')}.querySelector('.row')?.click()`)
 await waitFor(`Boolean(${row('mesh.dx')}.querySelector('.hist'))`, 3_000, 'the history again')
 await evaluate(`${row('mesh.dx')}.querySelectorAll('.hist')[1]?.click()`)
 await waitFor(`Boolean(document.querySelector('.log-dialog.viewer'))`, 3_000, 'the viewer')

@@ -453,6 +453,20 @@ pub fn is_decided(status: &str) -> bool {
     matches!(status, "SIGNED" | "REJECTED" | "DEFERRED")
 }
 
+/// What an index agent inferred for one decision block.
+///
+/// The scientist never writes this: the agent reads the block's prose and
+/// answers with the quantities it chose and, when the prose supports it, the
+/// quantities the value depends on.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InferredBlock {
+    #[serde(default)]
+    pub values: Vec<ValuePair>,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+}
+
 /// One value a parameter has taken, with everything needed to audit it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -464,14 +478,20 @@ pub struct ParameterValue {
     pub order: usize,
     /// `SIGNED`, `PROPOSED`, `REJECTED`, …
     pub status: String,
-    /// A decided value (SIGNED / EXECUTED), not a pending opinion.
+    /// A value in force: the block is signed. A rejection, deferral or an
+    /// unsigned proposal is history, not the value.
     pub settled: bool,
+    /// True when the agent inferred the value; false when the block recorded
+    /// it in a `### Values` section.
+    pub inferred: bool,
     pub decision_id: String,
     pub what: Option<String>,
     pub why: Option<String>,
     pub details: Option<String>,
     /// The other parameters this same decision set, so the histories link.
     pub changed_with: Vec<String>,
+    /// Parameters the agent judged this value depends on. Empty unless inferred.
+    pub depends_on: Vec<String>,
 }
 
 /// Every value one parameter has taken.
@@ -512,20 +532,35 @@ pub struct ParameterIndex {
 /// A parameter is a step function of the log: the value it holds between two
 /// decisions. File position is the sequence, so equal or missing timestamps
 /// never reorder the history. A value is only "in force" when its decision was
-/// signed; anything newer and unsigned is an opinion, kept apart.
-pub fn parameter_index(blocks: &[Decision]) -> ParameterIndex {
+/// signed; a rejection, deferral or unsigned proposal is history, kept apart.
+///
+/// A block's own `### Values` section wins. Otherwise the block's entry in
+/// `inferred` is used and marked as inferred, so an agent's reading is never
+/// mistaken for a recorded fact.
+pub fn parameter_index(
+    blocks: &[Decision],
+    inferred: &std::collections::BTreeMap<String, InferredBlock>,
+) -> ParameterIndex {
     use std::collections::BTreeMap;
 
     let mut by_name: BTreeMap<String, Vec<ParameterValue>> = BTreeMap::new();
 
     for (order, block) in blocks.iter().enumerate() {
-        if block.values.is_empty() {
+        let (pairs, meta): (&[ValuePair], Option<&InferredBlock>) = if !block.values.is_empty() {
+            (&block.values, None)
+        } else if let Some(found) = block.id.as_deref().and_then(|id| inferred.get(id)) {
+            (&found.values, Some(found))
+        } else {
+            continue;
+        };
+        if pairs.is_empty() {
             continue;
         }
-        let names: Vec<String> = block.values.iter().map(|pair| pair.name.clone()).collect();
+        let names: Vec<String> = pairs.iter().map(|pair| pair.name.clone()).collect();
         let status = block.status.clone();
-        let settled = is_decided(&status);
-        for pair in &block.values {
+        let settled = status == "SIGNED";
+        let depends_on = meta.map(|found| found.depends_on.clone()).unwrap_or_default();
+        for pair in pairs {
             let changed_with = names
                 .iter()
                 .filter(|name| **name != pair.name)
@@ -540,11 +575,13 @@ pub fn parameter_index(blocks: &[Decision]) -> ParameterIndex {
                     order,
                     status: status.clone(),
                     settled,
+                    inferred: meta.is_some(),
                     decision_id: block.id.clone().unwrap_or_default(),
                     what: block.what.clone(),
                     why: block.why.clone(),
                     details: block.details.clone(),
                     changed_with,
+                    depends_on: depends_on.clone(),
                 });
         }
     }
@@ -1877,7 +1914,7 @@ mod tests {
 - mesh.dx = 0.8 mm
 ";
         let blocks = parse_decisions(log);
-        let index = parameter_index(&blocks);
+        let index = parameter_index(&blocks, &std::collections::BTreeMap::new());
         assert_eq!(index.parameters.len(), 2, "one entry per parameter");
         assert_eq!(index.order.len(), 4);
 
@@ -1942,6 +1979,103 @@ mod tests {
             vec!["mesh.dx".to_string()],
             "the link is visible from the other side too"
         );
+    }
+
+    #[test]
+    fn inferred_values_fill_a_block_and_a_rejection_is_not_the_value() {
+        let log = "\
+## Decision 2026-12-01T10:00:00Z [SIGNED]
+- kind: decision
+- id: a
+- action: coarse
+
+## Decision 2026-12-02T10:00:00Z [REJECTED]
+- kind: decision
+- id: b
+- action: finer, rejected
+
+## Decision 2026-12-03T10:00:00Z [SIGNED]
+- kind: decision
+- id: c
+- action: explicit wins
+
+### Values
+- mesh.dx = 0.5 mm
+";
+        let blocks = parse_decisions(log);
+        let mut inferred = std::collections::BTreeMap::new();
+        inferred.insert(
+            "a".to_string(),
+            InferredBlock {
+                values: vec![ValuePair {
+                    name: "mesh.dx".to_string(),
+                    value: "3.2 mm".to_string(),
+                }],
+                depends_on: vec!["mesh.n".to_string()],
+            },
+        );
+        // The agent's answer for c must lose to the block's own Values.
+        inferred.insert(
+            "c".to_string(),
+            InferredBlock {
+                values: vec![ValuePair {
+                    name: "mesh.dx".to_string(),
+                    value: "9.9 mm".to_string(),
+                }],
+                depends_on: Vec::new(),
+            },
+        );
+        inferred.insert(
+            "b".to_string(),
+            InferredBlock {
+                values: vec![ValuePair {
+                    name: "mesh.dx".to_string(),
+                    value: "1.6 mm".to_string(),
+                }],
+                depends_on: Vec::new(),
+            },
+        );
+
+        let index = parameter_index(&blocks, &inferred);
+        let dx = index
+            .parameters
+            .iter()
+            .find(|entry| entry.name == "mesh.dx")
+            .expect("mesh.dx is missing");
+        assert_eq!(
+            dx.current.as_ref().map(|value| value.value.as_str()),
+            Some("0.5 mm"),
+            "only a signed value is in force, and the explicit one wins"
+        );
+        assert_eq!(dx.values.len(), 3, "the rejection is still history");
+
+        let inferred_value = dx
+            .values
+            .iter()
+            .find(|value| value.decision_id == "a")
+            .unwrap();
+        assert!(inferred_value.inferred, "an agent value must be marked inferred");
+        assert_eq!(inferred_value.depends_on, vec!["mesh.n".to_string()]);
+
+        let rejected = dx
+            .values
+            .iter()
+            .find(|value| value.decision_id == "b")
+            .unwrap();
+        assert!(!rejected.settled, "a rejected value is not in force");
+        assert_eq!(
+            value_at(dx, 1).map(|value| value.value.as_str()),
+            Some("3.2 mm"),
+            "as of the rejection, the signed coarse value was still in force"
+        );
+
+        let explicit = dx
+            .values
+            .iter()
+            .find(|value| value.decision_id == "c")
+            .unwrap();
+        assert!(!explicit.inferred, "a recorded value is never inferred");
+        assert_eq!(explicit.value, "0.5 mm");
     }
 
     #[test]

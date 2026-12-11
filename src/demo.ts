@@ -27,6 +27,7 @@ import type {
   PresentDeck,
   PresentRunView,
   PresentSlide,
+  IndexStatus,
   ParameterEntry,
   ParameterIndex,
   ParameterValue,
@@ -690,17 +691,60 @@ function appendWorkbenchBlock(block: string): void {
  */
 const DECIDED_STATUSES = new Set(['SIGNED', 'REJECTED', 'DEFERRED'])
 
-const DECIDED_FOR_INDEX = new Set(['SIGNED', 'EXECUTED'])
+/** The demo mirror of the cache the index agent fills in the real app. */
+const demoInferred = new Map<string, { values: ValuePair[]; dependsOn: string[] }>()
+
+/** A deterministic stand-in for the agent: reads `name = value` from the prose. */
+function demoInferBlock(block: Decision): { values: ValuePair[]; dependsOn: string[] } {
+  const text = [block.what, block.why, block.details, block.action]
+    .filter((part): part is string => Boolean(part))
+    .join('\n')
+  const values: ValuePair[] = []
+  const seen = new Set<string>()
+  for (const match of text.matchAll(/([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)\s*=\s*([^\n,;]+)/gi)) {
+    const name = match[1].trim()
+    const value = match[2].trim().replace(/[.)]+$/, '')
+    if (!name || !value || seen.has(name)) continue
+    seen.add(name)
+    values.push({ name, value })
+  }
+  const dependsOn: string[] = []
+  for (const match of text.matchAll(/depends on ([a-z][a-z0-9_.]*)/gi)) {
+    const name = match[1].trim()
+    if (name && !seen.has(name) && !dependsOn.includes(name)) dependsOn.push(name)
+  }
+  return { values, dependsOn }
+}
+
+function demoIndexStatus(): IndexStatus {
+  const blocks = decisionBlocksState.filter((block) => block.id)
+  const explicit = blocks.filter((block) => (block.values ?? []).length > 0).length
+  const inferred = blocks.filter(
+    (block) => (block.values ?? []).length === 0 && demoInferred.has(block.id ?? ''),
+  ).length
+  const pending = blocks.filter(
+    (block) => (block.values ?? []).length === 0 && !demoInferred.has(block.id ?? ''),
+  ).length
+  return {
+    total: blocks.length,
+    explicit,
+    indexed: inferred,
+    pending,
+    stale: 0,
+  }
+}
 
 /** The demo mirror of `decision_log::parameter_index`. */
 function demoParameterIndex(_chapterId: string): ParameterIndex {
   const blocks = decisionBlocksState.filter((block) => block.id)
   const byName = new Map<string, ParameterValue[]>()
   blocks.forEach((block, order) => {
-    const values = block.values ?? []
+    const recorded = block.values ?? []
+    const inferred = recorded.length === 0 ? demoInferred.get(block.id ?? '') : undefined
+    const values = recorded.length > 0 ? recorded : inferred?.values ?? []
     if (values.length === 0) return
     const names = values.map((pair) => pair.name)
-    const settled = DECIDED_FOR_INDEX.has(block.status)
+    const settled = block.status === 'SIGNED'
     for (const pair of values) {
       const list = byName.get(pair.name) ?? []
       list.push({
@@ -709,11 +753,13 @@ function demoParameterIndex(_chapterId: string): ParameterIndex {
         order,
         status: block.status,
         settled,
+        inferred: inferred !== undefined,
         decisionId: block.id ?? '',
         what: block.what,
         why: block.why,
         details: block.details,
         changedWith: names.filter((name) => name !== pair.name),
+        dependsOn: inferred?.dependsOn ?? [],
       })
       byName.set(pair.name, list)
     }
@@ -835,6 +881,18 @@ function demoStamp(): string {
       case 'parameter_index':
         return demoParameterIndex(chapterIdOf(String(args.chapterPath)))
 
+      case 'parameter_index_status':
+        return demoIndexStatus()
+
+      case 'index_parameters': {
+        for (const block of decisionBlocksState) {
+          if (!block.id || (block.values ?? []).length > 0) continue
+          if (demoInferred.has(block.id)) continue
+          demoInferred.set(block.id, demoInferBlock(block))
+        }
+        return demoIndexStatus()
+      }
+
       case 'list_decisions':
         return demoSummariseDecisions()
 
@@ -909,6 +967,7 @@ function demoStamp(): string {
         }
         decisionsState[index] = edited
         // The backend deletes the old block and appends the rewritten one.
+        demoInferred.delete(edited.id ?? '')
         decisionBlocksState = decisionBlocksState.filter((b) => b.id !== edited.id)
         decisionBlocksState.push({ ...edited })
         const key = 'chapter-01::decisions'
@@ -942,6 +1001,7 @@ function demoStamp(): string {
           fail('executedDecision', 'an executed entry cannot be deleted')
         }
         decisionsState.splice(index, 1)
+        demoInferred.delete(decision.id ?? '')
         decisionBlocksState = decisionBlocksState.filter((b) => b.id !== decision.id)
         const key = 'chapter-01::decisions'
         const file = files.get(key)

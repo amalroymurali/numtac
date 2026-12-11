@@ -721,6 +721,35 @@ them under the row's **Exec** button.
 
 Errors: `invalidChapter`, `notFound`, `io`.
 
+## `parameter_index`
+
+Indexes the quantities a chapter's decisions chose: the value in force, every
+value the quantity has taken, the pending opinions, and the links between
+histories.
+
+```ts
+parameterIndex(chapterPath): Promise<ParameterIndex>
+parameterIndexStatus(chapterPath): Promise<IndexStatus>
+indexParameters(chapterPath): Promise<IndexStatus>
+```
+
+`ParameterIndex`: `{ parameters: ParameterEntry[], order: OrderPoint[] }`.
+`ParameterEntry`: `{ name, category, values, current, pending }`; `values` is
+newest first and each `ParameterValue` carries `{ value, timestamp, order,
+status, settled, inferred, decisionId, what, why, details, changedWith,
+dependsOn }`. `settled` means the block is signed; `inferred` means the index
+agent read the value rather than the block recording it.
+
+`IndexStatus`: `{ total, explicit, indexed, pending, stale }`.
+
+- A block's own `### Values` section wins and is never sent to the agent.
+- Otherwise `indexParameters` sends only new or changed blocks (hashed) to the
+  read-only `plan` agent and caches the answer outside the chapter, under
+  `~/Library/Application Support/NumTacStudio/param-index/`.
+- `parameterIndexStatus` and `parameterIndex` never call a model.
+- `indexParameters` is explicit: it is the only command that spends a model
+  call. Errors: `badIndex`, `indexAgentError`, `indexJoin`, `io`.
+
 ## `start_preview_server`
 
 Starts (or reuses) the loopback plot server for a study root. Idempotent per

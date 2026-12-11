@@ -209,14 +209,28 @@ export interface ParameterValue {
   /** Position of the block in the append-only log: the true sequence. */
   order: number
   status: string
-  /** A decided value (SIGNED / EXECUTED), not a pending opinion. */
+  /** A value in force: the block is signed. A rejection or proposal is not. */
   settled: boolean
+  /** True when the agent inferred the value; false when the block recorded it. */
+  inferred: boolean
   decisionId: string
   what: string | null
   why: string | null
   details: string | null
   /** The other parameters this same decision set. */
   changedWith: string[]
+  /** Parameters the agent judged this value depends on. */
+  dependsOn: string[]
+}
+
+/** How much of a chapter's table the agent-built index covers. */
+export interface IndexStatus {
+  total: number
+  explicit: number
+  indexed: number
+  /** Blocks that need the agent: new or changed, and no explicit values. */
+  pending: number
+  stale: number
 }
 
 /** Every value one parameter has taken. */
@@ -248,6 +262,16 @@ export interface ParameterIndex {
 /** Indexes every parameter of a chapter's decision table. */
 export async function parameterIndex(chapterPath: string): Promise<ParameterIndex> {
   return invoke<ParameterIndex>('parameter_index', { chapterPath })
+}
+
+/** How much of the table is indexed, without spending a model call. */
+export async function parameterIndexStatus(chapterPath: string): Promise<IndexStatus> {
+  return invoke<IndexStatus>('parameter_index_status', { chapterPath })
+}
+
+/** Asks the index agent about every new or changed block. Explicit. */
+export async function indexParameters(chapterPath: string): Promise<IndexStatus> {
+  return invoke<IndexStatus>('index_parameters', { chapterPath })
 }
 
 export interface Decision {

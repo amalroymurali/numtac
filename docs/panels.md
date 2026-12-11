@@ -259,30 +259,44 @@ The **Table | Ledger** toggle swaps the two tables for the **parameter
 ledger**, which answers the question the table cannot: *what is the value of
 this quantity now, and how did it get there?*
 
-A decision may choose values for quantities, written in its block as
+The scientist maintains only the decisions table. The quantities a decision
+chose — and what those quantities depend on — are **inferred by an index agent**
+that reads the table. Nothing has to be written into a decision to make the
+ledger work.
 
-```
-### Values
-- mesh.dx = 1.6 mm
-- mesh.y_plus = 0.6
-```
+- **The agent is explicit.** The ledger shows *Index with the agent (N)* when
+  blocks are new or changed, and *Re-index (N changed)* after the log moves.
+  Nothing spends a model call on its own. The button is the only trigger.
+- **Incremental and cached.** Each block is hashed; only new or changed blocks
+  are sent. The cache lives outside the chapter
+  (`~/Library/Application Support/NumTacStudio/param-index/`) and is
+  rebuildable. The decisions table stays the only source of truth.
+- **Inferred is marked.** A value the agent read is drawn muted and prefixed
+  `~`; a value a block records itself is not. The UI never presents an
+  inference as a recorded fact.
+- **Explicit still wins.** If a block already carries a `### Values` section,
+  those pairs are used verbatim and that block is never sent to the agent. The
+  composer and the draft template no longer offer it; it exists for blocks that
+  already have one.
 
 A quantity's name is dotted and the part before the first dot is its
 **category**, so the ledger groups itself (`DOMAIN`, `MESH`, `RECORDING`…) with
 no extra field. A quantity is a step function of the log: the value it holds
-between two decisions. The value shown is the latest **settled** one (signed or
-executed); an unsigned opinion appears beside it as `proposed: …` and is never
-presented as the value in force.
+between two decisions. The value shown is the latest **signed** one; a
+rejection, deferral or unsigned proposal is history, not the value, and an
+unsigned opinion newer than the current value appears beside it as
+`proposed: …`.
 
 - **Current value first.** One row per parameter, 80 % of the width on the name
   and the value, with a small status badge and the decision time.
 - **Links on focus.** Hovering or focusing a parameter highlights the ones a
   single decision changed with it (`changed with: mesh.y_plus`), in both
-  directions, and dims the rest. Only what the log proves is drawn; no semantic
-  "dx forces y+" is inferred.
+  directions, and dims the rest. A link the agent inferred (`depends on: …`) is
+  drawn dashed and muted. Only what the log proves, or the agent explicitly
+  inferred, is drawn; no semantic "dx forces y+" is invented.
 - **History on demand.** Expanding a row lists every value it has taken, newest
-  first, each with its status, decision time, the block's What and any
-  co-changed parameters; clicking one opens the viewer.
+  first, each with its status, decision time, the block's What, any co-changed
+  parameters and any inferred dependency; clicking one opens the viewer.
 - **As of.** A slider rewinds the whole ledger to a point in the log — the
   state of the chapter at that moment — and `Now` returns it. Order in the
   append-only log, not a parsed date, is the sequence, so equal or missing
@@ -290,8 +304,8 @@ presented as the value in force.
 - **Search** filters by parameter name.
 
 The index behind it (`decision_log::parameter_index`) is a pure function of a
-decision table, so it works on any chapter's log and is unit-tested without a
-UI.
+decision table plus the cached inference, so it works on any chapter's log and
+is unit-tested without a UI.
 
 ## Dashboard
 

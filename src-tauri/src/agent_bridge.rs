@@ -607,6 +607,233 @@ pub fn present_master(
     Ok((run, answer))
 }
 
+/// The model's reading of one decision block.
+#[derive(Debug, Deserialize)]
+struct LlmInferredBlock {
+    id: String,
+    #[serde(default)]
+    values: Vec<crate::decision_log::ValuePair>,
+    #[serde(default, alias = "depends_on", rename = "dependsOn")]
+    depends_on: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LlmInference {
+    #[serde(default)]
+    blocks: Vec<LlmInferredBlock>,
+}
+
+/// A prompt larger than this is split, so one call never carries the whole log.
+const MAX_INDEX_PROMPT_CHARS: usize = 120_000;
+/// The index reads prose and answers; it never runs tools.
+const INDEX_TIMEOUT_SECONDS: u64 = 300;
+const MAX_INFERRED_VALUES: usize = 20;
+const MAX_INFERRED_DEPENDS: usize = 20;
+
+/// Infers, for each decision block, the quantities it chose and what those
+/// values depend on.
+///
+/// The blocks are carried in the prompt, so the agent needs no tools: it runs
+/// OpenCode's read-only `plan` agent, never `--auto`. Nothing in the chapter is
+/// written; the result is returned for the caller to cache. `known` is the set
+/// of parameter names already in use, so the agent reuses one instead of
+/// fragmenting `mesh.dx` into `delta_x`.
+pub fn infer_parameters(
+    chapter: &Path,
+    blocks: &[Decision],
+    known: &[String],
+) -> AppResult<BTreeMap<String, crate::decision_log::InferredBlock>> {
+    if blocks.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let chapter = canonical(chapter)?;
+    let mut inferred = BTreeMap::new();
+    for chunk in chunk_blocks(blocks, MAX_INDEX_PROMPT_CHARS) {
+        let prompt = build_index_prompt(&chapter, &chunk, known)?;
+        let spawned = execute_index(&chapter, &prompt)?;
+        if spawned.cancelled {
+            return Err(AppError::new("cancelled", "the parameter index was stopped"));
+        }
+        if let Some(error) = spawned.parsed.error.as_deref() {
+            return Err(AppError::new(
+                "indexAgentError",
+                format!("the index agent failed: {error}"),
+            ));
+        }
+        for block in parse_inference(&spawned.parsed.text)? {
+            inferred.insert(
+                block.id,
+                crate::decision_log::InferredBlock {
+                    values: normalise_inferred_values(&block.values),
+                    depends_on: normalise_depends(&block.depends_on),
+                },
+            );
+        }
+    }
+    Ok(inferred)
+}
+
+/// Splits the blocks so one prompt stays under `limit` characters.
+fn chunk_blocks(blocks: &[Decision], limit: usize) -> Vec<Vec<Decision>> {
+    let mut chunks: Vec<Vec<Decision>> = Vec::new();
+    let mut current: Vec<Decision> = Vec::new();
+    let mut size = 0;
+    for block in blocks {
+        let cost = block.raw.len() + 200;
+        if !current.is_empty() && size + cost > limit {
+            chunks.push(std::mem::take(&mut current));
+            size = 0;
+        }
+        current.push(block.clone());
+        size += cost;
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
+}
+
+fn execute_index(chapter: &Path, prompt: &str) -> AppResult<Spawned> {
+    let agent = "opencode";
+    let mut command = base_command(agent, chapter);
+    command
+        .arg("run")
+        .arg("--archived")
+        .arg("--format")
+        .arg("json")
+        // The plan agent is read-only; never pass --auto.
+        .arg("--agent")
+        .arg("plan")
+        .env_remove("NUMTAC_WRITE_ROOTS")
+        .arg("--")
+        .arg(prompt);
+    spawn_agent(command, chapter, agent, INDEX_TIMEOUT_SECONDS)
+}
+
+fn build_index_prompt(chapter: &Path, blocks: &[Decision], known: &[String]) -> AppResult<String> {
+    let chapter_name = chapter
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("chapter");
+    let mut prompt = String::new();
+    prompt.push_str("# NumTacStudio parameter index\n\n");
+    prompt.push_str(&format!("Chapter: {chapter_name}\n\n"));
+    prompt.push_str(
+        "You read a scientific-computing decision log. For every block, name the quantities it chose a value for.\n\n",
+    );
+    prompt.push_str("## Rules\n\n");
+    prompt.push_str("- Answer with JSON only, no prose before or after.\n");
+    prompt.push_str("- One entry per block, keyed by the block's `id` exactly as given.\n");
+    prompt.push_str("- `values` is a list of `{ \"name\", \"value\" }` pairs.\n");
+    prompt.push_str(
+        "- `name` is dotted lower snake_case: the part before the first dot is the category (`mesh.dx`, `recording.fwh_period`, `domain.length`).\n",
+    );
+    prompt.push_str(
+        "- `value` is the value exactly as the block writes it (`1.6 mm`, `8π`, `16`).\n",
+    );
+    prompt.push_str(
+        "- If the block decided no quantity (a pure action, a run, a surprise), return an empty `values` list.\n",
+    );
+    prompt.push_str(
+        "- `dependsOn` lists quantities the block says drove this value. Leave it empty unless the prose states the dependence; never guess.\n",
+    );
+    prompt.push_str(
+        "- Reuse a name from the known list below when the block means the same quantity; do not invent a synonym.\n\n",
+    );
+    prompt.push_str("## Answer shape\n\n");
+    prompt.push_str(
+        "```json\n{\"blocks\":[{\"id\":\"<id>\",\"values\":[{\"name\":\"mesh.dx\",\"value\":\"1.6 mm\"}],\"dependsOn\":[]}]}\n```\n\n",
+    );
+    if !known.is_empty() {
+        prompt.push_str("## Known parameter names\n\n");
+        for name in known {
+            prompt.push_str(&format!("- {name}\n"));
+        }
+        prompt.push('\n');
+    }
+    prompt.push_str("## Blocks\n\n");
+    for block in blocks {
+        let id = block.id.as_deref().unwrap_or("(no id)");
+        prompt.push_str(&format!("### Block {id}\n\n"));
+        prompt.push_str(&format!("- status: {}\n", block.status));
+        if let Some(what) = block.what.as_deref() {
+            prompt.push_str(&format!("- what: {what}\n"));
+        }
+        prompt.push_str("\n~~~markdown\n");
+        prompt.push_str(block.raw.trim_end());
+        prompt.push_str("\n~~~\n\n");
+    }
+    prompt.push_str("Now answer with the JSON object for every block above, and nothing else.\n");
+    Ok(prompt)
+}
+
+fn parse_inference(raw: &str) -> AppResult<Vec<LlmInferredBlock>> {
+    let start = raw.find('{').ok_or_else(|| {
+        AppError::new(
+            "badIndex",
+            "the index agent did not return a JSON object; nothing was cached",
+        )
+    })?;
+    let end = raw.rfind('}').ok_or_else(|| {
+        AppError::new(
+            "badIndex",
+            "the index agent returned incomplete JSON; nothing was cached",
+        )
+    })?;
+    if end <= start {
+        return Err(AppError::new(
+            "badIndex",
+            "the index agent returned incomplete JSON; nothing was cached",
+        ));
+    }
+    let parsed: LlmInference = serde_json::from_str(&raw[start..=end]).map_err(|err| {
+        AppError::new(
+            "badIndex",
+            format!("the index agent's JSON is invalid: {err}"),
+        )
+    })?;
+    Ok(parsed.blocks)
+}
+
+/// Trims, drops empty pairs and duplicate names, and caps the list.
+fn normalise_inferred_values(
+    values: &[crate::decision_log::ValuePair],
+) -> Vec<crate::decision_log::ValuePair> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for pair in values {
+        let name = pair.name.trim();
+        let value = pair.value.trim();
+        if name.is_empty() || value.is_empty() || !seen.insert(name.to_string()) {
+            continue;
+        }
+        out.push(crate::decision_log::ValuePair {
+            name: name.to_string(),
+            value: value.to_string(),
+        });
+        if out.len() >= MAX_INFERRED_VALUES {
+            break;
+        }
+    }
+    out
+}
+
+fn normalise_depends(names: &[String]) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    for name in names {
+        let name = name.trim();
+        if name.is_empty() || !seen.insert(name.to_string()) {
+            continue;
+        }
+        out.push(name.to_string());
+        if out.len() >= MAX_INFERRED_DEPENDS {
+            break;
+        }
+    }
+    out
+}
+
 fn authorise(decision: &Decision) -> AppResult<(String, AgentParameters)> {
     let id = decision
         .id

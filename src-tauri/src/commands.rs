@@ -64,14 +64,84 @@ pub fn read_stage_file(chapter_path: String, stage: String) -> AppResult<StageFi
     fs_guard::read_stage_file(Path::new(&chapter_path), &stage)
 }
 
+/// The chapter's blocks, collapsed to the latest per id and restored to file
+/// order. The index is a step function of the log, so file position — not a
+/// parsed date — is the sequence.
+fn parameter_blocks(chapter: &Path) -> AppResult<Vec<Decision>> {
+    let file = fs_guard::read_stage_file(chapter, "decisions")?;
+    let mut blocks = decision_log::summarise(decision_log::parse_decisions(&file.text));
+    blocks.sort_by_key(|block| block.line);
+    Ok(blocks)
+}
+
+/// Every parameter name the log or the cache already uses, so the agent reuses
+/// one instead of inventing a synonym.
+fn known_parameter_names(
+    blocks: &[Decision],
+    cache: &crate::param_index::IndexCache,
+) -> Vec<String> {
+    let mut names = std::collections::BTreeSet::new();
+    for block in blocks {
+        for pair in &block.values {
+            names.insert(pair.name.clone());
+        }
+    }
+    for entry in cache.blocks.values() {
+        for pair in &entry.values {
+            names.insert(pair.name.clone());
+        }
+    }
+    names.into_iter().collect()
+}
+
 /// Indexes every parameter of a chapter's decision table: the value in force,
 /// its history, the pending opinions and the links between histories.
+///
+/// A block's own `### Values` wins; otherwise the cached agent inference is
+/// used, marked as inferred. Read-only.
 #[tauri::command]
 pub fn parameter_index(chapter_path: String) -> AppResult<decision_log::ParameterIndex> {
-    let file = fs_guard::read_stage_file(Path::new(&chapter_path), "decisions")?;
-    Ok(decision_log::parameter_index(&decision_log::parse_decisions(
-        &file.text,
-    )))
+    let chapter = Path::new(&chapter_path);
+    let blocks = parameter_blocks(chapter)?;
+    let inferred = crate::param_index::merge(&blocks, &crate::param_index::load(chapter));
+    Ok(decision_log::parameter_index(&blocks, &inferred))
+}
+
+/// How much of the table the index covers, without running anything.
+#[tauri::command]
+pub fn parameter_index_status(
+    chapter_path: String,
+) -> AppResult<crate::param_index::IndexStatus> {
+    let chapter = Path::new(&chapter_path);
+    let blocks = parameter_blocks(chapter)?;
+    Ok(crate::param_index::status(
+        &blocks,
+        &crate::param_index::load(chapter),
+    ))
+}
+
+/// Asks the index agent about every block that is new or changed, caches the
+/// answer, and returns the new coverage. Explicit: nothing spends a model call
+/// until this command is invoked.
+#[tauri::command(async)]
+pub async fn index_parameters(
+    chapter_path: String,
+) -> AppResult<crate::param_index::IndexStatus> {
+    let chapter = std::path::PathBuf::from(&chapter_path);
+    let blocks = parameter_blocks(&chapter)?;
+    let cache = crate::param_index::load(&chapter);
+    let todo = crate::param_index::pending(&blocks, &cache);
+    if todo.is_empty() {
+        return Ok(crate::param_index::status(&blocks, &cache));
+    }
+    let known = known_parameter_names(&blocks, &cache);
+    let task_chapter = chapter.clone();
+    let inferred = tauri::async_runtime::spawn_blocking(move || {
+        agent_bridge::infer_parameters(&task_chapter, &todo, &known)
+    })
+    .await
+    .map_err(|err| AppError::new("indexJoin", format!("the index task failed: {err}")))??;
+    crate::param_index::store(&chapter, &blocks, &inferred)
 }
 
 /// Replaces a decision's text by deleting its blocks and appending one fresh

@@ -67,13 +67,14 @@
     "verified": false,
     "historyCount": 6,
     "what": "test",
-    "why": null,
+    "why": "The near-wall spacing depends on mesh.dx, so the y+ target moves with it.",
     "values": [
       {
         "name": "mesh.dx",
         "value": "1.0 mm"
       }
-    ]
+    ],
+    "details": "- mesh.y_plus = 0.6\n- run.nodes = 4"
   },
   {
     "kind": "surprise",
@@ -98,5 +99,25 @@
         "value": "flipped"
       }
     ]
+  },
+  {
+    "kind": "decision",
+    "id": "f1a2b3c4",
+    "heading": "## Decision 2026-12-05T11:00:00Z [SIGNED]",
+    "timestamp": "2026-12-05T11:00:00Z",
+    "status": "SIGNED",
+    "action": "Set the recording period to 16",
+    "parameters": "{}",
+    "signature": null,
+    "signedBy": "roymurali",
+    "signedAt": "2026-12-05T11:00:00Z",
+    "line": 150,
+    "raw": "## Decision 2026-12-05T11:00:00Z [SIGNED]\n- kind: decision\n- id: f1a2b3c4\n- action: Set the recording period to 16\n- parameters: {}\n- signed-by: roymurali\n- signed-at: 2026-12-05T11:00:00Z\n\n### What\n\nSet the recording period to 16\n\n### Why\n\nThe window depends on mesh.dx so it resolves the same structures.\n\n### Details\n\n- recording.fwh_period = 16",
+    "verified": false,
+    "historyCount": 1,
+    "what": "Set the recording period to 16",
+    "why": "The window depends on mesh.dx so it resolves the same structures.",
+    "details": "- recording.fwh_period = 16",
+    "values": []
   }
 ]

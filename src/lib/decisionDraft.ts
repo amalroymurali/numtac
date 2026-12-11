@@ -31,7 +31,7 @@ const HEADING = /^##\s+Decision draft\b/
  * rejects or postpones it.
  */
 export function decisionTemplate(): string {
-  return `\n\n## Decision draft\n\n### What\n\n### Why\n\n### Details\n\n### Values\n\n`
+  return `\n\n## Decision draft\n\n### What\n\n### Why\n\n### Details\n\n`
 }
 
 /** Offset in `template` just after `### What`, where typing should begin. */

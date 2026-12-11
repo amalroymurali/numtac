@@ -20,6 +20,7 @@ pub mod error;
 pub mod fs_guard;
 pub mod insert_live;
 pub mod opencode_web;
+pub mod param_index;
 pub mod present;
 pub mod present_live;
 pub mod preview_server;
@@ -189,6 +190,8 @@ pub fn run() {
             commands::opencode_last_reply,
             commands::submit_job,
             commands::parameter_index,
+            commands::parameter_index_status,
+            commands::index_parameters,
             commands::job_status,
             commands::job_set_host,
             commands::initial_study,

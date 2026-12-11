@@ -27,13 +27,45 @@ quantity, and how did it get there?*
 - **Connections** — histories are sometimes connected: the quantities that one
   decision set together are linked at that moment.
 
+## Where the values come from: an agent, not the author
+
+The scientist maintains only the decisions table, as today: What, Why, Details,
+action. They do **not** write `### Values` by hand.
+
+An **index agent** reads the log and infers, for every block, the quantities it
+decided and their values — and, where the prose supports it, which quantities a
+value depends on. The ledger is a view over that inferred index.
+
+- **Explicit wins.** If a block already carries a `### Values` section, those
+  pairs are used verbatim and the agent is not asked about that block. The
+  section stays supported, it is simply optional.
+- **The log is untouched.** The index is a cache in the app's data directory,
+  keyed by the chapter and the log fingerprint, with one entry per block. It is
+  rebuildable at any time; the decisions table remains the only source of truth.
+- **Incremental.** A re-index only asks the agent about blocks that are new or
+  whose text changed, so the usual case is one cheap call for the last few
+  decisions.
+- **Explicit, never silent.** The ledger shows *Index with the agent* when there
+  is no index, and *Re-index (N new)* when the log moved. Nothing spends a model
+  call on its own.
+- **Inferred is marked.** A value or link the agent inferred is drawn as
+  inferred (muted, `~`), distinct from the facts the log proves (a `### Values`
+  pair, or two quantities one block set together). The UI never presents an
+  inference as a recorded decision.
+
+The agent answers per block with JSON: `{ "values": [{ "name", "value" }],
+"dependsOn": ["other.quantity"] }`. It is asked to return `[]` when the block
+decided no quantity (a pure action), and to reuse an existing parameter name
+when the prose refers to one, so the ledger does not fragment.
+
 ## The index (the real deliverable)
 
 The view is a consumer. The thing that must exist is an **index of every
 parameter**, built from any decisions table:
 
 - Input: the parsed blocks of a `decisions.qmd` (or any decision table), in
-  file order.
+  file order, plus the inferred pairs for the blocks that have no explicit
+  values.
 - Output, per parameter: every value it has taken, each with its **value**,
   **decision time**, **order in the log**, **status**, the decision id, and the
   block's What/Why/Details.

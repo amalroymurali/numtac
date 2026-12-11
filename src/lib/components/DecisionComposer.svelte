@@ -80,18 +80,6 @@
 
   let canAdd = $derived(what.trim().length > 0 && !busy)
 
-  function addValue(): void {
-    values = [...values, { name: '', value: '' }]
-  }
-
-  function removeValue(index: number): void {
-    values = values.filter((_, at) => at !== index)
-  }
-
-  function setValue(index: number, key: 'name' | 'value', text: string): void {
-    values = values.map((row, at) => (at === index ? { ...row, [key]: text } : row))
-  }
-
   function close(): void {
     if (busy) return
     open = false
@@ -188,43 +176,10 @@
           </div>
         </label>
 
-        <div class="values">
-          <div class="values-head">
-            <span>Values <em>optional — the parameters this decision sets</em></span>
-            <button type="button" class="ghost small" onclick={addValue}>+ Add parameter</button>
-          </div>
-          {#each values as row, index (index)}
-            <div class="value-row">
-              <input
-                type="text"
-                placeholder="mesh.dx"
-                spellcheck="false"
-                value={row.name}
-                oninput={(event) => setValue(index, 'name', event.currentTarget.value)}
-              />
-              <span class="eq">=</span>
-              <input
-                type="text"
-                placeholder="1.6 mm"
-                spellcheck="false"
-                value={row.value}
-                oninput={(event) => setValue(index, 'value', event.currentTarget.value)}
-              />
-              <button
-                type="button"
-                class="ghost small"
-                title="Remove this parameter"
-                onclick={() => removeValue(index)}
-              >×</button>
-            </div>
-          {/each}
-          {#if values.length === 0}
-            <p class="hint">
-              One row per quantity: the name is dotted (<code>mesh.dx</code>) and the
-              part before the dot is its category.
-            </p>
-          {/if}
-        </div>
+        <p class="hint values-hint">
+          The parameters this decision sets are read from its What and Details by
+          the index agent; there is nothing to fill in here.
+        </p>
 
         <button
           type="button"
