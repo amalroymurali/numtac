@@ -86,6 +86,12 @@
   let studyName = $derived(study.index?.name ?? 'No study open')
   let settingsOpen = $state(false)
   let shortcutsOpen = $state(false)
+  // Study-root observations are advisory; a new scan shows them again.
+  let warningsOpen = $state(true)
+  $effect(() => {
+    void study.index
+    warningsOpen = true
+  })
 
   // `NumTacStudio.app --args <study-root>` opens a study without the picker.
   onMount(() => {
@@ -228,9 +234,10 @@
     </div>
   {/if}
 
-  {#if study.index && study.index.warnings.length > 0}
-    <div class="banner warn" role="status">
+  {#if warningsOpen && study.index && study.index.warnings.length > 0}
+    <div class="banner warn notice" role="status">
       <span>{study.index.warnings.join(' · ')}</span>
+      <button type="button" class="ghost small" onclick={() => (warningsOpen = false)}>Dismiss</button>
     </div>
   {/if}
 
@@ -452,6 +459,14 @@
   .banner.warn {
     background: color-mix(in srgb, var(--warn) 14%, var(--panel));
     border-bottom-color: color-mix(in srgb, var(--warn) 40%, var(--border));
+  }
+
+  /* A non-fatal observation must never take the room of the work: small text,
+     one line, and dismissible. */
+  .banner.notice {
+    padding: 0.22rem 0.9rem;
+    font-size: 0.7rem;
+    color: var(--muted);
   }
 
   .body {

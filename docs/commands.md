@@ -18,7 +18,7 @@ openStudy(path: string): Promise<StudyIndex>
 | `root` | string | canonicalised absolute path |
 | `name` | string | last path component |
 | `chapters` | `ChapterEntry[]` | sorted by `ordinal`, then `id` |
-| `warnings` | `string[]` | non-fatal observations about the root |
+| `warnings` | `string[]` | non-fatal observations about the root (plain files are ignored silently; only a real problem is reported) |
 | `scannedAtMs` | number | Unix epoch milliseconds of the scan |
 
 `ChapterEntry`: `{ id, ordinal, path, title, status }`, where `status` is

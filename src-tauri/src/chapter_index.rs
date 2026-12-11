@@ -93,11 +93,13 @@ pub fn open_study(root: &str) -> AppResult<StudyIndex> {
             continue;
         }
 
+        // Only folders are chapters. A Quarto study root normally holds
+        // `_quarto.yml`, `README.md`, `references.bib`, a template folder and
+        // so on; listing every one of them as a warning turned the status bar
+        // into noise, so plain files are ignored silently.
         let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
         if is_dir {
             candidates.push((name, entry.path()));
-        } else {
-            warnings.push(format!("ignored non-folder entry at study root: {name}"));
         }
     }
 
@@ -246,17 +248,24 @@ mod tests {
     }
 
     #[test]
-    fn skips_hidden_entries_and_the_generated_site() {
+    fn skips_hidden_entries_the_generated_site_and_plain_files() {
         let tmp = tempfile::tempdir().unwrap();
         legal_chapter(tmp.path(), "chapter-01", None);
         fs::create_dir(tmp.path().join(SITE_DIR)).unwrap();
         fs::write(tmp.path().join(".DS_Store"), b"junk").unwrap();
+        // A study root normally holds Quarto files; they are not chapters and
+        // must not be reported as warnings.
         fs::write(tmp.path().join("README.md"), "study notes\n").unwrap();
+        fs::write(tmp.path().join("_quarto.yml"), "project:\n").unwrap();
+        fs::write(tmp.path().join("references.bib"), "@article{}\n").unwrap();
 
         let index = open_study(tmp.path().to_str().unwrap()).unwrap();
         assert_eq!(index.chapters.len(), 1);
-        assert_eq!(index.warnings.len(), 1);
-        assert!(index.warnings[0].contains("README.md"));
+        assert!(
+            index.warnings.is_empty(),
+            "plain study-root files must be ignored silently: {:?}",
+            index.warnings
+        );
     }
 
     #[test]
