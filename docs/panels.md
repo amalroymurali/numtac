@@ -48,8 +48,9 @@ Instructions, Results and the ScratchPad share `ProseStage`.
 - Maths is rendered with KaTeX. Click an equation to edit its LaTeX in a
   popover with an inline/display toggle.
 - Decision drafts live here: **New decision** in the Decisions panel appends a
-  `## Decision draft` template, and **⇪ Push as proposal** turns the draft under
-  the cursor into an unsigned proposal. Several drafts may sit in one file.
+  `## Decision draft` template (no timestamp: the time that matters is the
+  decision's), and **⇪ Push as proposal** turns the draft under the cursor into
+  an unsigned proposal. Several drafts may sit in one file.
 - **Plot…** inserts a `plots/` figure at the cursor as
   `![caption](plots/file.html){#fig-id}`.
 - **✦ Agent at cursor** (⌘⏎) opens the insertion popover: it signs an `insert`
@@ -157,11 +158,14 @@ append-only `decisions.qmd`:
   **Sign / Reject / Postpone** buttons append a signed status transition; a
   surprise only gets **Sign**. Nothing enters the execute queue until it is
   signed and its signature verifies.
-- **Order** is chronological by decision time. **Postpone** takes the decision
-  out of the timeline: it moves to the end of its group with no decision time
-  (`—`), so it cannot hide between older rows. Signing or rejecting it gives it
-  the time of that decision and puts it back in its proper place. The rule lives
-  in `decision_log::summarise`, so the table and any other reader agree.
+- **Decision time** exists only once a decision is made. The `## Decision draft`
+  heading carries no time — a draft is not a decision — and the table's
+  **Decision time** column is stamped by **Sign**, **Reject** or **Defer**.
+  Proposals and postponements have no decision time (`—`) and wait at the end of
+  their group, so neither can hide between older rows; signing, rejecting or
+  deferring one gives it that moment's time and puts it back in its proper place.
+  The rule lives in `decision_log::summarise`, so the table and any other reader
+  agree.
 - **Delete** appears only on an unsigned `PROPOSED` row. It asks for a second
   click, then removes the proposal and leaves the rest of the log untouched. A
   signed transition or an execution record protects the row: Delete is not

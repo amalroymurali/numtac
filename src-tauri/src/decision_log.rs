@@ -367,13 +367,23 @@ pub fn list_blocks(chapter: &Path) -> AppResult<Vec<Decision>> {
     Ok(parse_decisions(&file.text))
 }
 
+/// The statuses that are an answer, and therefore carry a decision time.
+///
+/// A proposal, a postponement and an unmarked block are not answers: their
+/// block timestamp records when the line was written, not when the scientist
+/// decided. Only Sign, Reject and Defer stamp a decision time.
+fn is_decided(status: &str) -> bool {
+    matches!(status, "SIGNED" | "REJECTED" | "DEFERRED")
+}
+
 /// Collapses the parsed blocks to the latest per id and verifies each one.
 ///
-/// The result is chronological by decision time, because that is the order the
-/// panel shows. A **postponed** decision has no decision time: it waits at the
-/// end of the list until it is signed or rejected, and only then takes its
-/// place by the time of that decision. Without this, postponing an old entry
-/// left it buried where it was proposed and it vanished from view.
+/// The result is chronological by **decision time**, because that is the order
+/// the panel shows, and a decision time exists only once the decision is made.
+/// Undecided entries — proposals and postponements — have none: they wait at
+/// the end of the list until they are signed, rejected or deferred, and only
+/// then take their place by the time of that decision. Without this, a
+/// postponed entry stayed buried where it was proposed and vanished from view.
 pub fn summarise(all: Vec<Decision>) -> Vec<Decision> {
     use std::collections::HashMap;
 
@@ -404,19 +414,19 @@ pub fn summarise(all: Vec<Decision>) -> Vec<Decision> {
                 .as_deref()
                 .map(|key| verify_with_key(key, &decision))
                 .unwrap_or(false);
-            if decision.status == "POSTPONED" {
-                // A postponed decision has no decision time yet.
+            if !is_decided(&decision.status) {
+                // No answer yet, so no decision time yet.
                 decision.timestamp = None;
             }
             Some((index, decision))
         })
         .collect();
 
-    // Postponed entries last; everything else by decision time. The original
+    // Undecided entries last; everything else by decision time. The original
     // file order breaks ties, so equal timestamps never shuffle.
     rows.sort_by(|(left_index, left), (right_index, right)| {
-        let postponed = (left.status == "POSTPONED").cmp(&(right.status == "POSTPONED"));
-        postponed
+        let undecided = (!is_decided(&left.status)).cmp(&(!is_decided(&right.status)));
+        undecided
             .then_with(|| {
                 left.timestamp
                     .as_deref()
@@ -1965,6 +1975,30 @@ stderr line
         assert_eq!(listed[2].timestamp, None, "a postponed entry has no decision time");
         assert_eq!(listed[2].status, "POSTPONED");
         assert_eq!(listed[0].timestamp.as_deref(), Some("2026-12-01T10:00:00Z"));
+    }
+
+    #[test]
+    fn an_unsigned_proposal_has_no_decision_time_either() {
+        let log = "\
+## Decision 2026-12-01T10:00:00Z [PROPOSED]
+- kind: decision
+- id: p
+- action: P
+
+## Decision 2026-12-02T10:00:00Z [SIGNED]
+- kind: decision
+- id: s
+- action: S
+";
+        let listed = summarise(parse_decisions(log));
+        let ids: Vec<&str> = listed
+            .iter()
+            .map(|item| item.id.as_deref().unwrap_or(""))
+            .collect();
+        assert_eq!(ids, vec!["s", "p"], "an undecided entry waits at the end");
+        assert_eq!(listed[1].status, "PROPOSED");
+        assert_eq!(listed[1].timestamp, None, "a proposal has no decision time");
+        assert_eq!(listed[0].timestamp.as_deref(), Some("2026-12-02T10:00:00Z"));
     }
 
     #[test]

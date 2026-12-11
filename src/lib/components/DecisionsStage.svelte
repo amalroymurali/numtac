@@ -831,7 +831,7 @@
                   <thead>
                     <tr>
                       <th>ID</th>
-                      <th>Timestamp</th>
+                      <th title="set when the decision is signed, rejected or deferred">Decision time</th>
                       <th>Entry</th>
                       <th>Status</th>
                       <th>Signature</th>

@@ -17,9 +17,15 @@ export interface DecisionDraft {
 
 const HEADING = /^##\s+Decision draft\b/
 
-/** The block a new draft starts with; the caret goes under `### What`. */
-export function decisionTemplate(stamp: string): string {
-  return `\n\n## Decision draft — ${stamp}\n\n### What\n\n### Why\n\n`
+/**
+ * The block a new draft starts with; the caret goes under `### What`.
+ *
+ * The heading carries no time on purpose: a draft is not a decision, so it has
+ * no decision time. The time that matters is stamped when the scientist signs,
+ * rejects or postpones it.
+ */
+export function decisionTemplate(): string {
+  return `\n\n## Decision draft\n\n### What\n\n### Why\n\n`
 }
 
 /** Offset in `template` just after `### What`, where typing should begin. */

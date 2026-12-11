@@ -473,8 +473,7 @@
   function appendDraftTemplate(): void {
     if (!handle) return
     const buffer = handle.text()
-    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ')
-    const block = decisionTemplate(stamp)
+    const block = decisionTemplate()
     const at = buffer.length
     handle.insert(at, block)
     handle.select(at + whatOffset(block))

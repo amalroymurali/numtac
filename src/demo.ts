@@ -635,23 +635,24 @@ function appendWorkbenchBlock(block: string): void {
 }
 
 /**
- * The demo mirror of `decision_log::summarise`: chronological by decision time,
- * with postponed entries last and their time undefined.
+ * The demo mirror of `decision_log::summarise`: chronological by decision time.
+ * A decision time exists only once the decision is made, so proposals and
+ * postponements wait at the end with no time.
  */
+const DECIDED_STATUSES = new Set(['SIGNED', 'REJECTED', 'DEFERRED'])
+
 function demoSummariseDecisions(): Decision[] {
   return decisionsState
     .map((entry, index) => ({
       index,
+      decided: DECIDED_STATUSES.has(entry.status),
       decision: {
         ...entry,
-        timestamp: entry.status === 'POSTPONED' ? null : entry.timestamp,
+        timestamp: DECIDED_STATUSES.has(entry.status) ? entry.timestamp : null,
       },
     }))
     .sort((left, right) => {
-      const postponed =
-        Number(left.decision.status === 'POSTPONED') -
-        Number(right.decision.status === 'POSTPONED')
-      if (postponed !== 0) return postponed
+      if (left.decided !== right.decided) return left.decided ? -1 : 1
       const at = left.decision.timestamp ?? ''
       const bt = right.decision.timestamp ?? ''
       if (at !== bt) return at < bt ? -1 : 1
