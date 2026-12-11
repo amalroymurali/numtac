@@ -157,6 +157,11 @@ append-only `decisions.qmd`:
   **Sign / Reject / Postpone** buttons append a signed status transition; a
   surprise only gets **Sign**. Nothing enters the execute queue until it is
   signed and its signature verifies.
+- **Order** is chronological by decision time. **Postpone** takes the decision
+  out of the timeline: it moves to the end of its group with no decision time
+  (`—`), so it cannot hide between older rows. Signing or rejecting it gives it
+  the time of that decision and puts it back in its proper place. The rule lives
+  in `decision_log::summarise`, so the table and any other reader agree.
 - **Delete** appears only on an unsigned `PROPOSED` row. It asks for a second
   click, then removes the proposal and leaves the rest of the log untouched. A
   signed transition or an execution record protects the row: Delete is not

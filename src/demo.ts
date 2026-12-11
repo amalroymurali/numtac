@@ -634,6 +634,32 @@ function appendWorkbenchBlock(block: string): void {
   })
 }
 
+/**
+ * The demo mirror of `decision_log::summarise`: chronological by decision time,
+ * with postponed entries last and their time undefined.
+ */
+function demoSummariseDecisions(): Decision[] {
+  return decisionsState
+    .map((entry, index) => ({
+      index,
+      decision: {
+        ...entry,
+        timestamp: entry.status === 'POSTPONED' ? null : entry.timestamp,
+      },
+    }))
+    .sort((left, right) => {
+      const postponed =
+        Number(left.decision.status === 'POSTPONED') -
+        Number(right.decision.status === 'POSTPONED')
+      if (postponed !== 0) return postponed
+      const at = left.decision.timestamp ?? ''
+      const bt = right.decision.timestamp ?? ''
+      if (at !== bt) return at < bt ? -1 : 1
+      return left.index - right.index
+    })
+    .map((item) => item.decision)
+}
+
 function demoStamp(): string {
   return new Date().toISOString().slice(0, 19) + 'Z'
 }
@@ -695,7 +721,7 @@ function demoStamp(): string {
       }
 
       case 'list_decisions':
-        return decisionsState
+        return demoSummariseDecisions()
 
       case 'list_decision_blocks':
         return structuredClone(decisionBlocksState)

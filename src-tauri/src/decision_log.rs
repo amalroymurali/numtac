@@ -368,6 +368,12 @@ pub fn list_blocks(chapter: &Path) -> AppResult<Vec<Decision>> {
 }
 
 /// Collapses the parsed blocks to the latest per id and verifies each one.
+///
+/// The result is chronological by decision time, because that is the order the
+/// panel shows. A **postponed** decision has no decision time: it waits at the
+/// end of the list until it is signed or rejected, and only then takes its
+/// place by the time of that decision. Without this, postponing an old entry
+/// left it buried where it was proposed and it vanished from view.
 pub fn summarise(all: Vec<Decision>) -> Vec<Decision> {
     use std::collections::HashMap;
 
@@ -388,18 +394,39 @@ pub fn summarise(all: Vec<Decision>) -> Vec<Decision> {
         latest.insert(id, decision);
     }
 
-    order
+    let mut rows: Vec<(usize, Decision)> = order
         .into_iter()
-        .filter_map(|id| {
+        .enumerate()
+        .filter_map(|(index, id)| {
             let mut decision = latest.remove(&id)?;
             decision.history_count = *counts.get(&id).unwrap_or(&1);
             decision.verified = key
                 .as_deref()
                 .map(|key| verify_with_key(key, &decision))
                 .unwrap_or(false);
-            Some(decision)
+            if decision.status == "POSTPONED" {
+                // A postponed decision has no decision time yet.
+                decision.timestamp = None;
+            }
+            Some((index, decision))
         })
-        .collect()
+        .collect();
+
+    // Postponed entries last; everything else by decision time. The original
+    // file order breaks ties, so equal timestamps never shuffle.
+    rows.sort_by(|(left_index, left), (right_index, right)| {
+        let postponed = (left.status == "POSTPONED").cmp(&(right.status == "POSTPONED"));
+        postponed
+            .then_with(|| {
+                left.timestamp
+                    .as_deref()
+                    .unwrap_or("")
+                    .cmp(right.timestamp.as_deref().unwrap_or(""))
+            })
+            .then_with(|| left_index.cmp(right_index))
+    });
+
+    rows.into_iter().map(|(_, decision)| decision).collect()
 }
 
 /// Reads every post-execute record out of `decisions.qmd`.
@@ -1909,5 +1936,79 @@ stderr line
         assert_eq!(blocks[0].status, "PROPOSED");
         assert_eq!(blocks[2].status, "EXECUTED");
         assert_eq!(list_decisions(&chapter).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_postponed_decision_waits_at_the_end_with_no_time() {
+        let log = "\
+## Decision 2026-12-01T10:00:00Z [SIGNED]
+- kind: decision
+- id: a
+- action: A
+
+## Decision 2026-12-02T10:00:00Z [POSTPONED]
+- kind: decision
+- id: b
+- action: B
+
+## Decision 2026-12-03T10:00:00Z [SIGNED]
+- kind: decision
+- id: c
+- action: C
+";
+        let listed = summarise(parse_decisions(log));
+        let ids: Vec<&str> = listed
+            .iter()
+            .map(|item| item.id.as_deref().unwrap_or(""))
+            .collect();
+        assert_eq!(ids, vec!["a", "c", "b"], "a postponed entry must sort last");
+        assert_eq!(listed[2].timestamp, None, "a postponed entry has no decision time");
+        assert_eq!(listed[2].status, "POSTPONED");
+        assert_eq!(listed[0].timestamp.as_deref(), Some("2026-12-01T10:00:00Z"));
+    }
+
+    #[test]
+    fn signing_a_postponed_decision_puts_it_back_in_time_order() {
+        let postponed = "\
+## Decision 2026-12-01T10:00:00Z [SIGNED]
+- kind: decision
+- id: a
+- action: A
+
+## Decision 2026-12-02T10:00:00Z [POSTPONED]
+- kind: decision
+- id: b
+- action: B
+
+## Decision 2026-12-03T10:00:00Z [SIGNED]
+- kind: decision
+- id: c
+- action: C
+";
+        let ids = |log: &str| {
+            summarise(parse_decisions(log))
+                .iter()
+                .map(|item| item.id.clone().unwrap_or_default())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(postponed), vec!["a", "c", "b"]);
+
+        // Signing appends a block with the time of that decision.
+        let signed = format!(
+            "{postponed}
+## Decision 2026-12-02T12:00:00Z [SIGNED]
+- kind: decision
+- id: b
+- action: B
+"
+        );
+        assert_eq!(ids(&signed), vec!["a", "b", "c"]);
+        let listed = summarise(parse_decisions(&signed));
+        assert_eq!(listed[1].status, "SIGNED");
+        assert_eq!(
+            listed[1].timestamp.as_deref(),
+            Some("2026-12-02T12:00:00Z"),
+            "the signed decision must carry the signing time"
+        );
     }
 }
