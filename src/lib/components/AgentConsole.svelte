@@ -22,6 +22,9 @@
 
   let message = $state('')
   let showThinking = $state(true)
+  // v1 could show the raw stderr; the stream keeps the markers, and this keeps
+  // the full text one click away.
+  let showStderr = $state(false)
   let openTools = $state<Record<string, boolean>>({})
   let follow = true
   let streamEl = $state<HTMLDivElement>()
@@ -291,6 +294,23 @@
                 </div>
               {/if}
             {/each}
+
+            {#if stderr}
+              <div class="thinking">
+                <button
+                  type="button"
+                  class="block-head"
+                  aria-expanded={showStderr}
+                  onclick={() => (showStderr = !showStderr)}
+                >
+                  <span class="block-title">stderr</span>
+                  <span class="block-meta">{showStderr ? 'hide' : `${stderr.length} chars`}</span>
+                </button>
+                {#if showStderr}
+                  <pre class="reasoning">{stderr}</pre>
+                {/if}
+              </div>
+            {/if}
 
             {#if running}
               <div class="working">
