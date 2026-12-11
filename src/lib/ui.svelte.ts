@@ -3,6 +3,7 @@
 import { type Stage } from './stages'
 
 const FONT_KEY = 'numtac.fontSize'
+const UI_SCALE_KEY = 'numtac.uiScale'
 const SPLIT_KEY = 'numtac.splitRatio'
 const OPENCODE_WIDTH_KEY = 'numtac.opencodeWidth'
 const OPENCODE_OPEN_KEY = 'numtac.opencodeOpen'
@@ -29,6 +30,12 @@ const STAGE_ORDER_KEY = 'numtac.stageOrder'
 export const FONT_MIN = 10
 export const FONT_MAX = 22
 export const FONT_DEFAULT = 14
+/** Interface scale: every rem in the app is measured against this root size. */
+export const UI_SCALE_MIN = 0.8
+export const UI_SCALE_MAX = 1.4
+export const UI_SCALE_STEP = 0.05
+export const UI_SCALE_DEFAULT = 1
+const ROOT_FONT_PX = 16
 export const SIDEBAR_DEFAULT = 240
 export const SIDEBAR_MIN = 180
 export const SIDEBAR_MAX = 420
@@ -297,6 +304,8 @@ function clampWidth(value: number): number {
 class UiStore {
   /** Document text size in px, applied to the editors and the previews. */
   fontSize = $state(FONT_DEFAULT)
+  /** Interface scale: panels, tables, buttons and labels. */
+  uiScale = $state(UI_SCALE_DEFAULT)
   /** Editor share of the split, 0.2 … 0.85. */
   splitRatio = $state(SPLIT_DEFAULT)
 
@@ -337,6 +346,7 @@ class UiStore {
 
   constructor() {
     this.fontSize = read(FONT_KEY, FONT_DEFAULT, FONT_MIN, FONT_MAX)
+    this.uiScale = read(UI_SCALE_KEY, UI_SCALE_DEFAULT, UI_SCALE_MIN, UI_SCALE_MAX)
     this.splitRatio = read(SPLIT_KEY, SPLIT_DEFAULT, SPLIT_MIN, SPLIT_MAX)
     this.opencodeWidth = read(
       OPENCODE_WIDTH_KEY,
@@ -386,8 +396,21 @@ class UiStore {
     this.activeLine = readFlag(ACTIVE_LINE_KEY, true)
     this.wordWrap = readFlag(WORD_WRAP_KEY, true)
     this.applyFont()
+    this.applyUiScale()
     this.applyWidths()
     this.applyEditor()
+  }
+
+  /** Scales the whole interface; the document text keeps its own size. */
+  setUiScale(value: number): void {
+    const rounded = Math.round(Math.min(UI_SCALE_MAX, Math.max(UI_SCALE_MIN, value)) * 100) / 100
+    this.uiScale = rounded
+    write(UI_SCALE_KEY, rounded)
+    this.applyUiScale()
+  }
+
+  resetUiScale(): void {
+    this.setUiScale(UI_SCALE_DEFAULT)
   }
 
   setFontSize(value: number): void {
@@ -646,6 +669,15 @@ class UiStore {
 
   private applyFont(): void {
     document.documentElement.style.setProperty('--doc-font', `${this.fontSize}px`)
+  }
+
+  /**
+   * The app's CSS is written in rem, so one root size scales every panel,
+   * table and button. The document text is a separate px setting and is left
+   * alone.
+   */
+  private applyUiScale(): void {
+    document.documentElement.style.fontSize = `${(ROOT_FONT_PX * this.uiScale).toFixed(2)}px`
   }
 
   private applyWidths(): void {

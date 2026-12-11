@@ -265,6 +265,12 @@ the current state at full opacity and the earlier ones are muted. Clicking a
 node opens the same viewer popup as the row. The graph is read-only and shows
 only what the log records: it draws no cross-decision relations.
 
+The drawing is laid out at its **real size** in a two-axis scroll area and is
+never squeezed to fit the panel — a chapter with forty lanes and a hundred
+blocks otherwise renders 11 px text at one pixel. It opens at 100 % on the
+newest blocks, each lane is titled with its latest What, and a **− / % / + /
+Fit** control gives the overview when the whole log has to be seen at once.
+
 ## Dashboard
 
 The panel loads `/dashboard/<chapter>` from the loopback preview server. The

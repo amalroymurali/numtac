@@ -11,6 +11,9 @@
     OUTLINE_WIDTH_MIN,
     SIDEBAR_MAX,
     SIDEBAR_MIN,
+    UI_SCALE_MAX,
+    UI_SCALE_MIN,
+    UI_SCALE_STEP,
     SPLIT_MAX,
     SPLIT_MIN,
     WIDTH_MAX,
@@ -59,6 +62,30 @@
       </header>
 
       <div class="body">
+        <section>
+          <h3>Interface</h3>
+
+          <label class="row">
+            <span class="label">Size</span>
+            <input
+              type="range"
+              min={UI_SCALE_MIN}
+              max={UI_SCALE_MAX}
+              step={UI_SCALE_STEP}
+              value={ui.uiScale}
+              oninput={(event) => ui.setUiScale(number(event))}
+            />
+            <span class="value">{Math.round(ui.uiScale * 100)} %</span>
+          </label>
+          <button type="button" class="ghost small" onclick={() => ui.resetUiScale()}>
+            Reset to 100 %
+          </button>
+          <p class="hint">
+            Scales the panels, tables, buttons and labels. The document text has
+            its own size below.
+          </p>
+        </section>
+
         <section>
           <h3>Document</h3>
 

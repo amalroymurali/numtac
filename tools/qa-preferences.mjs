@@ -89,6 +89,26 @@ await waitFor(
   'the Preferences dialog',
 )
 
+// The interface size scales the whole app, not the document text.
+const rootFont = `parseFloat(getComputedStyle(document.documentElement).fontSize)`
+const tableFont = `parseFloat(getComputedStyle(document.querySelector('.tab-strip') ?? document.body).fontSize)`
+const rootBefore = await evaluate(rootFont)
+assert.equal(rootBefore, 16, 'the default root font size is not 16px')
+await evaluate(`(() => {
+  const input = ${row('Size')}.querySelector('input[type="range"]')
+  input.value = '1.2'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+})()`)
+await waitFor(`${rootFont} > 19`, 3_000, 'the interface to grow')
+assert.ok(
+  (await evaluate(rootFont)) >= 19.1,
+  'the root font size did not follow the interface scale',
+)
+assert.ok(
+  (await evaluate(`parseFloat(getComputedStyle(document.body).fontSize)`)) > 14,
+  'the body text did not grow with the interface scale',
+)
+
 // Change the palette, cursor style and cursor colour.
 await evaluate(`(() => {
   const select = ${row('Palette')}.querySelector('select')
@@ -159,10 +179,20 @@ assert.equal(
   false,
   'word wrap was not persisted',
 )
+assert.ok(
+  (await evaluate(rootFont)) >= 19.1,
+  'the interface size was not persisted',
+)
+assert.equal(
+  await evaluate(`${row('Size')}.querySelector('input[type="range"]').value`),
+  '1.2',
+  'the interface size slider did not keep its value',
+)
 
 const shot = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(shot.data, 'base64'))
 console.log('preferences: document, editor and layout in one dialog')
+console.log('interface: the size slider scales the app and survives a reload')
 console.log('editor: palette, cursor style, cursor colour and wrap apply live')
 console.log('persistence: the editor preferences survive a reload')
 console.log(`screenshot: ${out}`)

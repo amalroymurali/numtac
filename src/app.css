@@ -74,7 +74,9 @@ body {
 
 body {
   font-family: var(--sans);
-  font-size: 14px;
+  /* 0.875rem = 14px at the default root size; written in rem so the interface
+     scale in Preferences reaches the body text too. */
+  font-size: 0.875rem;
   color: var(--text);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
