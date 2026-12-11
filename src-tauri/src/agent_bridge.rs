@@ -2407,6 +2407,7 @@ mod tests {
             what: None,
             why: None,
             details: None,
+            values: Vec::new(),
             signature: Some("sig".into()),
             signed_by: Some("test".into()),
             signed_at: Some("2026-12-04T12:00:00Z".into()),

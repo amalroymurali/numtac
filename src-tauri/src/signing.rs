@@ -127,6 +127,7 @@ pub fn canonical_v2(
     what: &str,
     why: &str,
     details: &str,
+    values: &str,
     status: &str,
     signed_by: &str,
     signed_at: &str,
@@ -140,6 +141,12 @@ pub fn canonical_v2(
     let details = details.trim();
     if !details.is_empty() {
         payload.push_str(&format!("details:{details}\n"));
+    }
+    // Same rule for the values a decision chooses: absent values keep the
+    // pre-Values payload, so old signatures still verify.
+    let values = values.trim();
+    if !values.is_empty() {
+        payload.push_str(&format!("values:{values}\n"));
     }
     payload.push_str(&format!(
         "status:{status}\nsigned-by:{signed_by}\nsigned-at:{signed_at}\n"

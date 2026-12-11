@@ -64,6 +64,16 @@ pub fn read_stage_file(chapter_path: String, stage: String) -> AppResult<StageFi
     fs_guard::read_stage_file(Path::new(&chapter_path), &stage)
 }
 
+/// Indexes every parameter of a chapter's decision table: the value in force,
+/// its history, the pending opinions and the links between histories.
+#[tauri::command]
+pub fn parameter_index(chapter_path: String) -> AppResult<decision_log::ParameterIndex> {
+    let file = fs_guard::read_stage_file(Path::new(&chapter_path), "decisions")?;
+    Ok(decision_log::parameter_index(&decision_log::parse_decisions(
+        &file.text,
+    )))
+}
+
 /// Replaces a decision's text by deleting its blocks and appending one fresh
 /// unsigned `PROPOSED` block with the same id. Execution is the only lock.
 #[tauri::command]
@@ -75,8 +85,9 @@ pub fn edit_decision(
     what: String,
     why: String,
     details: String,
+    values: Vec<decision_log::ValuePair>,
 ) -> AppResult<Decision> {
-    decision_log::edit_decision_with_details(
+    decision_log::edit_decision_full(
         Path::new(&chapter_path),
         &id,
         &action,
@@ -84,6 +95,7 @@ pub fn edit_decision(
         &what,
         &why,
         &details,
+        &values,
     )
 }
 
@@ -301,6 +313,7 @@ pub fn propose_entry(
     action: String,
     parameters: String,
     details: String,
+    values: Vec<decision_log::ValuePair>,
 ) -> AppResult<Decision> {
     let action = if action.trim().is_empty() {
         what.clone()
@@ -312,7 +325,7 @@ pub fn propose_entry(
     } else {
         parameters
     };
-    decision_log::propose_with_details(
+    decision_log::propose_full(
         Path::new(&chapter_path),
         &kind,
         action.trim(),
@@ -320,6 +333,7 @@ pub fn propose_entry(
         what.trim(),
         why.trim(),
         details.trim(),
+        &values,
     )
 }
 

@@ -195,6 +195,61 @@ export async function listPlots(chapterPath: string): Promise<PlotEntry[]> {
 }
 
 /** One `## Surprise …` or `## Decision …` block parsed out of `decisions.qmd`. */
+/** One `name = value` pair a decision chose: a parameter and its value. */
+export interface ValuePair {
+  /** Dotted parameter name, e.g. `mesh.dx`. */
+  name: string
+  value: string
+}
+
+/** One value a parameter has taken, with everything needed to audit it. */
+export interface ParameterValue {
+  value: string
+  timestamp: string | null
+  /** Position of the block in the append-only log: the true sequence. */
+  order: number
+  status: string
+  /** A decided value (SIGNED / EXECUTED), not a pending opinion. */
+  settled: boolean
+  decisionId: string
+  what: string | null
+  why: string | null
+  details: string | null
+  /** The other parameters this same decision set. */
+  changedWith: string[]
+}
+
+/** Every value one parameter has taken. */
+export interface ParameterEntry {
+  name: string
+  /** The segment before the first dot. */
+  category: string
+  /** Newest first. */
+  values: ParameterValue[]
+  /** The value in force: the latest settled entry. */
+  current: ParameterValue | null
+  /** Unsigned opinions newer than the current value. */
+  pending: ParameterValue[]
+}
+
+/** One block of the log, for the "as of" control. */
+export interface OrderPoint {
+  timestamp: string | null
+  what: string | null
+  status: string
+}
+
+/** The parameter index of a chapter's decision table. */
+export interface ParameterIndex {
+  parameters: ParameterEntry[]
+  order: OrderPoint[]
+}
+
+/** Indexes every parameter of a chapter's decision table. */
+export async function parameterIndex(chapterPath: string): Promise<ParameterIndex> {
+  return invoke<ParameterIndex>('parameter_index', { chapterPath })
+}
+
 export interface Decision {
   /** `decision` or `surprise`. */
   kind: 'decision' | 'surprise'
@@ -211,6 +266,8 @@ export interface Decision {
   why: string | null
   /** The optional `### Details` section: numbers, paths, exact settings. */
   details: string | null
+  /** The quantities this decision chose a value for. */
+  values: ValuePair[]
   signature: string | null
   signedBy: string | null
   signedAt: string | null
@@ -800,6 +857,7 @@ export async function editDecision(
   what: string,
   why: string,
   details = '',
+  values: ValuePair[] = [],
 ): Promise<Decision> {
   return invoke<Decision>('edit_decision', {
     chapterPath,
@@ -809,6 +867,7 @@ export async function editDecision(
     what,
     why,
     details,
+    values,
   })
 }
 
@@ -821,6 +880,7 @@ export async function proposeEntry(
   action: string,
   parameters: string,
   details = '',
+  values: ValuePair[] = [],
 ): Promise<Decision> {
   return invoke<Decision>('propose_entry', {
     chapterPath,
@@ -830,6 +890,7 @@ export async function proposeEntry(
     details,
     action,
     parameters,
+    values,
   })
 }
 

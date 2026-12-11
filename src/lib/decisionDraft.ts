@@ -1,3 +1,5 @@
+import type { ValuePair } from './api'
+
 /** Decision drafts written in the ScratchPad.
  *
  * A draft is a `## Decision draft` section with a `### What` and a `### Why`
@@ -15,6 +17,8 @@ export interface DecisionDraft {
   why: string
   /** The optional `### Details` section. */
   details: string
+  /** The quantities the draft chooses values for. */
+  values: ValuePair[]
 }
 
 const HEADING = /^##\s+Decision draft\b/
@@ -27,7 +31,7 @@ const HEADING = /^##\s+Decision draft\b/
  * rejects or postpones it.
  */
 export function decisionTemplate(): string {
-  return `\n\n## Decision draft\n\n### What\n\n### Why\n\n### Details\n\n`
+  return `\n\n## Decision draft\n\n### What\n\n### Why\n\n### Details\n\n### Values\n\n`
 }
 
 /** Offset in `template` just after `### What`, where typing should begin. */
@@ -53,6 +57,20 @@ function section(block: string, name: string): string {
   return [inline, body].filter((part) => part.length > 0).join('\n')
 }
 
+/** `- mesh.dx = 1.6 mm` lines, first `=` splits. */
+export function valuesOf(text: string): ValuePair[] {
+  const values: ValuePair[] = []
+  for (const line of text.split('\n')) {
+    const match = line.trim().match(/^-\s*(.+?)\s*=\s*(.+)$/)
+    if (!match) continue
+    const name = match[1].trim()
+    const value = match[2].trim()
+    if (!name || !value) continue
+    values.push({ name, value })
+  }
+  return values
+}
+
 export function findDrafts(text: string): DecisionDraft[] {
   const drafts: DecisionDraft[] = []
   const lines = text.split('\n')
@@ -68,6 +86,7 @@ export function findDrafts(text: string): DecisionDraft[] {
       what: section(block, 'What'),
       why: section(block, 'Why'),
       details: section(block, 'Details'),
+      values: valuesOf(section(block, 'Values')),
     })
   }
 

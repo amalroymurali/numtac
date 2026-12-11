@@ -27,6 +27,27 @@ quantity, and how did it get there?*
 - **Connections** — histories are sometimes connected: the quantities that one
   decision set together are linked at that moment.
 
+## The index (the real deliverable)
+
+The view is a consumer. The thing that must exist is an **index of every
+parameter**, built from any decisions table:
+
+- Input: the parsed blocks of a `decisions.qmd` (or any decision table), in
+  file order.
+- Output, per parameter: every value it has taken, each with its **value**,
+  **decision time**, **order in the log**, **status**, the decision id, and the
+  block's What/Why/Details.
+- **Current value** = the last entry with a decided status (SIGNED / EXECUTED);
+  proposals that are not signed are kept apart as pending opinions.
+- **Value as of** an order position = the last decided entry at or before it.
+  Order, not a parsed date, is the tie-break: the log is append-only, so file
+  position is the true sequence and survives equal or missing timestamps.
+- **Connections** = entries that share a decision id (set together).
+- It is a pure function of the blocks, so it works on any chapter's table and
+  is unit-testable without a UI.
+
+A Tauri command returns the index for a chapter; the ledger queries it.
+
 ## Model
 
 A decision block may carry **zero or more `(quantity, value)` pairs**.

@@ -255,21 +255,43 @@ append-only `decisions.qmd`:
   point outside the queue, and it still signs a decision before running.
 - The log below the composer renders the whole file read-only.
 
-The **Table | Graph** toggle in the panel header swaps the two tables for a
-read-only graph of the whole log. Time runs down the page — blocks that share a
-timestamp share a row — and every decision id gets its own vertical lane, so a
-decision's history reads top to bottom. Each block is a node coloured by its
-status; consecutive blocks of a lane are joined by an edge labelled `signed`,
-`executed`, `rejected`, `postponed` or `revised`. The last block of a lane is
-the current state at full opacity and the earlier ones are muted. Clicking a
-node opens the same viewer popup as the row. The graph is read-only and shows
-only what the log records: it draws no cross-decision relations.
+The **Table | Ledger** toggle swaps the two tables for the **parameter
+ledger**, which answers the question the table cannot: *what is the value of
+this quantity now, and how did it get there?*
 
-The drawing is laid out at its **real size** in a two-axis scroll area and is
-never squeezed to fit the panel — a chapter with forty lanes and a hundred
-blocks otherwise renders 11 px text at one pixel. It opens at 100 % on the
-newest blocks, each lane is titled with its latest What, and a **− / % / + /
-Fit** control gives the overview when the whole log has to be seen at once.
+A decision may choose values for quantities, written in its block as
+
+```
+### Values
+- mesh.dx = 1.6 mm
+- mesh.y_plus = 0.6
+```
+
+A quantity's name is dotted and the part before the first dot is its
+**category**, so the ledger groups itself (`DOMAIN`, `MESH`, `RECORDING`…) with
+no extra field. A quantity is a step function of the log: the value it holds
+between two decisions. The value shown is the latest **settled** one (signed or
+executed); an unsigned opinion appears beside it as `proposed: …` and is never
+presented as the value in force.
+
+- **Current value first.** One row per parameter, 80 % of the width on the name
+  and the value, with a small status badge and the decision time.
+- **Links on focus.** Hovering or focusing a parameter highlights the ones a
+  single decision changed with it (`changed with: mesh.y_plus`), in both
+  directions, and dims the rest. Only what the log proves is drawn; no semantic
+  "dx forces y+" is inferred.
+- **History on demand.** Expanding a row lists every value it has taken, newest
+  first, each with its status, decision time, the block's What and any
+  co-changed parameters; clicking one opens the viewer.
+- **As of.** A slider rewinds the whole ledger to a point in the log — the
+  state of the chapter at that moment — and `Now` returns it. Order in the
+  append-only log, not a parsed date, is the sequence, so equal or missing
+  timestamps never reorder history.
+- **Search** filters by parameter name.
+
+The index behind it (`decision_log::parameter_index`) is a pure function of a
+decision table, so it works on any chapter's log and is unit-tested without a
+UI.
 
 ## Dashboard
 

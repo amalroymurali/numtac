@@ -502,7 +502,16 @@
     pushing = true
     error = null
     try {
-      await proposeEntry(chapter.path, 'decision', what, draft.why, what, '{}', draft.details)
+      await proposeEntry(
+        chapter.path,
+        'decision',
+        what,
+        draft.why,
+        what,
+        '{}',
+        draft.details,
+        draft.values,
+      )
       study.setStage('decisions')
     } catch (cause) {
       error = describeError(cause)

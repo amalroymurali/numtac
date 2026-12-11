@@ -27,9 +27,13 @@ import type {
   PresentDeck,
   PresentRunView,
   PresentSlide,
+  ParameterEntry,
+  ParameterIndex,
+  ParameterValue,
   ProvenanceReport,
   StageFile,
   StudyIndex,
+  ValuePair,
 } from './lib/api'
 import { docs } from './lib/docs.svelte'
 import type { Stage } from './lib/stages'
@@ -544,6 +548,7 @@ function demoAgentDecision(mode: string, action: string, task: string): Decision
     what: action,
     why: null,
     details: null,
+    values: [],
     signature: `demo-${id}`,
     signedBy: 'demo',
     signedAt: stamp,
@@ -566,6 +571,7 @@ function demoPresentDecision(mode: string, action: string): Decision {
     what: action,
     why: null,
     details: null,
+    values: [],
     parameters: JSON.stringify({
       mode,
       agent: 'demo',
@@ -684,6 +690,68 @@ function appendWorkbenchBlock(block: string): void {
  */
 const DECIDED_STATUSES = new Set(['SIGNED', 'REJECTED', 'DEFERRED'])
 
+const DECIDED_FOR_INDEX = new Set(['SIGNED', 'EXECUTED'])
+
+/** The demo mirror of `decision_log::parameter_index`. */
+function demoParameterIndex(_chapterId: string): ParameterIndex {
+  const blocks = decisionBlocksState.filter((block) => block.id)
+  const byName = new Map<string, ParameterValue[]>()
+  blocks.forEach((block, order) => {
+    const values = block.values ?? []
+    if (values.length === 0) return
+    const names = values.map((pair) => pair.name)
+    const settled = DECIDED_FOR_INDEX.has(block.status)
+    for (const pair of values) {
+      const list = byName.get(pair.name) ?? []
+      list.push({
+        value: pair.value,
+        timestamp: block.timestamp,
+        order,
+        status: block.status,
+        settled,
+        decisionId: block.id ?? '',
+        what: block.what,
+        why: block.why,
+        details: block.details,
+        changedWith: names.filter((name) => name !== pair.name),
+      })
+      byName.set(pair.name, list)
+    }
+  })
+
+  const parameters: ParameterEntry[] = [...byName.entries()].map(([name, list]) => {
+    const values = [...list].reverse()
+    const current = values.find((entry) => entry.settled) ?? null
+    const pending = current
+      ? values.filter((entry) => !entry.settled && entry.order > current.order)
+      : []
+    return {
+      name,
+      category: name.split('.')[0] ?? name,
+      values,
+      current,
+      pending,
+    }
+  })
+
+  parameters.sort((left, right) => {
+    if (left.category !== right.category) return left.category < right.category ? -1 : 1
+    const lo = left.values[0]?.order ?? 0
+    const ro = right.values[0]?.order ?? 0
+    if (lo !== ro) return ro - lo
+    return left.name < right.name ? -1 : 1
+  })
+
+  return {
+    parameters,
+    order: blocks.map((block) => ({
+      timestamp: block.timestamp,
+      what: block.what ?? block.action,
+      status: block.status,
+    })),
+  }
+}
+
 function demoSummariseDecisions(): Decision[] {
   return decisionsState
     .map((entry, index) => ({
@@ -764,6 +832,9 @@ function demoStamp(): string {
         return { file: { ...saved }, provenance: null }
       }
 
+      case 'parameter_index':
+        return demoParameterIndex(chapterIdOf(String(args.chapterPath)))
+
       case 'list_decisions':
         return demoSummariseDecisions()
 
@@ -807,7 +878,17 @@ function demoStamp(): string {
         const parameters = String(args.parameters)
         const text = String(args.text).trim()
         const details = String(args.details ?? '').trim()
-        const block = `${heading}\n- kind: ${decision.kind}\n- id: ${decision.id}\n- action: ${action}\n- parameters: ${parameters}${text ? `\n\n${text}` : ''}${details ? `\n\n### Details\n\n${details}` : ''}`
+        const values = (Array.isArray(args.values) ? args.values : [])
+          .map((pair) => ({
+            name: String((pair as ValuePair).name ?? '').trim(),
+            value: String((pair as ValuePair).value ?? '').trim(),
+          }))
+          .filter((pair) => pair.name && pair.value)
+        const block = `${heading}\n- kind: ${decision.kind}\n- id: ${decision.id}\n- action: ${action}\n- parameters: ${parameters}${text ? `\n\n${text}` : ''}${details ? `\n\n### Details\n\n${details}` : ''}${
+            values.length > 0
+              ? `\n\n### Values\n\n${values.map((pair) => `- ${pair.name} = ${pair.value}`).join('\n')}`
+              : ''
+          }`
         const edited: Decision = {
           ...decision,
           heading,
@@ -818,6 +899,7 @@ function demoStamp(): string {
           what: String(args.what ?? action),
           why: String(args.why ?? '') || null,
           details: details || null,
+          values,
           signature: null,
           signedBy: null,
           signedAt: null,
@@ -951,6 +1033,7 @@ function demoStamp(): string {
           what: `Insert into ${stage}: ${instruction}`,
           why: null,
           details: null,
+          values: [],
           signature: `demo-${id}`,
           signedBy: 'demo',
           signedAt: stamp,
@@ -1035,6 +1118,7 @@ function demoStamp(): string {
           what: `Insert into ${stage}: ${instruction}`,
           why: null,
           details: null,
+          values: [],
           signature: `demo-${id}`,
           signedBy: 'demo',
           signedAt: stamp,
@@ -1090,6 +1174,7 @@ function demoStamp(): string {
           what: text.replace(/\s+/g, ' ').slice(0, 120),
           why: null,
           details: null,
+          values: [],
           signature: `demo-${id}`,
           signedBy: 'demo',
           signedAt: stamp,
@@ -1602,6 +1687,7 @@ function demoStamp(): string {
           what: text,
           why: null,
           details: null,
+          values: [],
           signature: `demo-${id}`,
           signedBy: 'demo',
           signedAt: stamp,
@@ -1626,6 +1712,12 @@ function demoStamp(): string {
         const text = String(args.what ?? args.text ?? '').trim()
         const why = String(args.why ?? '')
         const details = String(args.details ?? '').trim()
+        const values = (Array.isArray(args.values) ? args.values : [])
+          .map((pair) => ({
+            name: String((pair as ValuePair).name ?? '').trim(),
+            value: String((pair as ValuePair).value ?? '').trim(),
+          }))
+          .filter((pair) => pair.name && pair.value)
         if (!text) fail('emptyAction', 'a decision needs a What')
 
         const id = Math.random().toString(16).slice(2, 10)
@@ -1641,6 +1733,7 @@ function demoStamp(): string {
           what: text,
           why: why || null,
           details: details || null,
+          values,
           signature: null,
           signedBy: null,
           signedAt: null,
@@ -1654,7 +1747,11 @@ function demoStamp(): string {
         appendWorkbenchBlock(
           `## ${kind === 'surprise' ? 'Surprise' : 'Decision'} ${stamp} [PROPOSED]\n- kind: ${kind}\n- id: ${id}\n- action: ${text}\n- parameters: {}${
             why ? `\n\n### Why\n\n${why}` : ''
-          }${details ? `\n\n### Details\n\n${details}` : ''}`,
+          }${details ? `\n\n### Details\n\n${details}` : ''}${
+          values.length > 0
+            ? `\n\n### Values\n\n${values.map((pair) => `- ${pair.name} = ${pair.value}`).join('\n')}`
+            : ''
+        }`,
         )
         return { ...decision }
       }
@@ -1680,6 +1777,7 @@ function demoStamp(): string {
           what: `Draft a ${kind}: ${instruction}`,
           why: null,
           details: null,
+          values: [],
           parameters: JSON.stringify({ agent: 'opencode', mode: 'draft', kind, task: instruction }),
           signature: `demo-${id}`,
           signedBy: 'demo',
@@ -1756,6 +1854,7 @@ function demoStamp(): string {
           what: null,
           why: null,
           details: null,
+          values: [],
           signature: `demo-${id}`,
           signedBy: 'demo',
           signedAt: stamp,

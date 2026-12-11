@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::agent_bridge::ToolCall;
 use crate::error::{AppError, AppResult};
@@ -33,6 +33,16 @@ use crate::signing;
 
 /// The statuses a decision transition may carry.
 pub const STATUSES: [&str; 4] = ["SIGNED", "REJECTED", "DEFERRED", "POSTPONED"];
+
+/// One `name = value` pair a decision chose: a quantity and its value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ValuePair {
+    /// Dotted parameter name, e.g. `mesh.dx`.
+    pub name: String,
+    /// The chosen value, as written, e.g. `1.6 mm`.
+    pub value: String,
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,6 +63,8 @@ pub struct Decision {
     pub why: Option<String>,
     /// The optional `### Details` section: numbers, paths, exact settings.
     pub details: Option<String>,
+    /// The optional `### Values` section: the quantities this decision set.
+    pub values: Vec<ValuePair>,
     pub signature: Option<String>,
     pub signed_by: Option<String>,
     pub signed_at: Option<String>,
@@ -217,6 +229,7 @@ pub fn parse_decisions(text: &str) -> Vec<Decision> {
             what: None,
             why: None,
             details: None,
+            values: Vec::new(),
             signature: None,
             signed_by: None,
             signed_at: None,
@@ -266,6 +279,7 @@ pub fn parse_decisions(text: &str) -> Vec<Decision> {
         decision.what = section_of(&body, "What");
         decision.why = section_of(&body, "Why");
         decision.details = section_of(&body, "Details");
+        decision.values = parse_values(&section_of(&body, "Values").unwrap_or_default());
 
         decision.raw = lines[index..cursor].join("\n").trim_end().to_string();
         decisions.push(decision);
@@ -309,6 +323,52 @@ fn section_of(body: &str, name: &str) -> Option<String> {
     }
 }
 
+/// Trims a pair list and drops empty names or values, so a stray line cannot
+/// become a parameter with no name.
+fn normalise_values(values: &[ValuePair]) -> Vec<ValuePair> {
+    values
+        .iter()
+        .map(|pair| ValuePair {
+            name: pair.name.trim().to_string(),
+            value: pair.value.trim().to_string(),
+        })
+        .filter(|pair| !pair.name.is_empty() && !pair.value.is_empty())
+        .collect()
+}
+
+/// Reads `- name = value` lines. The first `=` splits, so a value may contain
+/// one; a line without `=` or with an empty name is ignored.
+fn parse_values(text: &str) -> Vec<ValuePair> {
+    let mut values = Vec::new();
+    for line in text.lines() {
+        let Some(rest) = line.trim().strip_prefix('-') else {
+            continue;
+        };
+        let Some((name, value)) = rest.split_once('=') else {
+            continue;
+        };
+        let name = name.trim();
+        let value = value.trim();
+        if name.is_empty() || value.is_empty() {
+            continue;
+        }
+        values.push(ValuePair {
+            name: name.to_string(),
+            value: value.to_string(),
+        });
+    }
+    values
+}
+
+/// The canonical text of a Values section: one `- name = value` per line.
+fn render_values(values: &[ValuePair]) -> String {
+    values
+        .iter()
+        .map(|pair| format!("- {} = {}", pair.name, pair.value))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Renders the What/Why/Details sections for a block. Details is optional and
 /// omitted when empty, so a block written before it existed reads the same.
 fn sections(what: &str, why: &str, details: &str) -> String {
@@ -326,6 +386,14 @@ fn sections(what: &str, why: &str, details: &str) -> String {
         out.push_str(&format!("\n\n### Details\n\n{details}"));
     }
     out
+}
+
+/// Renders the optional Values section. Empty values add nothing.
+fn values_section(values: &[ValuePair]) -> String {
+    if values.is_empty() {
+        return String::new();
+    }
+    format!("\n\n### Values\n\n{}", render_values(values))
 }
 
 fn split_status(rest: &str) -> (Option<String>, String) {
@@ -381,8 +449,166 @@ pub fn list_blocks(chapter: &Path) -> AppResult<Vec<Decision>> {
 /// A proposal, a postponement and an unmarked block are not answers: their
 /// block timestamp records when the line was written, not when the scientist
 /// decided. Only Sign, Reject and Defer stamp a decision time.
-fn is_decided(status: &str) -> bool {
+pub fn is_decided(status: &str) -> bool {
     matches!(status, "SIGNED" | "REJECTED" | "DEFERRED")
+}
+
+/// One value a parameter has taken, with everything needed to audit it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParameterValue {
+    pub value: String,
+    /// The decision time, as written in the log.
+    pub timestamp: Option<String>,
+    /// Position of the block in the append-only log: the true sequence.
+    pub order: usize,
+    /// `SIGNED`, `PROPOSED`, `REJECTED`, …
+    pub status: String,
+    /// A decided value (SIGNED / EXECUTED), not a pending opinion.
+    pub settled: bool,
+    pub decision_id: String,
+    pub what: Option<String>,
+    pub why: Option<String>,
+    pub details: Option<String>,
+    /// The other parameters this same decision set, so the histories link.
+    pub changed_with: Vec<String>,
+}
+
+/// Every value one parameter has taken.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParameterEntry {
+    /// Dotted name, e.g. `mesh.dx`.
+    pub name: String,
+    /// The segment before the first dot.
+    pub category: String,
+    /// Newest first.
+    pub values: Vec<ParameterValue>,
+    /// The value in force: the latest settled entry.
+    pub current: Option<ParameterValue>,
+    /// Unsigned opinions newer than the current value.
+    pub pending: Vec<ParameterValue>,
+}
+
+/// One block of the log, for the "as of" control.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderPoint {
+    pub timestamp: Option<String>,
+    pub what: Option<String>,
+    pub status: String,
+}
+
+/// The parameter index of a decision table, plus the log order it indexes.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParameterIndex {
+    pub parameters: Vec<ParameterEntry>,
+    pub order: Vec<OrderPoint>,
+}
+
+/// Indexes every parameter of a table of decisions.
+///
+/// A parameter is a step function of the log: the value it holds between two
+/// decisions. File position is the sequence, so equal or missing timestamps
+/// never reorder the history. A value is only "in force" when its decision was
+/// signed; anything newer and unsigned is an opinion, kept apart.
+pub fn parameter_index(blocks: &[Decision]) -> ParameterIndex {
+    use std::collections::BTreeMap;
+
+    let mut by_name: BTreeMap<String, Vec<ParameterValue>> = BTreeMap::new();
+
+    for (order, block) in blocks.iter().enumerate() {
+        if block.values.is_empty() {
+            continue;
+        }
+        let names: Vec<String> = block.values.iter().map(|pair| pair.name.clone()).collect();
+        let status = block.status.clone();
+        let settled = is_decided(&status);
+        for pair in &block.values {
+            let changed_with = names
+                .iter()
+                .filter(|name| **name != pair.name)
+                .cloned()
+                .collect();
+            by_name
+                .entry(pair.name.clone())
+                .or_default()
+                .push(ParameterValue {
+                    value: pair.value.clone(),
+                    timestamp: block.timestamp.clone(),
+                    order,
+                    status: status.clone(),
+                    settled,
+                    decision_id: block.id.clone().unwrap_or_default(),
+                    what: block.what.clone(),
+                    why: block.why.clone(),
+                    details: block.details.clone(),
+                    changed_with,
+                });
+        }
+    }
+
+    let mut parameters: Vec<ParameterEntry> = by_name
+        .into_iter()
+        .map(|(name, mut values)| {
+            values.reverse(); // newest first
+            let current = values.iter().find(|entry| entry.settled).cloned();
+            let pending = match &current {
+                Some(current) => values
+                    .iter()
+                    .filter(|entry| !entry.settled && entry.order > current.order)
+                    .cloned()
+                    .collect(),
+                None => Vec::new(),
+            };
+            let category = name
+                .split('.')
+                .next()
+                .unwrap_or(name.as_str())
+                .to_string();
+            ParameterEntry {
+                name,
+                category,
+                values,
+                current,
+                pending,
+            }
+        })
+        .collect();
+
+    // Category first, then the parameter decided most recently.
+    parameters.sort_by(|left, right| {
+        left.category
+            .cmp(&right.category)
+            .then_with(|| {
+                let left_order = left.values.first().map(|entry| entry.order).unwrap_or(0);
+                let right_order = right.values.first().map(|entry| entry.order).unwrap_or(0);
+                right_order.cmp(&left_order)
+            })
+            .then_with(|| left.name.cmp(&right.name))
+    });
+
+    let order = blocks
+        .iter()
+        .map(|block| OrderPoint {
+            timestamp: block.timestamp.clone(),
+            what: block.what.clone().or_else(|| block.action.clone()),
+            status: block.status.clone(),
+        })
+        .collect();
+
+    ParameterIndex { parameters, order }
+}
+
+/// The value a parameter held at a point in the log: the last settled entry at
+/// or before `order`.
+pub fn value_at(entry: &ParameterEntry, order: usize) -> Option<&ParameterValue> {
+    entry
+        .values
+        .iter()
+        .filter(|value| value.settled && value.order <= order)
+        .max_by_key(|value| value.order)
 }
 
 /// Collapses the parsed blocks to the latest per id and verifies each one.
@@ -672,6 +898,7 @@ fn verify_with_key(key: &[u8], decision: &Decision) -> bool {
         decision.what.as_deref().unwrap_or(""),
         decision.why.as_deref().unwrap_or(""),
         decision.details.as_deref().unwrap_or(""),
+        &render_values(&decision.values),
         &decision.status,
         signed_by,
         signed_at,
@@ -742,6 +969,7 @@ pub fn sign_unlogged_with(
     let what = what.trim().to_string();
     let why = why.trim().to_string();
     let details = String::new();
+    let values: Vec<ValuePair> = Vec::new();
     if action.is_empty() && what.is_empty() {
         return Err(AppError::new(
             "emptyAction",
@@ -762,6 +990,7 @@ pub fn sign_unlogged_with(
         &what,
         &why,
         &details,
+        &render_values(&values),
         &status,
         &signed_by,
         &signed_at,
@@ -770,8 +999,9 @@ pub fn sign_unlogged_with(
 
     let heading = format!("## {} {signed_at} [{status}]", kind_heading(&kind));
     let block = format!(
-        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}{}",
-        sections(&what, &why, &details)
+        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}{}{}",
+        sections(&what, &why, &details),
+        values_section(&values),
     );
 
     Ok(Decision {
@@ -785,6 +1015,7 @@ pub fn sign_unlogged_with(
         what: (!what.is_empty()).then_some(what),
         why: (!why.is_empty()).then_some(why),
         details: None,
+        values: Vec::new(),
         signature: Some(signature),
         signed_by: Some(signed_by),
         signed_at: Some(signed_at),
@@ -821,7 +1052,7 @@ pub fn propose_with(
     propose_with_details(chapter, kind, action, parameters, what, why, "")
 }
 
-/// Like [`propose_with`], but records the optional Details section too.
+/// Like [`propose_with`], but records the optional Details and Values too.
 pub fn propose_with_details(
     chapter: &Path,
     kind: &str,
@@ -831,12 +1062,27 @@ pub fn propose_with_details(
     why: &str,
     details: &str,
 ) -> AppResult<Decision> {
+    propose_full(chapter, kind, action, parameters, what, why, details, &[])
+}
+
+/// Proposes a decision that also chooses values for quantities.
+pub fn propose_full(
+    chapter: &Path,
+    kind: &str,
+    action: &str,
+    parameters: &str,
+    what: &str,
+    why: &str,
+    details: &str,
+    values: &[ValuePair],
+) -> AppResult<Decision> {
     let kind = normalize_kind(kind)?;
     let action = one_line(action);
     let parameters = one_line(parameters);
     let what = what.trim().to_string();
     let why = why.trim().to_string();
     let details = details.trim().to_string();
+    let values = normalise_values(values);
     if action.is_empty() && what.is_empty() {
         return Err(AppError::new(
             "emptyAction",
@@ -849,8 +1095,9 @@ pub fn propose_with_details(
     let status = "PROPOSED".to_string();
     let heading = format!("## {} {timestamp} [{status}]", kind_heading(&kind));
     let block = format!(
-        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}{}",
-        sections(&what, &why, &details)
+        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}{}{}",
+        sections(&what, &why, &details),
+        values_section(&values),
     );
 
     append(chapter, &block)?;
@@ -866,6 +1113,7 @@ pub fn propose_with_details(
         what: (!what.is_empty()).then_some(what),
         why: (!why.is_empty()).then_some(why),
         details: (!details.is_empty()).then_some(details),
+        values: values.clone(),
         signature: None,
         signed_by: None,
         signed_at: None,
@@ -904,6 +1152,7 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
     let what = current.what.clone().unwrap_or_default();
     let why = current.why.clone().unwrap_or_default();
     let details = current.details.clone().unwrap_or_default();
+    let values = current.values.clone();
     let kind = current.kind.clone();
     let signed_by = signing::current_user();
     let signed_at = signing::now_iso8601();
@@ -916,6 +1165,7 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
         &what,
         &why,
         &details,
+        &render_values(&values),
         &status,
         &signed_by,
         &signed_at,
@@ -941,6 +1191,7 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
         what: (!what.is_empty()).then_some(what),
         why: (!why.is_empty()).then_some(why),
         details: (!details.is_empty()).then_some(details),
+        values: values.clone(),
         signature: Some(signature),
         signed_by: Some(signed_by),
         signed_at: Some(signed_at),
@@ -1079,6 +1330,20 @@ pub fn edit_decision_with_details(
     why: &str,
     details: &str,
 ) -> AppResult<Decision> {
+    edit_decision_full(chapter, id, action, parameters, what, why, details, &[])
+}
+
+/// Rewrites a decision, including the values it chooses.
+pub fn edit_decision_full(
+    chapter: &Path,
+    id: &str,
+    action: &str,
+    parameters: &str,
+    what: &str,
+    why: &str,
+    details: &str,
+    values: &[ValuePair],
+) -> AppResult<Decision> {
     let action = one_line(action);
     if action.is_empty() {
         return Err(AppError::new("emptyAction", "a decision needs an action"));
@@ -1087,6 +1352,7 @@ pub fn edit_decision_with_details(
     let what = what.trim().to_string();
     let why = why.trim().to_string();
     let details = details.trim().to_string();
+    let values = normalise_values(values);
 
     if !chapter.is_dir() {
         return Err(AppError::new(
@@ -1151,8 +1417,9 @@ pub fn edit_decision_with_details(
     let status = "PROPOSED".to_string();
     let heading = format!("## {} {timestamp} [{status}]", kind_heading(&kind));
     let block = format!(
-        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}{}",
-        sections(&what, &why, &details)
+        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}{}{}",
+        sections(&what, &why, &details),
+        values_section(&values),
     );
 
     let mut after = remove_blocks(log, &matching);
@@ -1192,6 +1459,7 @@ pub fn edit_decision_with_details(
         what: (!what.is_empty()).then_some(what),
         why: (!why.is_empty()).then_some(why),
         details: (!details.is_empty()).then_some(details),
+        values: values.clone(),
         signature: None,
         signed_by: None,
         signed_at: None,
@@ -1524,6 +1792,155 @@ mod tests {
         assert_eq!(
             listed[0].action.as_deref(),
             Some("Rerun the mesh at Re_tau = 395")
+        );
+    }
+
+    #[test]
+    fn values_are_parsed_rendered_and_signed() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        fs::write(chapter.join(DECISIONS_FILE), "# Workbench\n").unwrap();
+
+        let proposal = propose_full(
+            &chapter,
+            "decision",
+            "Set the mesh",
+            "{}",
+            "Set the mesh",
+            "the gate needs a finer dx",
+            "",
+            &[
+                ValuePair {
+                    name: "mesh.dx".to_string(),
+                    value: "1.6 mm".to_string(),
+                },
+                ValuePair {
+                    name: "mesh.y_plus".to_string(),
+                    value: "0.6".to_string(),
+                },
+            ],
+        )
+        .unwrap();
+        let id = proposal.id.clone().unwrap();
+        assert_eq!(proposal.values.len(), 2);
+        assert!(proposal.raw.contains("### Values"));
+        assert!(proposal.raw.contains("- mesh.dx = 1.6 mm"));
+
+        let signed = transition(&chapter, &id, "SIGNED").unwrap();
+        assert!(signed.verified, "a decision with values must verify");
+        assert_eq!(signed.values, proposal.values);
+
+        // Removing a signed value must break the signature.
+        let path = chapter.join(DECISIONS_FILE);
+        let text = fs::read_to_string(&path).unwrap();
+        let stripped = text.replace("\n- mesh.y_plus = 0.6", "");
+        assert_ne!(text, stripped);
+        fs::write(&path, stripped).unwrap();
+        assert!(!list_decisions(&chapter).unwrap()[0].verified);
+    }
+
+    #[test]
+    fn the_index_answers_the_current_value_pending_opinions_and_history() {
+        let log = "\
+## Decision 2026-12-01T10:00:00Z [SIGNED]
+- kind: decision
+- id: a
+- action: coarse
+
+### Values
+- mesh.dx = 3.2 mm
+- mesh.y_plus = 0.9
+
+## Decision 2026-12-02T10:00:00Z [PROPOSED]
+- kind: decision
+- id: b
+- action: finer
+
+### Values
+- mesh.dx = 1.6 mm
+
+## Decision 2026-12-03T10:00:00Z [SIGNED]
+- kind: decision
+- id: c
+- action: finer still
+
+### Values
+- mesh.dx = 1.0 mm
+
+## Decision 2026-12-04T10:00:00Z [PROPOSED]
+- kind: decision
+- id: d
+- action: another opinion
+
+### Values
+- mesh.dx = 0.8 mm
+";
+        let blocks = parse_decisions(log);
+        let index = parameter_index(&blocks);
+        assert_eq!(index.parameters.len(), 2, "one entry per parameter");
+        assert_eq!(index.order.len(), 4);
+
+        let dx = index
+            .parameters
+            .iter()
+            .find(|entry| entry.name == "mesh.dx")
+            .expect("mesh.dx is missing");
+        assert_eq!(dx.category, "mesh");
+        assert_eq!(dx.values.len(), 4, "every decision is in the history");
+        assert_eq!(
+            dx.current.as_ref().map(|value| value.value.as_str()),
+            Some("1.0 mm"),
+            "the current value is the latest signed one"
+        );
+        assert_eq!(
+            dx.pending.len(),
+            1,
+            "only the unsigned opinion after the current value is pending"
+        );
+        assert_eq!(dx.pending[0].value, "0.8 mm");
+        assert_eq!(
+            dx.values[0].changed_with,
+            Vec::<String>::new(),
+            "a single-value decision links nothing"
+        );
+        assert_eq!(
+            dx.values[1].changed_with,
+            Vec::<String>::new(),
+            "an unsigned opinion links nothing either"
+        );
+        assert_eq!(
+            dx.values[3].changed_with,
+            vec!["mesh.y_plus".to_string()],
+            "the values one decision set together are linked"
+        );
+
+        // As of a point in the log.
+        assert_eq!(
+            value_at(dx, 1).map(|value| value.value.as_str()),
+            Some("3.2 mm"),
+            "before the finer decision the coarse value was in force"
+        );
+        assert_eq!(
+            value_at(dx, 2).map(|value| value.value.as_str()),
+            Some("1.0 mm"),
+            "the second signed decision is in force from its position"
+        );
+        assert_eq!(
+            value_at(dx, 3).map(|value| value.value.as_str()),
+            Some("1.0 mm"),
+            "a pending opinion does not change the value in force"
+        );
+
+        let y_plus = index
+            .parameters
+            .iter()
+            .find(|entry| entry.name == "mesh.y_plus")
+            .expect("mesh.y_plus is missing");
+        assert_eq!(
+            y_plus.values[0].changed_with,
+            vec!["mesh.dx".to_string()],
+            "the link is visible from the other side too"
         );
     }
 

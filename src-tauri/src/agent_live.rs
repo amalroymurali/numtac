@@ -1367,6 +1367,7 @@ mod tests {
             what: None,
             why: None,
             details: None,
+            values: Vec::new(),
             signature: None,
             signed_by: None,
             signed_at: None,

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
-  import { agentChat, agentRunView, cancelAgentRun, decide, deleteEntry, editDecision, jobSetHost, jobStatus, listDecisions, listExecutions, proposeEntry, runDecision, startAgentQueue, submitJob, type AgentRunView, type ChapterEntry, type Decision, type ExecutionEntry } from '../api'
+  import { agentChat, agentRunView, cancelAgentRun, decide, deleteEntry, editDecision, jobSetHost, jobStatus, listDecisions, listExecutions, proposeEntry, runDecision, startAgentQueue, submitJob, type AgentRunView, type ChapterEntry, type Decision, type ExecutionEntry, type ValuePair } from '../api'
   import { activity } from '../activity.svelte'
   import { scratchDraft } from '../scratchDraft.svelte'
   import { study } from '../study.svelte'
@@ -9,7 +9,7 @@
   import { promote } from '../promote.svelte'
   import AgentConsole from './AgentConsole.svelte'
   import DecisionComposer from './DecisionComposer.svelte'
-  import DecisionGraph from './DecisionGraph.svelte'
+  import ParameterLedger from './ParameterLedger.svelte'
   import AgentPanel from './AgentPanel.svelte'
   import ExecutionList from './ExecutionList.svelte'
   import QmdPreview from './QmdPreview.svelte'
@@ -38,6 +38,7 @@
   let composerWhat = $state('')
   let composerWhy = $state('')
   let composerDetails = $state('')
+  let composerValues = $state<ValuePair[]>([])
   let composerAction = $state('')
   let composerParameters = $state('{}')
   let composerSigned = $state(false)
@@ -62,7 +63,7 @@
   let logOpen = $state(false)
   let buildOpen = $state(false)
   // The graph mounts only while it is shown, so it refetches on every switch.
-  let viewMode = $state<'table' | 'graph'>('table')
+  let viewMode = $state<'table' | 'ledger'>('table')
 
   let agentRunning = $derived(agentRun?.status === 'running')
   let locked = $derived(
@@ -260,6 +261,7 @@
     composerWhat = item.what ?? item.action ?? ''
     composerWhy = item.why ?? ''
     composerDetails = item.details ?? ''
+    composerValues = item.values.map((pair) => ({ ...pair }))
     composerAction = item.action ?? ''
     composerParameters = item.parameters ?? '{}'
     composerSigned = item.signature !== null || item.status === 'SIGNED'
@@ -279,6 +281,7 @@
     composerWhat = ''
     composerWhy = ''
     composerDetails = ''
+    composerValues = []
     composerAction = ''
     composerParameters = '{}'
     composerSigned = false
@@ -297,6 +300,7 @@
     what: string,
     why: string,
     details: string,
+    values: ValuePair[],
     action: string,
     parameters: string,
   ): Promise<void> {
@@ -308,7 +312,7 @@
     notice = null
     composing = true
     try {
-      await editDecision(target.path, id, action, parameters, what, why, details)
+      await editDecision(target.path, id, action, parameters, what, why, details, values)
       if (chapter.path !== target.path) return
       cancelEdit()
       await reloadLog()
@@ -446,6 +450,7 @@
       composerWhat = draft
       composerWhy = ''
       composerDetails = ''
+      composerValues = []
       composerAction = ''
       composerParameters = '{}'
       composerSigned = false
@@ -727,6 +732,7 @@
     what: string,
     why: string,
     details: string,
+    values: ValuePair[],
     action: string,
     parameters: string,
   ): Promise<void> {
@@ -744,6 +750,7 @@
         action,
         parameters,
         details,
+        values,
       )
       composerOpen = false
       selectedId = decision.id
@@ -787,11 +794,11 @@
         >Table</button>
         <button
           type="button"
-          data-mode="graph"
-          class:active={viewMode === 'graph'}
-          title="Every block of the log, one lane per decision"
-          onclick={() => (viewMode = 'graph')}
-        >Graph</button>
+          data-mode="ledger"
+          class:active={viewMode === 'ledger'}
+          title="Every parameter, its current value and its history"
+          onclick={() => (viewMode = 'ledger')}
+        >Ledger</button>
       </span>
       <button
         type="button"
@@ -841,8 +848,8 @@
       <p class="empty">
         Nothing proposed yet. Write a surprise or a decision below, add it, then sign it.
       </p>
-    {:else if viewMode === 'graph'}
-      <DecisionGraph chapterPath={chapter.path} onopen={(id) => (viewingId = id)} />
+    {:else if viewMode === 'ledger'}
+      <ParameterLedger chapterPath={chapter.path} onopen={(id) => (viewingId = id)} />
     {:else}
       <div class="tables">
         {#each groups as group (group.key)}
@@ -1149,15 +1156,16 @@
   initialWhat={composerWhat}
   initialWhy={composerWhy}
   initialDetails={composerDetails}
+  initialValues={composerValues}
   initialAction={composerAction}
   initialParameters={composerParameters}
   busy={composing}
   error={composeError}
   heading={editingId ? 'Edit decision' : 'Propose an entry'}
   submitLabel={editingId ? 'Save' : 'Add proposal'}
-  onadd={(kind, what, why, details, action, parameters) => {
-    if (editingId) void saveEdit(editingId, what, why, details, action, parameters)
-    else void add(kind, what, why, details, action, parameters)
+  onadd={(kind, what, why, details, values, action, parameters) => {
+    if (editingId) void saveEdit(editingId, what, why, details, values, action, parameters)
+    else void add(kind, what, why, details, values, action, parameters)
   }}
 />
 

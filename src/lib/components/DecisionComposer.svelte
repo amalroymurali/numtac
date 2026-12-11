@@ -1,5 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
+  import type { ValuePair } from '../api'
   import QmdEditor from './QmdEditor.svelte'
 
   type Kind = 'decision' | 'surprise'
@@ -10,6 +11,7 @@
     initialWhat = '',
     initialWhy = '',
     initialDetails = '',
+    initialValues = [],
     initialAction = '',
     initialParameters = '{}',
     busy = false,
@@ -23,6 +25,7 @@
     initialWhat: string
     initialWhy: string
     initialDetails: string
+    initialValues: ValuePair[]
     initialAction: string
     initialParameters: string
     busy: boolean
@@ -34,6 +37,7 @@
       what: string,
       why: string,
       details: string,
+      values: ValuePair[],
       action: string,
       parameters: string,
     ) => void
@@ -43,6 +47,7 @@
   let what = $state('')
   let why = $state('')
   let details = $state('')
+  let values = $state<ValuePair[]>([])
   let action = $state('')
   let parameters = $state('{}')
   let showAdvanced = $state(false)
@@ -64,6 +69,7 @@
       what = initialWhat
       why = initialWhy
       details = initialDetails
+      values = initialValues.length > 0 ? initialValues.map((pair) => ({ ...pair })) : []
       action = initialAction || initialWhat
       parameters = initialParameters || '{}'
       showAdvanced = initialAction.trim().length > 0
@@ -73,6 +79,18 @@
   })
 
   let canAdd = $derived(what.trim().length > 0 && !busy)
+
+  function addValue(): void {
+    values = [...values, { name: '', value: '' }]
+  }
+
+  function removeValue(index: number): void {
+    values = values.filter((_, at) => at !== index)
+  }
+
+  function setValue(index: number, key: 'name' | 'value', text: string): void {
+    values = values.map((row, at) => (at === index ? { ...row, [key]: text } : row))
+  }
 
   function close(): void {
     if (busy) return
@@ -87,6 +105,9 @@
       trimmed,
       why.trim(),
       details.trim(),
+      values
+        .map((pair) => ({ name: pair.name.trim(), value: pair.value.trim() }))
+        .filter((pair) => pair.name && pair.value),
       (action.trim() || trimmed).trim(),
       (parameters.trim() || '{}').trim(),
     )
@@ -166,6 +187,44 @@
             />
           </div>
         </label>
+
+        <div class="values">
+          <div class="values-head">
+            <span>Values <em>optional — the parameters this decision sets</em></span>
+            <button type="button" class="ghost small" onclick={addValue}>+ Add parameter</button>
+          </div>
+          {#each values as row, index (index)}
+            <div class="value-row">
+              <input
+                type="text"
+                placeholder="mesh.dx"
+                spellcheck="false"
+                value={row.name}
+                oninput={(event) => setValue(index, 'name', event.currentTarget.value)}
+              />
+              <span class="eq">=</span>
+              <input
+                type="text"
+                placeholder="1.6 mm"
+                spellcheck="false"
+                value={row.value}
+                oninput={(event) => setValue(index, 'value', event.currentTarget.value)}
+              />
+              <button
+                type="button"
+                class="ghost small"
+                title="Remove this parameter"
+                onclick={() => removeValue(index)}
+              >×</button>
+            </div>
+          {/each}
+          {#if values.length === 0}
+            <p class="hint">
+              One row per quantity: the name is dotted (<code>mesh.dx</code>) and the
+              part before the dot is its category.
+            </p>
+          {/if}
+        </div>
 
         <button
           type="button"

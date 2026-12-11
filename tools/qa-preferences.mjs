@@ -92,8 +92,13 @@ await waitFor(
 // The interface size scales the whole app, not the document text.
 const rootFont = `parseFloat(getComputedStyle(document.documentElement).fontSize)`
 const tableFont = `parseFloat(getComputedStyle(document.querySelector('.tab-strip') ?? document.body).fontSize)`
-const rootBefore = await evaluate(rootFont)
-assert.equal(rootBefore, 16, 'the default root font size is not 16px')
+// A previous run may have left a scale in localStorage; start from 100 %.
+await evaluate(`(() => {
+  const input = ${row('Size')}.querySelector('input[type="range"]')
+  input.value = '1'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+})()`)
+await waitFor(`${rootFont} === 16`, 3_000, 'the 100 % interface size')
 await evaluate(`(() => {
   const input = ${row('Size')}.querySelector('input[type="range"]')
   input.value = '1.2'

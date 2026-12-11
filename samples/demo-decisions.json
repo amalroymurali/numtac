@@ -15,7 +15,13 @@
     "verified": false,
     "historyCount": 1,
     "what": "Run the Re_tau = 180 baseline on the M2 mesh",
-    "why": "The M2 mesh is the cheapest one that resolves the buffer layer at Re_tau = 180."
+    "why": "The M2 mesh is the cheapest one that resolves the buffer layer at Re_tau = 180.",
+    "values": [
+      {
+        "name": "mesh.dx",
+        "value": "3.2 mm"
+      }
+    ]
   },
   {
     "kind": "decision",
@@ -23,17 +29,27 @@
     "heading": "## Decision 2026-12-04T09:54:21Z [SIGNED]",
     "timestamp": "2026-12-04T09:54:21Z",
     "status": "SIGNED",
-    "action": "Increase the domain length to 8π and rerun",
+    "action": "Increase the domain length to 8\u03c0 and rerun",
     "parameters": "{\"length\": \"8pi\"}",
     "signature": "d8a8c48eb1e8d0700f7e910321a0db5ae86c9bc66082be1604e3150787980b7f",
     "signedBy": "roymurali",
     "signedAt": "2026-12-04T09:54:21Z",
     "line": 32,
-    "raw": "## Decision 2026-12-04T09:54:21Z [SIGNED]\n- id: c2b8e510\n- action: Increase the domain length to 8π and rerun\n- parameters: {\"length\": \"8pi\"}\n- signature: d8a8c48eb1e8d0700f7e910321a0db5ae86c9bc66082be1604e3150787980b7f\n- signed-by: roymurali\n- signed-at: 2026-12-04T09:54:21Z",
+    "raw": "## Decision 2026-12-04T09:54:21Z [SIGNED]\n- id: c2b8e510\n- action: Increase the domain length to 8\u03c0 and rerun\n- parameters: {\"length\": \"8pi\"}\n- signature: d8a8c48eb1e8d0700f7e910321a0db5ae86c9bc66082be1604e3150787980b7f\n- signed-by: roymurali\n- signed-at: 2026-12-04T09:54:21Z",
     "verified": false,
     "historyCount": 2,
-    "what": "Increase the domain length to 8π and rerun",
-    "why": "The 6 pi domain still pinched the recirculation, so the comparison with Moser was not like for like."
+    "what": "Increase the domain length to 8\u03c0 and rerun",
+    "why": "The 6 pi domain still pinched the recirculation, so the comparison with Moser was not like for like.",
+    "values": [
+      {
+        "name": "domain.length",
+        "value": "8\u03c0"
+      },
+      {
+        "name": "mesh.dx",
+        "value": "1.6 mm"
+      }
+    ]
   },
   {
     "kind": "decision",
@@ -51,7 +67,13 @@
     "verified": false,
     "historyCount": 6,
     "what": "test",
-    "why": null
+    "why": null,
+    "values": [
+      {
+        "name": "mesh.dx",
+        "value": "1.0 mm"
+      }
+    ]
   },
   {
     "kind": "surprise",
@@ -69,6 +91,12 @@
     "verified": false,
     "historyCount": 1,
     "what": "The inlet profile was flipped in the first Re_tau = 395 attempt",
-    "why": null
+    "why": null,
+    "values": [
+      {
+        "name": "inlet.profile",
+        "value": "flipped"
+      }
+    ]
   }
 ]
