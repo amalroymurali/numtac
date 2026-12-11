@@ -39,6 +39,11 @@ export interface DocEntry {
   revision: number
   /** Bumped after a successful save; the Present panel watches it to rebuild. */
   saveEpoch: number
+  /**
+   * Unsaved text that was set aside when an external write replaced the
+   * buffer. `null` when there is nothing to restore.
+   */
+  recovery: string | null
   error: string | null
   notice: string | null
   /** Last provenance report, when the stage is `results`. */
@@ -86,6 +91,7 @@ class DocsStore {
       saving: false,
       revision: (existing?.revision ?? 0) + (options.force ? 1 : 0),
       saveEpoch: existing?.saveEpoch ?? 0,
+      recovery: null,
       error: null,
       notice: null,
       provenance: existing?.provenance ?? null,
@@ -192,31 +198,73 @@ class DocsStore {
   }
 
   /**
-   * Re-reads a clean stage file when its on-disk fingerprint changed. Used
-   * after a build run, which may append a progress snippet to the ScratchPad:
-   * an unsaved buffer is never clobbered.
+   * Re-reads a stage file and folds the result into the cache. Used after a
+   * build run, which may append a progress snippet to the ScratchPad.
    */
   async refresh(chapter: ChapterRef, stage: Stage): Promise<void> {
     if (!isTextStage(stage)) return
-    const key = DocsStore.key(chapter.id, stage)
-    const entry = this.entries[key]
-    if (!entry || entry.status !== 'ready' || entry.dirty) return
+    const entry = this.peek(chapter.id, stage)
+    if (!entry || entry.status !== 'ready') return
     try {
-      const file = await readStageFile(chapter.path, stage)
-      if (file.fingerprint === entry.file?.fingerprint) return
-      const current = this.entries[key]
-      if (!current || current.dirty) return
-      this.entries[key] = {
-        ...current,
-        file,
-        buffer: file.text,
-        dirty: false,
-        revision: current.revision + 1,
-        error: null,
-      }
+      this.observe(chapter.id, stage, await readStageFile(chapter.path, stage))
     } catch {
       // Best effort; an explicit Reload reports the real error.
     }
+  }
+
+  /**
+   * Folds one observation of the on-disk file into the cache. The watcher calls
+   * this every tick, so the editor follows writes made outside the app — the
+   * agent's own edits included.
+   *
+   * The file always wins: that is the live update, and it is what lets an agent
+   * write straight into the open buffer. Unsaved text is never thrown away
+   * silently — it is kept in `recovery`, and the editor offers Restore.
+   */
+  observe(chapterId: string, stage: Stage, file: StageFile): void {
+    if (!isTextStage(stage)) return
+    const key = DocsStore.key(chapterId, stage)
+    const entry = this.entries[key]
+    if (!entry || entry.status !== 'ready' || !entry.file || entry.saving) return
+    if (file.fingerprint === entry.file.fingerprint) return
+
+    const setAside =
+      entry.dirty && entry.buffer !== file.text ? entry.buffer : entry.recovery
+
+    this.entries[key] = {
+      ...entry,
+      file,
+      buffer: file.text,
+      dirty: false,
+      recovery: setAside,
+      revision: entry.revision + 1,
+      error: null,
+      notice: null,
+    }
+  }
+
+  /** Puts the set-aside unsaved text back into the buffer. */
+  restoreRecovery(chapterId: string, stage: Stage): void {
+    const key = DocsStore.key(chapterId, stage)
+    const entry = this.entries[key]
+    if (!entry?.recovery) return
+    this.entries[key] = {
+      ...entry,
+      buffer: entry.recovery,
+      dirty: entry.recovery !== (entry.file?.text ?? ''),
+      recovery: null,
+      revision: entry.revision + 1,
+      error: null,
+      notice: null,
+    }
+  }
+
+  /** Drops the set-aside text; the file version stays. */
+  dismissRecovery(chapterId: string, stage: Stage): void {
+    const key = DocsStore.key(chapterId, stage)
+    const entry = this.entries[key]
+    if (!entry?.recovery) return
+    this.entries[key] = { ...entry, recovery: null }
   }
 
   /** Re-runs provenance validation for `results` and stores the report. */

@@ -115,8 +115,9 @@ assert.equal(
   'Make decision should switch to the Decisions panel',
 )
 const composer = await evaluate(`(() => {
-  const textarea = document.querySelector('.composer-body textarea')
-  return textarea ? textarea.value : null
+  const dialog = document.querySelector('[aria-label="New decision"]')
+  const input = dialog?.querySelector('.fields label input')
+  return input ? input.value : null
 })()`)
 assert.ok(composer, 'the Decisions composer is empty')
 assert.ok(

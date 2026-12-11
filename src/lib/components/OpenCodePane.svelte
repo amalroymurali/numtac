@@ -3,12 +3,10 @@
   import {
     opencodeChatUrl,
     opencodeLastReply,
-    readStageFile,
     type ChapterEntry,
     type OpenCodeReply,
   } from '../api'
   import { activeEditor } from '../activeEditor.svelte'
-  import { docs } from '../docs.svelte'
   import { describeError } from '../errors'
   import { promote } from '../promote.svelte'
   import { study } from '../study.svelte'
@@ -31,10 +29,6 @@
   let notice = $state<string | null>(null)
   let loadSeq = 0
 
-  let diskChanged = $state(false)
-  let changedFingerprint = $state<string | null>(null)
-  let ignoredFingerprint = $state<string | null>(null)
-
   let chatTitle = $derived(
     `Studio · ${study.index?.name ?? 'study'} · ${chapter.id}`,
   )
@@ -51,57 +45,6 @@
     untrack(() => {
       void loadChat(target, false)
     })
-  })
-
-  $effect(() => {
-    // A conflict belongs to the stage that showed it.
-    stage
-    diskChanged = false
-    changedFingerprint = null
-    ignoredFingerprint = null
-  })
-
-  $effect(() => {
-    const target = chapter
-    const activeStage = stage
-    let stopped = false
-
-    const check = async () => {
-      const entry = docs.peek(target.id, activeStage)
-      if (!entry || entry.status !== 'ready' || !entry.file) return
-      try {
-        const file = await readStageFile(target.path, activeStage)
-        if (stopped) return
-        const current = docs.peek(target.id, activeStage)
-        if (!current || current.status !== 'ready' || !current.file) return
-        if (file.fingerprint === current.file.fingerprint) {
-          diskChanged = false
-          ignoredFingerprint = null
-          return
-        }
-        if (ignoredFingerprint === file.fingerprint) return
-        if (!current.dirty) {
-          await docs.load(target, activeStage, { force: true })
-          if (!stopped) {
-            notice = `${activeStage}.qmd reloaded after an external edit.`
-          }
-        } else {
-          changedFingerprint = file.fingerprint
-          diskChanged = true
-        }
-      } catch {
-        // The watcher is best-effort; the editor's own reload still works.
-      }
-    }
-
-    // Seed immediately: a change made right after the pane mounts must be
-    // compared against the file as it was then, not as it is 1.5 s later.
-    void check()
-    const timer = setInterval(check, 1500)
-    return () => {
-      stopped = true
-      clearInterval(timer)
-    }
   })
 
   onMount(() => {
@@ -189,22 +132,6 @@
     if (!reply) return
     promote.proposeDecision(condense(reply.text))
     study.setStage('decisions')
-  }
-
-  async function reloadFromDisk(): Promise<void> {
-    try {
-      await docs.load(chapter, stage, { force: true })
-      diskChanged = false
-      ignoredFingerprint = null
-      notice = `${stage}.qmd reloaded from disk.`
-    } catch (cause) {
-      error = describeError(cause)
-    }
-  }
-
-  function keepMine(): void {
-    ignoredFingerprint = changedFingerprint
-    diskChanged = false
   }
 
   function onMessage(event: MessageEvent): void {
@@ -310,15 +237,6 @@
 
   {#if notice}
     <div class="banner ok" role="status">{notice}</div>
-  {/if}
-  {#if diskChanged}
-    <div class="banner warn" role="status">
-      <span>{stage}.qmd changed on disk while you have unsaved edits.</span>
-      <span class="banner-actions">
-        <button type="button" class="ghost small" onclick={reloadFromDisk}>Reload</button>
-        <button type="button" class="ghost small" onclick={keepMine}>Keep mine</button>
-      </span>
-    </div>
   {/if}
   {#if shownError}
     <div class="banner error" role="alert">
@@ -478,20 +396,9 @@
     background: color-mix(in srgb, var(--ok) 12%, var(--panel));
   }
 
-  .banner.warn {
-    background: color-mix(in srgb, var(--warn) 14%, var(--panel));
-    border-bottom-color: color-mix(in srgb, var(--warn) 40%, var(--border));
-  }
-
   .banner.error {
     background: color-mix(in srgb, var(--danger) 12%, var(--panel));
     border-bottom-color: color-mix(in srgb, var(--danger) 35%, var(--border));
-  }
-
-  .banner-actions {
-    display: flex;
-    gap: 0.25rem;
-    flex: none;
   }
 
   .frame-wrap {

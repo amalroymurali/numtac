@@ -177,6 +177,16 @@
     void docs.reload(chapter.id, stage)
   }
 
+  /** Put back the unsaved text an external write replaced. */
+  function restoreRecovery(): void {
+    docs.restoreRecovery(chapter.id, stage)
+  }
+
+  /** Drop the set-aside text; the file version stays in the editor. */
+  function dismissRecovery(): void {
+    docs.dismissRecovery(chapter.id, stage)
+  }
+
   function onEdit(text: string): void {
     docs.setText(chapter.id, stage, text)
   }
@@ -702,6 +712,17 @@
 {/snippet}
 
 <div class="instruct">
+  {#if entry?.recovery}
+    <div class="banner warn external" role="status">
+      <span>
+        The agent wrote to {stage}.qmd — the editor now shows that version. Your
+        unsaved text was set aside.
+      </span>
+      <span class="spacer"></span>
+      <button type="button" onclick={restoreRecovery}>Restore my text</button>
+      <button type="button" onclick={dismissRecovery}>Dismiss</button>
+    </div>
+  {/if}
   <div class="docbar">
     <span class="file">{stage}.qmd</span>
     <span class="mode" title="Markdown is styled in place; the cursor reveals its source">live markdown</span>
@@ -1519,6 +1540,29 @@
   .banner.ok {
     color: var(--ok);
     background: color-mix(in srgb, var(--ok) 10%, var(--panel));
+  }
+
+  .banner.warn {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--warn);
+    background: color-mix(in srgb, var(--warn) 12%, var(--panel));
+  }
+
+  .banner.warn button {
+    font: inherit;
+    font-size: 0.72rem;
+    color: var(--text);
+    background: var(--panel-alt);
+    border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border-strong));
+    border-radius: 4px;
+    padding: 0.12rem 0.45rem;
+    cursor: pointer;
+  }
+
+  .banner.warn button:hover {
+    border-color: var(--warn);
   }
 
   .doc-error {

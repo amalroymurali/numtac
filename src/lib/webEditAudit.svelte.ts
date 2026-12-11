@@ -9,11 +9,15 @@ import { describeError } from './errors'
 import { AUDITED_STAGES } from './stages'
 import { study } from './study.svelte'
 
-const INTERVAL_MS = 1500
+const INTERVAL_MS = 700
 
 /**
- * Watches the five writable prose files of the open chapter and appends one
- * unsigned `[web edit]` block per external change.
+ * Watches the five writable prose files of the open chapter: it keeps the open
+ * editor in step with the disk, and appends one unsigned `[web edit]` block per
+ * external change.
+ *
+ * The live update runs whether or not OpenCode is reachable; only the audit
+ * needs a session.
  *
  * It lives at the shell level, not in the OpenCode pane: the pane is absent on
  * Decisions and Dashboard, which is exactly when a running agent writes.
@@ -71,8 +75,10 @@ class WebEditAuditStore {
     const path = this.path
     if (this.stopped || !chapterId || !path) return
 
+    // The session is only needed to audit. The live update below must keep
+    // running without OpenCode, so a missing session is not an early return.
     if (!this.session) this.session = await this.resolveSession()
-    if (!this.session || this.stopped) return
+    if (this.stopped) return
 
     for (const stage of AUDITED_STAGES) {
       const key = `${chapterId}::${stage}`
@@ -80,6 +86,16 @@ class WebEditAuditStore {
       try {
         const file = await readStageFile(path, stage)
         if (this.stopped) return
+
+        // Read the cache before folding the new file in, or every change
+        // would look like the app's own save.
+        const known = docs.peek(chapterId, stage)
+        const appSaved =
+          Boolean(known?.saving) || known?.file?.fingerprint === file.fingerprint
+
+        // This is what makes the editor live: a clean buffer follows the file
+        // on every tick, a dirty one gets an explicit Reload / Keep choice.
+        docs.observe(chapterId, stage, file)
 
         const previous = this.seen.get(key)
         if (!previous) {
@@ -89,14 +105,10 @@ class WebEditAuditStore {
         }
         if (previous.fingerprint === file.fingerprint) continue
 
-        const known = docs.peek(chapterId, stage)
-        const appSaved =
-          Boolean(known?.saving) || known?.file?.fingerprint === file.fingerprint
-
         // Advance before awaiting: a second tick or a remount must not audit
         // the same change twice.
         this.seen.set(key, { fingerprint: file.fingerprint, text: file.text })
-        if (appSaved || this.attempted.has(file.fingerprint)) continue
+        if (!this.session || appSaved || this.attempted.has(file.fingerprint)) continue
 
         this.inFlight.add(key)
         try {

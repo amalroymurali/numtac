@@ -109,9 +109,11 @@ additional right column.
   decision** fills the Decisions composer with a one-line condensation and
   switches to Decisions; nothing is proposed or signed automatically.
 - **Two writers** — the web UI sees saved files, not the app's unsaved buffer.
-  A watcher polls the active stage file every 1.5 s: a clean buffer reloads
-  after an external edit, and a dirty buffer shows a conflict banner with
-  **Reload** and **Keep mine** instead of silently overwriting.
+  A shell-level watcher polls all five writable prose files every 0.7 s and
+  feeds every change into the open editor: an agent write lands in the buffer
+  while you watch, with no click. If the buffer held unsaved text, that text is
+  set aside — not thrown away — and the editor offers **Restore my text** (or
+  **Dismiss**). The live update runs even when OpenCode is unreachable.
 - **Audit** — a direct web UI write appends one unsigned
   `### Agent … [web edit]` block to `decisions.qmd`: the stage, the session,
   `+N −M` lines, the first changed line, and a capped excerpt of the changed
