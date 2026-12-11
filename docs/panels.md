@@ -131,13 +131,20 @@ additional right column.
   saved. The block is not a decision: Decisions stays the only signed,
   append-only surface, and Instructions stays read-only for the session.
 
-A decision carries two prose sections: **What** — one line, the choice, shown
-in the panel's list — and **Why** — the reasoning, shown only when the row is
-opened in the viewer popup. Drafting is the scientist's own words: the editor
-popup is a markdown editor with a What field, a Why editor and (behind a
+A decision carries two prose sections and one optional one: **What** — one
+line, the choice, shown in the panel's list — **Why** — the reasoning — and
+**Details**, for the numbers, paths and exact settings that only sometimes
+matter. Why and Details are shown when the row is opened in the viewer popup.
+Drafting is the scientist's own words: the editor popup is a markdown editor
+with a What field, a Why editor, an optional Details editor and (behind a
 toggle) the action and parameters; there is deliberately no LLM drafting
 button, so a decision is never justified by the model's reasoning. The
 append-only log lives behind the **Log** button.
+
+All three sections are covered by the signature: a block with no Details keeps
+the exact pre-Details canonical payload, so every existing signature still
+verifies, while removing a Details section that was signed breaks the
+signature.
 
 A decision's text stays editable until it is executed, whatever its current
 answer is: a rejected or postponed decision can be rewritten and proposed
@@ -186,7 +193,7 @@ append-only `decisions.qmd`:
   disabled until it finishes.
 - **New decision** does not open a dialog. It switches to the **ScratchPad** and
   appends a `## Decision draft` template with a **What** line (the one the table
-  lists) and a **Why** section (shown only in the viewer). Write there, then
+  lists), a **Why** section and an optional **Details** section. Write there, then
   **⇪ Push as proposal** creates an **unsigned PROPOSED** decision and returns
   to the table. Signing is always a separate click; nothing is ever signed
   silently. The draft stays in the ScratchPad, so copies there are expected.

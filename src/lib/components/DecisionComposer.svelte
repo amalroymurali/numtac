@@ -9,6 +9,7 @@
     initialKind = 'decision',
     initialWhat = '',
     initialWhy = '',
+    initialDetails = '',
     initialAction = '',
     initialParameters = '{}',
     busy = false,
@@ -21,18 +22,27 @@
     initialKind: Kind
     initialWhat: string
     initialWhy: string
+    initialDetails: string
     initialAction: string
     initialParameters: string
     busy: boolean
     error: string | null
     heading?: string
     submitLabel?: string
-    onadd: (kind: Kind, what: string, why: string, action: string, parameters: string) => void
+    onadd: (
+      kind: Kind,
+      what: string,
+      why: string,
+      details: string,
+      action: string,
+      parameters: string,
+    ) => void
   } = $props()
 
   let kind = $state<Kind>('decision')
   let what = $state('')
   let why = $state('')
+  let details = $state('')
   let action = $state('')
   let parameters = $state('{}')
   let showAdvanced = $state(false)
@@ -53,6 +63,7 @@
       kind = initialKind
       what = initialWhat
       why = initialWhy
+      details = initialDetails
       action = initialAction || initialWhat
       parameters = initialParameters || '{}'
       showAdvanced = initialAction.trim().length > 0
@@ -75,6 +86,7 @@
       kind,
       trimmed,
       why.trim(),
+      details.trim(),
       (action.trim() || trimmed).trim(),
       (parameters.trim() || '{}').trim(),
     )
@@ -139,6 +151,18 @@
               docKey={`decision-composer-${revision}`}
               {revision}
               onChange={(next) => (why = next)}
+            />
+          </div>
+        </label>
+
+        <label class="why details">
+          <span>Details <em>optional — numbers, paths, exact settings</em></span>
+          <div class="editor">
+            <QmdEditor
+              text={details}
+              docKey={`decision-composer-details-${revision}`}
+              {revision}
+              onChange={(next) => (details = next)}
             />
           </div>
         </label>

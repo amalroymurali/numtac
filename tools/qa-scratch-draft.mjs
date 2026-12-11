@@ -88,6 +88,7 @@ const template = await editorText()
 assert.match(template, /Decision draft/, 'the template has no heading')
 assert.match(template, /What/, 'the template has no What section')
 assert.match(template, /Why/, 'the template has no Why section')
+assert.match(template, /Details/, 'the template has no Details section')
 
 // The caret is under What, so typing fills it.
 const what = 'Rerun the Re_tau = 395 sweep on the M3 mesh'
@@ -187,11 +188,43 @@ assert.equal(
   'an empty draft should not leave the ScratchPad',
 )
 
+// A Details section is optional, signed with the decision and shown in the
+// viewer.
+await evaluate(`[...document.querySelectorAll('[data-stage="scratchpad"]')][0]?.click()`)
+await sleep(600)
+await evaluate(
+  `window.__NUMTAC_DEMO__.externalEdit('chapter-01', 'scratchpad', ${JSON.stringify('\n\n## Decision draft\n\n### What Details QA\n\n### Why the mesh changed\n\n### Details\n\ndx = 2 mm, y+ = 0.6, 4 nodes x 192 ranks\n')})`,
+)
+await waitFor(
+  `(document.querySelector('.cm-content')?.innerText ?? '').includes('Details QA')`,
+  5_000,
+  'the Details draft',
+)
+await evaluate(
+  `[...document.querySelectorAll('button')].find((b) => b.innerText.includes('Push as proposal'))?.click()`,
+)
+await waitFor(
+  `document.querySelector('[data-stage][aria-selected="true"]')?.dataset.stage === 'decisions'`,
+  5_000,
+  'the Decisions panel',
+)
+const detailsRow = `[...document.querySelectorAll('tr[data-decision]')].find((row) => row.innerText.includes('Details QA'))`
+await waitFor(`Boolean(${detailsRow})`, 5_000, 'the Details proposal')
+await evaluate(`${detailsRow}.querySelector('button.what')?.click()`)
+await waitFor(`Boolean(document.querySelector('.log-dialog.viewer'))`, 3_000, 'the viewer')
+const viewed = await evaluate(
+  `document.querySelector('.log-dialog.viewer .viewer-body')?.innerText ?? ''`,
+)
+assert.match(viewed, /Details/, 'the viewer has no Details heading')
+assert.match(viewed, /dx = 2 mm/, 'the Details text is missing from the viewer')
+await evaluate(`document.querySelector('.log-dialog.viewer header .ghost')?.click()`)
+
 const { data } = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(data, 'base64'))
 console.log('draft: New decision opens the ScratchPad with a What/Why template')
 console.log('draft: Push as proposal creates an unsigned PROPOSED decision and lands there')
 console.log('draft: a What written on the heading line is pushed, not ignored')
 console.log('draft: an empty What is reported in the panel, not silently dropped')
+console.log('details: a Details section is pushed and shown in the viewer')
 console.log(`screenshot: ${out}`)
 socket.close()

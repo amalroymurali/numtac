@@ -49,8 +49,10 @@ pub struct Decision {
     pub parameters: Option<String>,
     /// The `### What` section: the one line the panel lists.
     pub what: Option<String>,
-    /// The `### Why` section: the reasoning, shown only in the viewer.
+    /// The `### Why` section: the reasoning behind the decision.
     pub why: Option<String>,
+    /// The optional `### Details` section: numbers, paths, exact settings.
+    pub details: Option<String>,
     pub signature: Option<String>,
     pub signed_by: Option<String>,
     pub signed_at: Option<String>,
@@ -214,6 +216,7 @@ pub fn parse_decisions(text: &str) -> Vec<Decision> {
             parameters: None,
             what: None,
             why: None,
+            details: None,
             signature: None,
             signed_by: None,
             signed_at: None,
@@ -262,6 +265,7 @@ pub fn parse_decisions(text: &str) -> Vec<Decision> {
         let body = lines[body_start..cursor].join("\n");
         decision.what = section_of(&body, "What");
         decision.why = section_of(&body, "Why");
+        decision.details = section_of(&body, "Details");
 
         decision.raw = lines[index..cursor].join("\n").trim_end().to_string();
         decisions.push(decision);
@@ -305,16 +309,21 @@ fn section_of(body: &str, name: &str) -> Option<String> {
     }
 }
 
-/// Renders the What/Why sections for a block.
-fn sections(what: &str, why: &str) -> String {
+/// Renders the What/Why/Details sections for a block. Details is optional and
+/// omitted when empty, so a block written before it existed reads the same.
+fn sections(what: &str, why: &str, details: &str) -> String {
     let mut out = String::new();
     let what = what.trim();
     let why = why.trim();
+    let details = details.trim();
     if !what.is_empty() {
         out.push_str(&format!("\n\n### What\n\n{what}"));
     }
     if !why.is_empty() {
         out.push_str(&format!("\n\n### Why\n\n{why}"));
+    }
+    if !details.is_empty() {
+        out.push_str(&format!("\n\n### Details\n\n{details}"));
     }
     out
 }
@@ -662,6 +671,7 @@ fn verify_with_key(key: &[u8], decision: &Decision) -> bool {
         parameters,
         decision.what.as_deref().unwrap_or(""),
         decision.why.as_deref().unwrap_or(""),
+        decision.details.as_deref().unwrap_or(""),
         &decision.status,
         signed_by,
         signed_at,
@@ -719,7 +729,7 @@ pub fn sign_unlogged(
 
 /// Like [`sign_unlogged`], but records the What and Why sections too.
 pub fn sign_unlogged_with(
-    chapter: &Path,
+    _chapter: &Path,
     kind: &str,
     action: &str,
     parameters: &str,
@@ -731,6 +741,7 @@ pub fn sign_unlogged_with(
     let parameters = one_line(parameters);
     let what = what.trim().to_string();
     let why = why.trim().to_string();
+    let details = String::new();
     if action.is_empty() && what.is_empty() {
         return Err(AppError::new(
             "emptyAction",
@@ -750,6 +761,7 @@ pub fn sign_unlogged_with(
         &parameters,
         &what,
         &why,
+        &details,
         &status,
         &signed_by,
         &signed_at,
@@ -759,7 +771,7 @@ pub fn sign_unlogged_with(
     let heading = format!("## {} {signed_at} [{status}]", kind_heading(&kind));
     let block = format!(
         "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}{}",
-        sections(&what, &why)
+        sections(&what, &why, &details)
     );
 
     Ok(Decision {
@@ -772,6 +784,7 @@ pub fn sign_unlogged_with(
         parameters: Some(parameters),
         what: (!what.is_empty()).then_some(what),
         why: (!why.is_empty()).then_some(why),
+        details: None,
         signature: Some(signature),
         signed_by: Some(signed_by),
         signed_at: Some(signed_at),
@@ -805,11 +818,25 @@ pub fn propose_with(
     what: &str,
     why: &str,
 ) -> AppResult<Decision> {
+    propose_with_details(chapter, kind, action, parameters, what, why, "")
+}
+
+/// Like [`propose_with`], but records the optional Details section too.
+pub fn propose_with_details(
+    chapter: &Path,
+    kind: &str,
+    action: &str,
+    parameters: &str,
+    what: &str,
+    why: &str,
+    details: &str,
+) -> AppResult<Decision> {
     let kind = normalize_kind(kind)?;
     let action = one_line(action);
     let parameters = one_line(parameters);
     let what = what.trim().to_string();
     let why = why.trim().to_string();
+    let details = details.trim().to_string();
     if action.is_empty() && what.is_empty() {
         return Err(AppError::new(
             "emptyAction",
@@ -823,7 +850,7 @@ pub fn propose_with(
     let heading = format!("## {} {timestamp} [{status}]", kind_heading(&kind));
     let block = format!(
         "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}{}",
-        sections(&what, &why)
+        sections(&what, &why, &details)
     );
 
     append(chapter, &block)?;
@@ -838,6 +865,7 @@ pub fn propose_with(
         parameters: Some(parameters),
         what: (!what.is_empty()).then_some(what),
         why: (!why.is_empty()).then_some(why),
+        details: (!details.is_empty()).then_some(details),
         signature: None,
         signed_by: None,
         signed_at: None,
@@ -875,6 +903,7 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
     let parameters = one_line(current.parameters.as_deref().unwrap_or("{}"));
     let what = current.what.clone().unwrap_or_default();
     let why = current.why.clone().unwrap_or_default();
+    let details = current.details.clone().unwrap_or_default();
     let kind = current.kind.clone();
     let signed_by = signing::current_user();
     let signed_at = signing::now_iso8601();
@@ -886,6 +915,7 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
         &parameters,
         &what,
         &why,
+        &details,
         &status,
         &signed_by,
         &signed_at,
@@ -895,7 +925,7 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
     let heading = format!("## {} {signed_at} [{status}]", kind_heading(&kind));
     let block = format!(
         "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}{}",
-        sections(&what, &why)
+        sections(&what, &why, &details)
     );
 
     append(chapter, &block)?;
@@ -910,6 +940,7 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
         parameters: Some(parameters),
         what: (!what.is_empty()).then_some(what),
         why: (!why.is_empty()).then_some(why),
+        details: (!details.is_empty()).then_some(details),
         signature: Some(signature),
         signed_by: Some(signed_by),
         signed_at: Some(signed_at),
@@ -1035,6 +1066,19 @@ pub fn edit_decision(
     what: &str,
     why: &str,
 ) -> AppResult<Decision> {
+    edit_decision_with_details(chapter, id, action, parameters, what, why, "")
+}
+
+/// Like [`edit_decision`], but rewrites the optional Details section too.
+pub fn edit_decision_with_details(
+    chapter: &Path,
+    id: &str,
+    action: &str,
+    parameters: &str,
+    what: &str,
+    why: &str,
+    details: &str,
+) -> AppResult<Decision> {
     let action = one_line(action);
     if action.is_empty() {
         return Err(AppError::new("emptyAction", "a decision needs an action"));
@@ -1042,6 +1086,7 @@ pub fn edit_decision(
     let parameters = one_line(parameters);
     let what = what.trim().to_string();
     let why = why.trim().to_string();
+    let details = details.trim().to_string();
 
     if !chapter.is_dir() {
         return Err(AppError::new(
@@ -1107,7 +1152,7 @@ pub fn edit_decision(
     let heading = format!("## {} {timestamp} [{status}]", kind_heading(&kind));
     let block = format!(
         "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}{}",
-        sections(&what, &why)
+        sections(&what, &why, &details)
     );
 
     let mut after = remove_blocks(log, &matching);
@@ -1146,6 +1191,7 @@ pub fn edit_decision(
         parameters: Some(parameters),
         what: (!what.is_empty()).then_some(what),
         why: (!why.is_empty()).then_some(why),
+        details: (!details.is_empty()).then_some(details),
         signature: None,
         signed_by: None,
         signed_at: None,
@@ -1478,6 +1524,77 @@ mod tests {
         assert_eq!(
             listed[0].action.as_deref(),
             Some("Rerun the mesh at Re_tau = 395")
+        );
+    }
+
+    #[test]
+    fn details_are_signed_and_survive_a_transition() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        fs::write(chapter.join(DECISIONS_FILE), "# Workbench\n").unwrap();
+
+        let proposal = propose_with_details(
+            &chapter,
+            "decision",
+            "Rerun the sweep",
+            "{}",
+            "Rerun the sweep",
+            "the mesh changed",
+            "dx = 2 mm, y+ = 0.6, 4 nodes x 192 ranks",
+        )
+        .unwrap();
+        let id = proposal.id.clone().unwrap();
+        assert_eq!(
+            proposal.details.as_deref(),
+            Some("dx = 2 mm, y+ = 0.6, 4 nodes x 192 ranks")
+        );
+
+        let signed = transition(&chapter, &id, "SIGNED").unwrap();
+        assert!(signed.verified, "a decision with Details must verify");
+        assert_eq!(
+            signed.details.as_deref(),
+            Some("dx = 2 mm, y+ = 0.6, 4 nodes x 192 ranks"),
+            "the transition must carry the Details section"
+        );
+
+        let listed = list_decisions(&chapter).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].verified);
+        assert!(listed[0].details.is_some());
+    }
+
+    #[test]
+    fn removing_a_signed_details_section_breaks_the_signature() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        fs::write(chapter.join(DECISIONS_FILE), "# Workbench\n").unwrap();
+
+        let proposal = propose_with_details(
+            &chapter,
+            "decision",
+            "Rerun the sweep",
+            "{}",
+            "Rerun the sweep",
+            "",
+            "exact settings that were approved",
+        )
+        .unwrap();
+        let id = proposal.id.clone().unwrap();
+        transition(&chapter, &id, "SIGNED").unwrap();
+        assert!(list_decisions(&chapter).unwrap()[0].verified);
+
+        let path = chapter.join(DECISIONS_FILE);
+        let text = fs::read_to_string(&path).unwrap();
+        let stripped = text.replace("\n\n### Details\n\nexact settings that were approved", "");
+        assert_ne!(text, stripped, "the Details section was not found to strip");
+        fs::write(&path, stripped).unwrap();
+
+        let listed = list_decisions(&chapter).unwrap();
+        assert!(
+            !listed[0].verified,
+            "a signature that covered Details must fail once they are removed"
         );
     }
 

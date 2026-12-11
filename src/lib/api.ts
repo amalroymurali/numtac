@@ -209,6 +209,8 @@ export interface Decision {
   what: string | null
   /** The `### Why` section: shown only in the viewer. */
   why: string | null
+  /** The optional `### Details` section: numbers, paths, exact settings. */
+  details: string | null
   signature: string | null
   signedBy: string | null
   signedAt: string | null
@@ -797,6 +799,7 @@ export async function editDecision(
   parameters: string,
   what: string,
   why: string,
+  details = '',
 ): Promise<Decision> {
   return invoke<Decision>('edit_decision', {
     chapterPath,
@@ -805,6 +808,7 @@ export async function editDecision(
     parameters,
     what,
     why,
+    details,
   })
 }
 
@@ -816,12 +820,14 @@ export async function proposeEntry(
   why: string,
   action: string,
   parameters: string,
+  details = '',
 ): Promise<Decision> {
   return invoke<Decision>('propose_entry', {
     chapterPath,
     kind,
     what,
     why,
+    details,
     action,
     parameters,
   })

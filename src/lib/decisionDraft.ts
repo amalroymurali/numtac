@@ -13,6 +13,8 @@ export interface DecisionDraft {
   end: number
   what: string
   why: string
+  /** The optional `### Details` section. */
+  details: string
 }
 
 const HEADING = /^##\s+Decision draft\b/
@@ -25,7 +27,7 @@ const HEADING = /^##\s+Decision draft\b/
  * rejects or postpones it.
  */
 export function decisionTemplate(): string {
-  return `\n\n## Decision draft\n\n### What\n\n### Why\n\n`
+  return `\n\n## Decision draft\n\n### What\n\n### Why\n\n### Details\n\n`
 }
 
 /** Offset in `template` just after `### What`, where typing should begin. */
@@ -65,6 +67,7 @@ export function findDrafts(text: string): DecisionDraft[] {
       end,
       what: section(block, 'What'),
       why: section(block, 'Why'),
+      details: section(block, 'Details'),
     })
   }
 

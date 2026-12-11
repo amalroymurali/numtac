@@ -1366,6 +1366,7 @@ mod tests {
             parameters: Some(parameters.to_string()),
             what: None,
             why: None,
+            details: None,
             signature: None,
             signed_by: None,
             signed_at: None,

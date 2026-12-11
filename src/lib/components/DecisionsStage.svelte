@@ -37,6 +37,7 @@
   let editingId = $state<string | null>(null)
   let composerWhat = $state('')
   let composerWhy = $state('')
+  let composerDetails = $state('')
   let composerAction = $state('')
   let composerParameters = $state('{}')
   let composerSigned = $state(false)
@@ -258,6 +259,7 @@
     composeKind = item.kind
     composerWhat = item.what ?? item.action ?? ''
     composerWhy = item.why ?? ''
+    composerDetails = item.details ?? ''
     composerAction = item.action ?? ''
     composerParameters = item.parameters ?? '{}'
     composerSigned = item.signature !== null || item.status === 'SIGNED'
@@ -276,6 +278,7 @@
     composeKind = kind
     composerWhat = ''
     composerWhy = ''
+    composerDetails = ''
     composerAction = ''
     composerParameters = '{}'
     composerSigned = false
@@ -293,6 +296,7 @@
     id: string,
     what: string,
     why: string,
+    details: string,
     action: string,
     parameters: string,
   ): Promise<void> {
@@ -304,7 +308,7 @@
     notice = null
     composing = true
     try {
-      await editDecision(target.path, id, action, parameters, what, why)
+      await editDecision(target.path, id, action, parameters, what, why, details)
       if (chapter.path !== target.path) return
       cancelEdit()
       await reloadLog()
@@ -441,6 +445,7 @@
       editingId = null
       composerWhat = draft
       composerWhy = ''
+      composerDetails = ''
       composerAction = ''
       composerParameters = '{}'
       composerSigned = false
@@ -721,6 +726,7 @@
     kind: Kind,
     what: string,
     why: string,
+    details: string,
     action: string,
     parameters: string,
   ): Promise<void> {
@@ -730,7 +736,15 @@
     composeError = null
     composeNotice = null
     try {
-      const decision = await proposeEntry(chapter.path, kind, what, why, action, parameters)
+      const decision = await proposeEntry(
+        chapter.path,
+        kind,
+        what,
+        why,
+        action,
+        parameters,
+        details,
+      )
       composerOpen = false
       selectedId = decision.id
       await reloadLog()
@@ -1111,6 +1125,10 @@
           <p>{viewed.what ?? viewed.action ?? '—'}</p>
           <h3>Why</h3>
           <p class="why">{viewed.why ?? '—'}</p>
+          {#if viewed.details}
+            <h3>Details</h3>
+            <p class="why">{viewed.details}</p>
+          {/if}
           <h3>Runs</h3>
           <p class="mono">{viewed.action ?? '—'}</p>
           <p class="mono muted">parameters: {viewed.parameters ?? '{}'}</p>
@@ -1130,15 +1148,16 @@
   initialKind={composeKind}
   initialWhat={composerWhat}
   initialWhy={composerWhy}
+  initialDetails={composerDetails}
   initialAction={composerAction}
   initialParameters={composerParameters}
   busy={composing}
   error={composeError}
   heading={editingId ? 'Edit decision' : 'Propose an entry'}
   submitLabel={editingId ? 'Save' : 'Add proposal'}
-  onadd={(kind, what, why, action, parameters) => {
-    if (editingId) void saveEdit(editingId, what, why, action, parameters)
-    else void add(kind, what, why, action, parameters)
+  onadd={(kind, what, why, details, action, parameters) => {
+    if (editingId) void saveEdit(editingId, what, why, details, action, parameters)
+    else void add(kind, what, why, details, action, parameters)
   }}
 />
 

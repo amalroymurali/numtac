@@ -673,6 +673,7 @@ mod tests {
             parameters: Some("{}".to_string()),
             what: None,
             why: None,
+            details: None,
             signature: Some("sig".to_string()),
             signed_by: Some("test".to_string()),
             signed_at: Some("2026-12-10T00:00:00Z".to_string()),

@@ -74,14 +74,16 @@ pub fn edit_decision(
     parameters: String,
     what: String,
     why: String,
+    details: String,
 ) -> AppResult<Decision> {
-    decision_log::edit_decision(
+    decision_log::edit_decision_with_details(
         Path::new(&chapter_path),
         &id,
         &action,
         &parameters,
         &what,
         &why,
+        &details,
     )
 }
 
@@ -298,6 +300,7 @@ pub fn propose_entry(
     why: String,
     action: String,
     parameters: String,
+    details: String,
 ) -> AppResult<Decision> {
     let action = if action.trim().is_empty() {
         what.clone()
@@ -309,13 +312,14 @@ pub fn propose_entry(
     } else {
         parameters
     };
-    decision_log::propose_with(
+    decision_log::propose_with_details(
         Path::new(&chapter_path),
         &kind,
         action.trim(),
         parameters.trim(),
         what.trim(),
         why.trim(),
+        details.trim(),
     )
 }
 

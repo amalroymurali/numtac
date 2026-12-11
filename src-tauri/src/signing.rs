@@ -126,13 +126,25 @@ pub fn canonical_v2(
     parameters: &str,
     what: &str,
     why: &str,
+    details: &str,
     status: &str,
     signed_by: &str,
     signed_at: &str,
 ) -> String {
-    format!(
-        "numtacstudio/decision/v2\nkind:{kind}\nid:{id}\naction:{action}\nparameters:{parameters}\nwhat:{what}\nwhy:{why}\nstatus:{status}\nsigned-by:{signed_by}\nsigned-at:{signed_at}\n"
-    )
+    let mut payload = format!(
+        "numtacstudio/decision/v2\nkind:{kind}\nid:{id}\naction:{action}\nparameters:{parameters}\nwhat:{what}\nwhy:{why}\n"
+    );
+    // A decision without Details keeps the exact pre-Details payload, so every
+    // signature written before the section existed still verifies. Removing a
+    // signed Details section therefore breaks the signature, as it should.
+    let details = details.trim();
+    if !details.is_empty() {
+        payload.push_str(&format!("details:{details}\n"));
+    }
+    payload.push_str(&format!(
+        "status:{status}\nsigned-by:{signed_by}\nsigned-at:{signed_at}\n"
+    ));
+    payload
 }
 
 pub fn sign_with(key: &[u8], payload: &str) -> String {

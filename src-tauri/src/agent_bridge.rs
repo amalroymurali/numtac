@@ -2406,6 +2406,7 @@ mod tests {
             parameters: Some("{}".into()),
             what: None,
             why: None,
+            details: None,
             signature: Some("sig".into()),
             signed_by: Some("test".into()),
             signed_at: Some("2026-12-04T12:00:00Z".into()),

@@ -543,6 +543,7 @@ function demoAgentDecision(mode: string, action: string, task: string): Decision
     parameters,
     what: action,
     why: null,
+    details: null,
     signature: `demo-${id}`,
     signedBy: 'demo',
     signedAt: stamp,
@@ -564,6 +565,7 @@ function demoPresentDecision(mode: string, action: string): Decision {
     action,
     what: action,
     why: null,
+    details: null,
     parameters: JSON.stringify({
       mode,
       agent: 'demo',
@@ -804,7 +806,8 @@ function demoStamp(): string {
         const action = String(args.action)
         const parameters = String(args.parameters)
         const text = String(args.text).trim()
-        const block = `${heading}\n- kind: ${decision.kind}\n- id: ${decision.id}\n- action: ${action}\n- parameters: ${parameters}${text ? `\n\n${text}` : ''}`
+        const details = String(args.details ?? '').trim()
+        const block = `${heading}\n- kind: ${decision.kind}\n- id: ${decision.id}\n- action: ${action}\n- parameters: ${parameters}${text ? `\n\n${text}` : ''}${details ? `\n\n### Details\n\n${details}` : ''}`
         const edited: Decision = {
           ...decision,
           heading,
@@ -814,6 +817,7 @@ function demoStamp(): string {
           parameters,
           what: String(args.what ?? action),
           why: String(args.why ?? '') || null,
+          details: details || null,
           signature: null,
           signedBy: null,
           signedAt: null,
@@ -946,6 +950,7 @@ function demoStamp(): string {
           parameters,
           what: `Insert into ${stage}: ${instruction}`,
           why: null,
+          details: null,
           signature: `demo-${id}`,
           signedBy: 'demo',
           signedAt: stamp,
@@ -1029,6 +1034,7 @@ function demoStamp(): string {
           parameters,
           what: `Insert into ${stage}: ${instruction}`,
           why: null,
+          details: null,
           signature: `demo-${id}`,
           signedBy: 'demo',
           signedAt: stamp,
@@ -1083,6 +1089,7 @@ function demoStamp(): string {
           parameters,
           what: text.replace(/\s+/g, ' ').slice(0, 120),
           why: null,
+          details: null,
           signature: `demo-${id}`,
           signedBy: 'demo',
           signedAt: stamp,
@@ -1594,6 +1601,7 @@ function demoStamp(): string {
           parameters: '{}',
           what: text,
           why: null,
+          details: null,
           signature: `demo-${id}`,
           signedBy: 'demo',
           signedAt: stamp,
@@ -1617,6 +1625,7 @@ function demoStamp(): string {
         }
         const text = String(args.what ?? args.text ?? '').trim()
         const why = String(args.why ?? '')
+        const details = String(args.details ?? '').trim()
         if (!text) fail('emptyAction', 'a decision needs a What')
 
         const id = Math.random().toString(16).slice(2, 10)
@@ -1631,6 +1640,7 @@ function demoStamp(): string {
           parameters: '{}',
           what: text,
           why: why || null,
+          details: details || null,
           signature: null,
           signedBy: null,
           signedAt: null,
@@ -1642,7 +1652,9 @@ function demoStamp(): string {
         decisionsState.push(decision)
         decisionBlocksState.push({ ...decision })
         appendWorkbenchBlock(
-          `## ${kind === 'surprise' ? 'Surprise' : 'Decision'} ${stamp} [PROPOSED]\n- kind: ${kind}\n- id: ${id}\n- action: ${text}\n- parameters: {}`,
+          `## ${kind === 'surprise' ? 'Surprise' : 'Decision'} ${stamp} [PROPOSED]\n- kind: ${kind}\n- id: ${id}\n- action: ${text}\n- parameters: {}${
+            why ? `\n\n### Why\n\n${why}` : ''
+          }${details ? `\n\n### Details\n\n${details}` : ''}`,
         )
         return { ...decision }
       }
@@ -1667,6 +1679,7 @@ function demoStamp(): string {
           action: `Draft a ${kind}: ${instruction}`,
           what: `Draft a ${kind}: ${instruction}`,
           why: null,
+          details: null,
           parameters: JSON.stringify({ agent: 'opencode', mode: 'draft', kind, task: instruction }),
           signature: `demo-${id}`,
           signedBy: 'demo',
@@ -1742,6 +1755,7 @@ function demoStamp(): string {
           parameters,
           what: null,
           why: null,
+          details: null,
           signature: `demo-${id}`,
           signedBy: 'demo',
           signedAt: stamp,
