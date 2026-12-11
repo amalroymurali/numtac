@@ -114,6 +114,14 @@ additional right column.
   while you watch, with no click. If the buffer held unsaved text, that text is
   set aside — not thrown away — and the editor offers **Restore my text** (or
   **Dismiss**). The live update runs even when OpenCode is unreachable.
+- **Pasted images** — the embedded page carries a small paste repair ahead of
+  OpenCode's own handler. macOS hands a copied screenshot or a *Copy* from
+  Preview over as a TIFF with no MIME type, so the composer used to label it
+  `application/octet-stream`; OpenCode forwards only `image/png`, `image/jpeg`,
+  `image/webp` and `image/gif`, so the model received the file name and nothing
+  else. The repair relabels an image from its magic bytes, redraws anything
+  else the platform can decode (TIFF, BMP, HEIC) as PNG, and re-delivers the
+  paste; a file it cannot decode is passed through unchanged.
 - **Audit** — a direct web UI write appends one unsigned
   `### Agent … [web edit]` block to `decisions.qmd`: the stage, the session,
   `+N −M` lines, the first changed line, and a capped excerpt of the changed

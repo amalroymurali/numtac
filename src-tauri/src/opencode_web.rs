@@ -743,7 +743,13 @@ async fn constrain_session(
 }
 
 fn inject_bootstrap(html: &str, origin: &str, password: &str) -> String {
-    let boot = bootstrap_script(origin, password);
+    // The paste repair is a plain script: it must run before OpenCode's own
+    // listeners, and it does not need the module scope of the bootstrap.
+    let boot = format!(
+        "{}\n<script>\n/* numtac paste repair */\n{}\n</script>",
+        bootstrap_script(origin, password),
+        include_str!("../assets/opencode-paste.js"),
+    );
     if let Some(index) = html.find("<script type=\"module\"") {
         format!("{}{}{}", &html[..index], boot, &html[index..])
     } else if let Some(index) = html.find("</head>") {
@@ -981,6 +987,24 @@ mod tests {
         assert!(script.contains("\"http://127.0.0.1:9999\""));
         assert!(script.contains("numtac-opencode-session"));
         assert!(script.contains("p\\\"w"));
+    }
+
+    #[test]
+    fn the_page_carries_the_paste_repair_before_the_app() {
+        let html = inject_bootstrap(
+            "<html><head><script type=\"module\" src=\"/app.js\"></script></head><body></body></html>",
+            "http://127.0.0.1:9999",
+            "pw",
+        );
+        let paste = html
+            .find("numtac paste repair")
+            .expect("the paste repair is missing");
+        let app = html
+            .find("<script type=\"module\"")
+            .expect("the app bundle is missing");
+        assert!(paste < app, "the paste repair must run before OpenCode");
+        assert!(html.contains("__numtacPaste"));
+        assert!(html.contains("image/png"));
     }
 
     #[test]
