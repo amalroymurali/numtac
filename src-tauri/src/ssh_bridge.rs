@@ -116,8 +116,7 @@ pub fn submit(chapter: &Path, decision: &Decision) -> AppResult<JobSubmission> {
     }
     remote.push_str(&format!(" {}", parameters.script));
 
-    let output = Command::new("ssh")
-        .arg(&parameters.host)
+    let output = ssh(&parameters.host)
         .arg(&remote)
         .output()
         .map_err(|err| AppError::new("sshFailed", format!("cannot run ssh: {err}")))?;
@@ -266,10 +265,12 @@ pub fn set_host(chapter: &Path, decision: &Decision, host: &str) -> AppResult<()
 }
 
 fn query(host: &str, job_id: &str) -> AppResult<(String, String)> {
-    let queued = run_ssh(host, &format!("squeue -h -j {job_id} -o %T"))?;
-    let live = queued.lines().next().unwrap_or("").trim().to_string();
-    if !live.is_empty() {
-        return Ok((normalise(&live), queued));
+    // `squeue` exits 1 when the job is not in the queue. That is an answer,
+    // not an ssh failure: an empty or failed squeue falls through to `sacct`
+    // for the final state. A real ssh failure surfaces from the sacct call.
+    let queued = run_ssh(host, &format!("squeue -h -j {job_id} -o %T")).unwrap_or_default();
+    if let Some(state) = queued_state(&queued) {
+        return Ok((state, queued));
     }
 
     let finished = run_ssh(host, &format!("sacct -n -X -j {job_id} -o State"))?;
@@ -284,11 +285,31 @@ fn query(host: &str, job_id: &str) -> AppResult<(String, String)> {
     Ok((normalise(state), finished))
 }
 
-fn run_ssh(host: &str, remote: &str) -> AppResult<String> {
-    let output = Command::new("ssh")
+/// The live state from a `squeue` answer, or `None` when the job has left the
+/// queue. `squeue` prints nothing for an unknown job and exits 1.
+fn queued_state(queued: &str) -> Option<String> {
+    queued
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(normalise)
+}
+
+/// A non-interactive ssh command. `ForwardX11=no` silences the "X11 forwarding
+/// request failed" warning the cluster prints when DISPLAY is set.
+fn ssh(host: &str) -> Command {
+    let mut command = Command::new("ssh");
+    command
         .arg("-o")
         .arg("BatchMode=yes")
-        .arg(host)
+        .arg("-o")
+        .arg("ForwardX11=no")
+        .arg(host);
+    command
+}
+
+fn run_ssh(host: &str, remote: &str) -> AppResult<String> {
+    let output = ssh(host)
         .arg(remote)
         .output()
         .map_err(|err| AppError::new("sshFailed", format!("cannot run ssh: {err}")))?;
@@ -370,6 +391,14 @@ mod tests {
         assert_eq!(normalise("CANCELLED by 4812"), "failed");
         assert_eq!(normalise("NODE_FAIL"), "failed");
         assert_eq!(normalise(""), "unknown");
+    }
+
+    #[test]
+    fn an_empty_squeue_answer_means_the_job_left_the_queue() {
+        assert_eq!(queued_state(""), None, "exit 1 with no output is not a state");
+        assert_eq!(queued_state("\n"), None);
+        assert_eq!(queued_state("RUNNING\n"), Some("running".to_string()));
+        assert_eq!(queued_state("PENDING\n"), Some("pending".to_string()));
     }
 
     #[test]
