@@ -91,8 +91,7 @@ await sleep(2500)
 
 // Sign the existing build decision so it joins the Execute queue.
 await evaluate(`(() => {
-  const row = [...document.querySelectorAll('tr')]
-    .find((candidate) => candidate.innerText.includes('e5c82b5e'))
+  const row = document.querySelector('tr[data-decision="e5c82b5e-43fc-463e-9e48-882cf8a6f69f"]')
   if (!row) throw new Error('the build decision row is missing')
   const button = [...row.querySelectorAll('button')]
     .find((candidate) => candidate.textContent.trim() === 'Sign')

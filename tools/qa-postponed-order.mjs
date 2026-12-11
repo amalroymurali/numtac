@@ -1,6 +1,6 @@
-// QA helper: a decision has a time only once it is decided. Proposals and
-// postponements carry no decision time and wait at the end of the list; Sign,
-// Reject and Postpone are what stamp it.
+// QA helper: a decision has a time only once it is decided, and a postponed
+// decision leaves the timeline for a Backlog section at the bottom. Signing or
+// rejecting it stamps a decision time and puts it back in Decisions.
 //
 //   npm run dev
 //   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
@@ -62,69 +62,115 @@ const waitFor = async (expression, timeout, label) => {
   throw new Error(`timed out waiting for ${label}`)
 }
 
-const rows = `[...document.querySelectorAll('.group')][1].querySelectorAll('tbody tr')`
-const ids = `[...${rows}].map((row) => row.dataset.decision)`
-const times = `[...${rows}].map((row) => row.children[1].innerText.trim())`
-const row = (id) => `document.querySelector('tr[data-decision="${id}"]')`
-const timeOf = (id) => `${row(id)}?.children[1].innerText.trim() ?? null`
-const statusOf = (id) => `${row(id)}?.querySelector('.status')?.innerText.trim() ?? null`
-const isLast = (id) => `${ids}.at(-1) === ${JSON.stringify(id)}`
-const clickOn = (id, label) =>
-  `[...${row(id)}.querySelectorAll('button')].find((b) => b.innerText.trim() === ${JSON.stringify(label)})?.click()`
-
 await send('Page.enable')
 await send('Runtime.enable')
 await send('Page.navigate', {
   url: `${base}/demo.html?chapter=chapter-01&stage=decisions`,
 })
 await sleep(2500)
-await waitFor(`${rows}.length >= 3`, 5_000, 'the decisions table')
-
-// 1. The proposal has no decision time and waits at the end.
-assert.equal(await evaluate(isLast('7d1f0c4a')), true, 'the proposal is not last')
-assert.equal(await evaluate(statusOf('7d1f0c4a')), 'PROPOSED')
-assert.equal(await evaluate(timeOf('7d1f0c4a')), '—', 'a proposal shows a decision time')
-const decidedTimes = (await evaluate(times)).filter((time) => time !== '—')
-assert.ok(
-  decidedTimes.every((time) => /^\d{4}-\d{2}-\d{2}T/.test(time)),
-  'a decided row has no decision time',
+await waitFor(
+  `[...document.querySelectorAll('.group')].some((s) => (s.querySelector('h4')?.textContent ?? '').trim().toLowerCase() === 'decisions')`,
+  5_000,
+  'the decisions table',
 )
-console.log('time: a proposal has no decision time and waits at the end')
 
-// 2. Postponing a decided entry takes its time away and moves it to the end.
-await evaluate(clickOn('c2b8e510', 'Postpone'))
-await waitFor(`${statusOf('c2b8e510')} === 'POSTPONED'`, 5_000, 'the postponed row')
-assert.equal(await evaluate(isLast('c2b8e510')), true, 'the postponed row is not last')
-assert.equal(await evaluate(timeOf('c2b8e510')), '—', 'a postponed decision kept its time')
-console.log('time: postponing removes the decision time and moves the row to the end')
+// Page-side helpers: find a group by its heading and a row by its id.
+await evaluate(`(() => {
+  window.__qa = {
+    section(title) {
+      return [...document.querySelectorAll('.group')]
+        .find((s) => (s.querySelector('h4')?.textContent ?? '').trim().toLowerCase() === title.toLowerCase()) ?? null
+    },
+    ids(title) {
+      const section = this.section(title)
+      if (!section) return []
+      return [...section.querySelectorAll('tbody tr[data-decision]')].map((row) => row.dataset.decision)
+    },
+    inSection(title, id) {
+      return this.ids(title).includes(id)
+    },
+    row(id) {
+      return document.querySelector('tr[data-decision="' + id + '"]')
+    },
+    time(id) {
+      const row = this.row(id)
+      return row ? row.children[0].innerText.trim() : null
+    },
+    status(id) {
+      const row = this.row(id)
+      return row ? (row.querySelector('.status')?.innerText.trim() ?? null) : null
+    },
+    click(id, label) {
+      const row = this.row(id)
+      if (!row) return false
+      const button = [...row.querySelectorAll('button')].find((b) => b.innerText.trim() === label)
+      if (!button) return false
+      button.click()
+      return true
+    },
+    columnHeaders() {
+      return [...document.querySelectorAll('.group thead th')].map((th) => th.innerText.trim())
+    },
+  }
+})()`)
 
-// 3. Signing stamps a fresh decision time.
-await evaluate(clickOn('c2b8e510', 'Sign'))
-await waitFor(`${statusOf('c2b8e510')} === 'SIGNED'`, 5_000, 'the signed row')
+// 0. The table shows only what a scientist reads, and no Backlog while empty.
+assert.deepEqual(
+  await evaluate(`window.__qa.columnHeaders().slice(0, 5)`),
+  ['Decision time', 'What', 'Status', 'Exec', 'Actions'],
+  'the table still shows internal columns',
+)
+assert.equal(
+  await evaluate(`window.__qa.section('Backlog')`),
+  null,
+  'an empty Backlog section is shown',
+)
+
+// 1. The proposal has no decision time and waits at the end of Decisions.
+const decisionIds = await evaluate(`window.__qa.ids('Decisions')`)
+assert.equal(decisionIds.at(-1), '7d1f0c4a', 'the undecided proposal is not last')
+assert.equal(await evaluate(`window.__qa.status('7d1f0c4a')`), 'PROPOSED')
+assert.equal(await evaluate(`window.__qa.time('7d1f0c4a')`), '—', 'a proposal shows a time')
+console.log('backlog: a proposal has no decision time and waits at the end')
+
+// 2. Postponing moves the row out of Decisions into the Backlog, with no time.
+await evaluate(`window.__qa.click('c2b8e510', 'Postpone')`)
+await waitFor(`window.__qa.inSection('Backlog', 'c2b8e510')`, 5_000, 'the Backlog entry')
+assert.equal(
+  await evaluate(`window.__qa.inSection('Decisions', 'c2b8e510')`),
+  false,
+  'a postponed decision is still in Decisions',
+)
+assert.equal(await evaluate(`window.__qa.time('c2b8e510')`), '—', 'a postponed row kept its time')
+console.log('backlog: postponing moves the decision to the Backlog with no time')
+
+// 3. Signing it takes it out of the Backlog and stamps a decision time.
+await evaluate(`window.__qa.click('c2b8e510', 'Sign')`)
+await waitFor(`window.__qa.inSection('Decisions', 'c2b8e510')`, 5_000, 'the signed row back')
+assert.equal(
+  await evaluate(`window.__qa.inSection('Backlog', 'c2b8e510')`),
+  false,
+  'a signed decision is still in the Backlog',
+)
 assert.match(
-  await evaluate(timeOf('c2b8e510')),
+  await evaluate(`window.__qa.time('c2b8e510')`),
   /^\d{4}-\d{2}-\d{2}T/,
   'signing did not stamp a decision time',
 )
-console.log('time: signing stamps the decision time')
+console.log('backlog: signing returns the decision with a fresh time')
 
-// 4. Postponing the proposal keeps it undecided; rejecting stamps a time.
-await evaluate(clickOn('7d1f0c4a', 'Postpone'))
-await waitFor(`${statusOf('7d1f0c4a')} === 'POSTPONED'`, 5_000, 'the postponed proposal')
-assert.equal(await evaluate(isLast('7d1f0c4a')), true)
-assert.equal(await evaluate(timeOf('7d1f0c4a')), '—')
-await evaluate(clickOn('7d1f0c4a', 'Reject'))
-await waitFor(`${statusOf('7d1f0c4a')} === 'REJECTED'`, 5_000, 'the rejected row')
+// 4. The proposal can go to the Backlog too, and Reject brings it back.
+await evaluate(`window.__qa.click('7d1f0c4a', 'Postpone')`)
+await waitFor(`window.__qa.inSection('Backlog', '7d1f0c4a')`, 5_000, 'the postponed proposal')
+assert.equal(await evaluate(`window.__qa.time('7d1f0c4a')`), '—')
+await evaluate(`window.__qa.click('7d1f0c4a', 'Reject')`)
+await waitFor(`window.__qa.inSection('Decisions', '7d1f0c4a')`, 5_000, 'the rejected row')
 assert.match(
-  await evaluate(timeOf('7d1f0c4a')),
+  await evaluate(`window.__qa.time('7d1f0c4a')`),
   /^\d{4}-\d{2}-\d{2}T/,
   'rejecting did not stamp a time',
 )
-assert.ok(
-  (await evaluate(times)).every((time) => /^\d{4}-\d{2}-\d{2}T/.test(time)),
-  'a row is still undecided after every entry was answered',
-)
-console.log('time: rejecting stamps the decision time too')
+console.log('backlog: rejecting returns the decision with a time')
 
 const { data } = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(data, 'base64'))

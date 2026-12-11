@@ -77,21 +77,38 @@ await send('Runtime.enable')
 await send('Page.navigate', { url: `${base}/demo.html?chapter=chapter-01&stage=decisions` })
 await sleep(2500)
 
-// Draft a build decision (no command parameters, so it joins the queue).
+// Draft a build decision (no command parameters, so it joins the queue):
+// New decision lands in the ScratchPad, the What is typed there, then pushed.
 const what = 'QA failed decision'
 await evaluate(
   `[...document.querySelectorAll('button')].find((b) => b.innerText.trim() === 'New decision')?.click()`,
 )
-await waitFor(`Boolean(document.querySelector('.dialog'))`, 3_000, 'the editor popup')
-await evaluate(`(() => {
-  const input = document.querySelector('.dialog input[type="text"]')
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-  setter.call(input, ${JSON.stringify(what)})
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-})()`)
-await sleep(200)
-await evaluate(`document.querySelector('.dialog footer .primary')?.click()`)
-await waitFor(`!document.querySelector('.dialog')`, 5_000, 'the editor popup to close')
+await waitFor(
+  `document.querySelector('[data-stage][aria-selected="true"]')?.dataset.stage === 'scratchpad'`,
+  5_000,
+  'the ScratchPad',
+)
+await waitFor(
+  `(document.querySelector('.cm-content')?.innerText ?? '').includes('Decision draft')`,
+  5_000,
+  'the decision template',
+)
+await evaluate(`document.querySelector('.cm-content')?.focus()`)
+await send('Input.insertText', { text: what })
+await sleep(300)
+await evaluate(
+  `[...document.querySelectorAll('button')].find((b) => b.innerText.includes('Push as proposal'))?.click()`,
+)
+await waitFor(
+  `document.querySelector('[data-stage][aria-selected="true"]')?.dataset.stage === 'decisions'`,
+  5_000,
+  'the Decisions panel',
+)
+await waitFor(
+  `Boolean([...document.querySelectorAll('tr[data-decision]')].find((row) => row.innerText.includes(${JSON.stringify(what)})))`,
+  5_000,
+  'the pushed proposal',
+)
 
 const id = await evaluate(`(() => {
   const tr = [...document.querySelectorAll('tr[data-decision]')].find((row) => row.innerText.includes(${JSON.stringify(what)}))

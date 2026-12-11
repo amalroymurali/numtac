@@ -808,7 +808,6 @@ if (process.env.QA_QUEUE === '1') {
       return {
         text: row.innerText.replace(/\\s+/g, ' ').trim(),
         status: row.querySelector('.status')?.innerText ?? null,
-        signature: row.children[4]?.innerText ?? null,
         exec: row.querySelector('.history-btn')?.innerText.trim() ?? null,
         actions: [...row.querySelectorAll('.actions button')].map((b) => b.innerText.trim()),
       }

@@ -110,9 +110,9 @@ assert.equal(
   'editing a signed decision did not return it to PROPOSED',
 )
 assert.equal(
-  await evaluate(`${row('c2b8e510')}.querySelectorAll('td')[5].innerText.trim()`),
-  '—',
-  'the signature cell still shows a signature',
+  await evaluate(`Boolean(${row('c2b8e510')}.querySelector('.tick'))`),
+  false,
+  'the edited row still shows a verified signature',
 )
 assert.match(
   await evaluate(`document.body.innerText`),

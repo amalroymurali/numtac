@@ -83,22 +83,38 @@
 
   let entry = $derived(docs.peek(chapter.id, 'decisions'))
 
-  let groups = $derived([
-    {
-      key: 'surprise' as const,
-      title: 'Surprises',
-      hint: 'unexpected observations',
-      rows: all.filter((item) => item.kind === 'surprise'),
-      actions: SURPRISE_ACTIONS,
-    },
-    {
-      key: 'decision' as const,
-      title: 'Decisions',
-      hint: 'choices and their authorisation',
-      rows: all.filter((item) => item.kind === 'decision'),
-      actions: DECISION_ACTIONS,
-    },
-  ])
+  // Postponed entries leave the timeline for their own bottom section, so they
+  // cannot hide between older rows. Signing or rejecting one moves it back into
+  // Decisions at the time of that decision.
+  let groups = $derived(
+    [
+      {
+        key: 'surprise' as const,
+        title: 'Surprises',
+        hint: 'unexpected observations',
+        rows: all.filter(
+          (item) => item.kind === 'surprise' && item.status !== 'POSTPONED',
+        ),
+        actions: SURPRISE_ACTIONS,
+      },
+      {
+        key: 'decision' as const,
+        title: 'Decisions',
+        hint: 'choices and their authorisation',
+        rows: all.filter(
+          (item) => item.kind === 'decision' && item.status !== 'POSTPONED',
+        ),
+        actions: DECISION_ACTIONS,
+      },
+      {
+        key: 'backlog' as const,
+        title: 'Backlog',
+        hint: 'postponed, waiting for a decision',
+        rows: all.filter((item) => item.status === 'POSTPONED'),
+        actions: DECISION_ACTIONS,
+      },
+    ].filter((group) => group.key !== 'backlog' || group.rows.length > 0),
+  )
 
   function parametersOf(item: Decision | null): Record<string, unknown> {
     if (!item?.parameters) return {}
@@ -830,27 +846,31 @@
                 <table>
                   <thead>
                     <tr>
-                      <th>ID</th>
                       <th title="set when the decision is signed, rejected or deferred">Decision time</th>
-                      <th>Entry</th>
+                      <th>What</th>
                       <th>Status</th>
-                      <th>Signature</th>
                       <th>Exec</th>
                       <th>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {#each group.rows as item (item.id ?? item.line)}
-                      <tr class:selected={selectedId === item.id} data-decision={item.id}>
-                        <td class="mono">
-                          <button
-                            type="button"
-                            class="pick"
-                            class:active={selectedId === item.id}
-                            title={item.id ?? 'no id'}
-                            onclick={() => (selectedId = item.id)}
-                          >{short(item.id)}</button>
-                        </td>
+                      <!-- The row is the selection surface for Run cmd / Submit.
+                           Every real control inside it is a button, so a click
+                           here only catches the background and the What text. -->
+                      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+                      <!-- svelte-ignore a11y_click_events_have_key_events -->
+                      <tr
+                        class:selected={selectedId === item.id}
+                        data-decision={item.id}
+                        tabindex="0"
+                        onclick={() => (selectedId = item.id)}
+                        onkeydown={(event) => {
+                          if (event.key !== 'Enter' && event.key !== ' ') return
+                          event.preventDefault()
+                          selectedId = item.id
+                        }}
+                      >
                         <td class="mono">{item.timestamp ?? '—'}</td>
                         <td class="entry"><button type="button" class="what" title="Open this decision" onclick={() => (viewingId = item.id)}>{item.what ?? item.action ?? item.heading}</button></td>
                         <td>
@@ -885,7 +905,6 @@
                             <span class="history" title="append-only transitions">{item.historyCount}</span>
                           {/if}
                         </td>
-                        <td class="mono">{short(item.signature)}</td>
                         <td class="exec">
                           <button
                             type="button"
@@ -969,7 +988,7 @@
                       </tr>
                       {#if expandedId === item.id}
                         <tr class="exec-row">
-                          <td colspan="7">
+                          <td colspan="5">
                             <ExecutionList entries={executionsFor(item.id)} chapterId={chapter.id} />
                           </td>
                         </tr>
@@ -1374,6 +1393,19 @@
     color: var(--muted);
   }
 
+  tbody tr {
+    cursor: default;
+  }
+
+  tbody tr:hover td {
+    background: var(--hover);
+  }
+
+  tbody tr:focus-visible {
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
+  }
+
   tr.selected td {
     background: var(--selected);
   }
@@ -1387,28 +1419,6 @@
     font-family: var(--mono);
     font-size: 0.72rem;
     color: var(--muted);
-  }
-
-  .pick {
-    font: inherit;
-    font-family: var(--mono);
-    font-size: 0.72rem;
-    color: var(--muted);
-    background: none;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    padding: 0.05rem 0.3rem;
-    cursor: pointer;
-  }
-
-  .pick:hover {
-    background: var(--hover);
-  }
-
-  .pick.active {
-    color: var(--text);
-    border-color: var(--border-strong);
-    background: var(--panel);
   }
 
   .status {

@@ -161,11 +161,17 @@ append-only `decisions.qmd`:
 - **Decision time** exists only once a decision is made. The `## Decision draft`
   heading carries no time — a draft is not a decision — and the table's
   **Decision time** column is stamped by **Sign**, **Reject** or **Defer**.
-  Proposals and postponements have no decision time (`—`) and wait at the end of
-  their group, so neither can hide between older rows; signing, rejecting or
-  deferring one gives it that moment's time and puts it back in its proper place.
-  The rule lives in `decision_log::summarise`, so the table and any other reader
+  Proposals have no decision time (`—`).
+- **Backlog** is the last section: every **postponed** decision lives there with
+  no decision time, so it cannot hide between older rows. Signing, rejecting or
+  deferring one stamps that moment's time and moves it back into Decisions in
+  its proper place. The section only appears when something is in it. The order
+  rule lives in `decision_log::summarise`, so the table and any other reader
   agree.
+- **Columns** are the five a scientist reads: **Decision time · What · Status ·
+  Exec · Actions**. The internal id and the signature stay in the log, the row
+  tooltip and the viewer popup; they are not columns. A row is selected for
+  **Run cmd** / **Submit** by clicking it (or Enter on a focused row).
 - **Delete** appears only on an unsigned `PROPOSED` row. It asks for a second
   click, then removes the proposal and leaves the rest of the log untouched. A
   signed transition or an execution record protects the row: Delete is not
