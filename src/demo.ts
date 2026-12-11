@@ -366,6 +366,7 @@ function demoIdleAgentRun(chapterPath: string): AgentRunView {
     elapsedMs: 0,
     timeoutMs: null,
     events: [],
+    timeline: [],
     reasoning: '',
     text: '',
     stderr: '',
@@ -400,6 +401,7 @@ function demoBeginAgentRun(
     elapsedMs: 0,
     timeoutMs: null,
     events: [],
+    timeline: [],
     reasoning: '',
     text: '',
     stderr: '',
@@ -419,6 +421,7 @@ function demoBeginAgentRun(
       id: decision.id ?? '',
       task: decision.action ?? 'Run the decision',
       status: 'pending',
+      timestamp: decision.timestamp,
     })),
     brief: [
       { file: 'instruct.qmd', bytes: 1240 },
@@ -451,13 +454,51 @@ function demoPushAgent(kind: string, label: string, detail = ''): void {
     label,
     detail,
   })
+  // The stream keeps the same order as the events; reasoning and tool calls
+  // are added by their own helpers so they keep their full text.
+  if (kind === 'reasoning') {
+    demoStreamAgent('reasoning', detail || label)
+  } else if (kind === 'text') {
+    demoStreamAgent('text', detail || label)
+  } else if (kind !== 'tool') {
+    demoAgentRun.timeline.push({
+      kind,
+      atMs: Date.now(),
+      text: detail ? `${label} · ${detail}` : label,
+      tool: null,
+    })
+  }
   demoAgentRun.elapsedMs = demoAgentRun.startedAtMs
     ? Date.now() - demoAgentRun.startedAtMs
     : 0
 }
 
+/** Appends to the demo stream, merging consecutive blocks of the same kind. */
+function demoStreamAgent(kind: 'reasoning' | 'text', text: string): void {
+  if (!demoAgentRun) return
+  const last = demoAgentRun.timeline.at(-1)
+  if (last && last.kind === kind && !last.tool) {
+    last.text += (kind === 'text' ? '\n' : '\n\n') + text
+    return
+  }
+  demoAgentRun.timeline.push({ kind, atMs: Date.now(), text, tool: null })
+}
+
+/** Records a tool call in the stream and in the flat list. */
+function demoToolAgent(call: { tool: string; status: string; input: string; output: string }): void {
+  if (!demoAgentRun) return
+  demoAgentRun.timeline.push({
+    kind: 'tool',
+    atMs: Date.now(),
+    text: '',
+    tool: { ...call },
+  })
+  demoAgentRun.toolCalls.push({ ...call })
+}
+
 function demoReasonAgent(delta: string): void {
   if (!demoAgentRun) return
+  demoStreamAgent('reasoning', delta.trim())
   demoAgentRun.reasoning += delta
   demoAgentRun.phase = 'Thinking'
   demoAgentRun.elapsedMs = demoAgentRun.startedAtMs
@@ -1293,7 +1334,7 @@ function demoStamp(): string {
         )
         later(1100, () => {
           demoPushAgent('tool', 'read [completed]', 'instruct.qmd → chapter brief')
-          demoAgentRun?.toolCalls.push({
+          demoToolAgent({
             tool: 'read',
             status: 'completed',
             input: 'instruct.qmd',
@@ -1302,7 +1343,7 @@ function demoStamp(): string {
         })
         later(1400, () => {
           demoPushAgent('tool', 'shell [completed]', 'python3 code/run.py → exit 0')
-          demoAgentRun?.toolCalls.push({
+          demoToolAgent({
             tool: 'shell',
             status: 'completed',
             input: 'python3 code/run.py',
@@ -1389,6 +1430,7 @@ function demoStamp(): string {
         demoAgentRun.phase = 'Reading the chapter'
         demoAgentRun.startedAtMs = Date.now()
         demoAgentRun.events = []
+        demoAgentRun.timeline = []
         demoAgentRun.reasoning = ''
         demoAgentRun.text = ''
         demoAgentRun.stderr = ''
@@ -1417,7 +1459,7 @@ function demoStamp(): string {
         )
         later(950, () => {
           demoPushAgent('tool', 'read [completed]', 'code/run.py → 64 lines')
-          demoAgentRun?.toolCalls.push({
+          demoToolAgent({
             tool: 'read',
             status: 'completed',
             input: 'code/run.py',

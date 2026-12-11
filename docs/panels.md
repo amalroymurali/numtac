@@ -215,13 +215,17 @@ append-only `decisions.qmd`:
   **UNKNOWN** and leaves the queue — the app never runs `ssh unknown …`.
   A job like that offers **Set host**: give the ssh target once, the app records
   it on the job, and Poke works from then on.
-  The console streams the model's reasoning, tool calls, tool outputs and stderr
-  as they happen; a failure is shown in the activity log, in the conversation
-  and in a banner, so the model's own error message reaches the scientist
-  instead of being hidden behind the final exit code.
+  The console is one window with three parts: the **Execute queue** (each
+  decision's human-readable time and What — no ids), the **Brief** (the
+  documents embedded in the prompt, with sizes) and one **stream** that shows
+  the model's thinking, its tool calls and its writing in the order they
+  happened, the same shape as the OpenCode web UI. A thinking block collapses
+  on its header; a tool row opens to show its output. A failure is shown in the
+  stream, in a banner and in the conversation, so the model's own error message
+  reaches the scientist instead of being hidden behind the final exit code.
 - **Console** reopens the last Execute run without starting a new one, so the
-  reasoning and tool calls can be inspected after the run finished. The
-  console's **Brief** list shows every chapter document embedded in the prompt
+  stream can be inspected after the run finished. The **Brief** list shows
+  every chapter document embedded in the prompt
   with its size, including `instruct.qmd`; `dashboard.html` is served
   separately and is not part of the prose brief. The **Ask or refine** box
   continues the same OpenCode session: the follow-up is signed as an

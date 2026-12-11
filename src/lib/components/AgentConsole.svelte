@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import type { AgentRunTurn, AgentRunView, ChapterEntry } from '../api'
+  import type { AgentRunTurn, AgentRunView, AgentTimelineItem, ChapterEntry } from '../api'
 
   let {
     open = $bindable(false),
@@ -22,37 +22,46 @@
 
   let message = $state('')
   let showThinking = $state(true)
-  let showOutput = $state(true)
-  let showStderr = $state(false)
-  // Each scroll area follows the bottom independently: scrolling the
-  // conversation up must not be undone by a new event in the activity log.
-  // The flags are captured before the DOM grows, so the decision uses the
-  // position the scientist actually chose, not the post-append one.
-  let followActivity = true
-  let followThread = true
-  let followReasoning = true
-  let forceThread = false
-  let activityEl = $state<HTMLDivElement>()
-  let threadEl = $state<HTMLDivElement>()
-  let reasoningEl = $state<HTMLPreElement>()
+  let openTools = $state<Record<string, boolean>>({})
+  let follow = true
+  let streamEl = $state<HTMLDivElement>()
   let composer = $state<HTMLTextAreaElement>()
 
   let status = $derived(run?.status ?? 'idle')
   let running = $derived(status === 'running')
-  let events = $derived(run?.events ?? [])
   let turns = $derived(run?.turns ?? [])
+  let timeline = $derived(run?.timeline ?? [])
   let queue = $derived(run?.queue ?? [])
   let brief = $derived(run?.brief ?? [])
-  let reasoning = $derived(run?.reasoning ?? '')
-  let output = $derived(run?.text ?? '')
   let stderr = $derived(run?.stderr ?? '')
-  let tools = $derived(run?.toolCalls ?? [])
   let canCancel = $derived(run?.canCancel ?? false)
   let hasSession = $derived(run?.sessionId != null)
   let phase = $derived(run?.phase || (starting ? 'Starting…' : 'Idle'))
   let elapsed = $derived(run?.elapsedMs ?? 0)
   let queueDone = $derived(run?.queueDone ?? 0)
   let queueTotal = $derived(run?.queueTotal ?? 0)
+
+  interface StreamRow {
+    key: string
+    kind: string
+    atMs: number
+    turn?: AgentRunTurn
+    item?: AgentTimelineItem
+  }
+
+  // One stream, like the OpenCode web UI: what the scientist typed, then the
+  // agent's thinking, tool calls and writing in the order they happened.
+  let stream = $derived.by(() => {
+    const rows: StreamRow[] = []
+    for (const turn of turns) {
+      if (turn.role !== 'user') continue
+      rows.push({ key: `user-${turn.atMs}-${rows.length}`, kind: 'user', atMs: turn.atMs, turn })
+    }
+    for (const item of timeline) {
+      rows.push({ key: `item-${item.atMs}-${rows.length}`, kind: item.kind, atMs: item.atMs, item })
+    }
+    return rows.sort((left, right) => left.atMs - right.atMs)
+  })
 
   $effect(() => {
     if (!open) return
@@ -61,39 +70,19 @@
 
   function atBottom(el: HTMLElement | undefined): boolean {
     if (!el) return true
-    return el.scrollHeight - el.scrollTop - el.clientHeight < 32
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 40
   }
 
-  // Before the new events, turns or reasoning enter the DOM, record whether
-  // each pane is following the bottom. After the update, scroll only those.
-  // A pane the scientist scrolled up is left exactly where it is.
+  // Record the position before the DOM grows; after it grows, scroll only a
+  // stream the scientist has not scrolled up.
   $effect.pre(() => {
-    void events.length
-    void reasoning.length
-    void output.length
-    void turns.length
-    void showThinking
-    followActivity = atBottom(activityEl)
-    followThread = forceThread || atBottom(threadEl)
-    followReasoning = atBottom(reasoningEl)
-    forceThread = false
+    void stream.length
+    follow = atBottom(streamEl)
   })
 
   $effect(() => {
-    void events.length
-    void reasoning.length
-    void output.length
-    void turns.length
-    void showThinking
-    if (followActivity && activityEl) {
-      activityEl.scrollTop = activityEl.scrollHeight
-    }
-    if (followThread && threadEl) {
-      threadEl.scrollTop = threadEl.scrollHeight
-    }
-    if (followReasoning && reasoningEl) {
-      reasoningEl.scrollTop = reasoningEl.scrollHeight
-    }
+    void stream.length
+    if (follow && streamEl) streamEl.scrollTop = streamEl.scrollHeight
   })
 
   function close(): void {
@@ -107,7 +96,7 @@
   async function send(): Promise<void> {
     const text = message.trim()
     if (!text || running || sending || !hasSession) return
-    forceThread = true
+    follow = true
     try {
       await onsend(text)
       message = ''
@@ -122,20 +111,16 @@
     return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`
   }
 
-  function formatClock(atMs: number): string {
-    if (!atMs) return ''
-    const date = new Date(atMs)
-    return date.toLocaleTimeString([], {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    })
-  }
-
-  function roleLabel(turn: AgentRunTurn): string {
-    if (turn.role === 'user') return 'You'
-    if (turn.role === 'assistant') return 'Agent'
-    return 'System'
+  /** A decision time, short enough for one line: `14:28` today, `11 Dec 14:28` before. */
+  function formatDecisionTime(stamp: string | null): string {
+    if (!stamp) return '—'
+    const date = new Date(stamp)
+    if (Number.isNaN(date.getTime())) return stamp
+    const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    const today = new Date()
+    if (date.toDateString() === today.toDateString()) return time
+    const day = date.toLocaleDateString([], { day: '2-digit', month: 'short' })
+    return `${day} ${time}`
   }
 
   function formatBytes(bytes: number): string {
@@ -144,6 +129,15 @@
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
   }
 
+  function toolState(status: string | undefined): 'ok' | 'bad' | 'run' {
+    if (status === 'completed') return 'ok'
+    if (status === 'error' || status === 'failed') return 'bad'
+    return 'run'
+  }
+
+  function toggleTool(key: string): void {
+    openTools = { ...openTools, [key]: !openTools[key] }
+  }
 </script>
 
 <svelte:window onkeydown={onKeydown} />
@@ -156,12 +150,7 @@
       if (event.target === event.currentTarget) close()
     }}
   >
-    <div
-      class="panel"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Build agent console"
-    >
+    <div class="panel" role="dialog" aria-modal="true" aria-label="Build agent console">
       <header class="head">
         <div class="title">
           <h2>Build agent</h2>
@@ -178,7 +167,7 @@
       </header>
 
       <div class="body">
-        <aside class="brief">
+        <aside class="side">
           <section class="field">
             <div class="field-head">
               <span class="label">Execute queue</span>
@@ -189,16 +178,14 @@
             {#if queue.length === 0}
               <p class="hint">
                 Press <strong>Execute</strong> in Decisions to run every signed,
-                unexecuted build decision. The model writes only inside
-                <code>code/</code>, <code>data/</code>, <code>plots/</code> and
-                <code>dashboard.html</code>.
+                unexecuted build decision.
               </p>
             {:else}
               <ul class="queue">
                 {#each queue as item (item.id)}
                   <li class:running={item.status === 'running'} class:done={item.status === 'done'} class:failed={item.status === 'failed'}>
                     <span class="dot" class:running={item.status === 'running'} class:done={item.status === 'done'} class:failed={item.status === 'failed'}></span>
-                    <code>{item.id}</code>
+                    <span class="when">{formatDecisionTime(item.timestamp)}</span>
                     <span class="task" title={item.task}>{item.task}</span>
                     <span class="pill" class:ok={item.status === 'done'} class:bad={item.status === 'failed'}>{item.status}</span>
                   </li>
@@ -213,9 +200,7 @@
               <span class="meta">{brief.length} documents</span>
             </div>
             {#if brief.length === 0}
-              <p class="hint">
-                The build brief is assembled when Execute starts.
-              </p>
+              <p class="hint">The build brief is assembled when Execute starts.</p>
             {:else}
               <ul class="brief-list">
                 {#each brief as item (item.file)}
@@ -226,44 +211,112 @@
                 {/each}
               </ul>
               <p class="hint">
-                These documents are embedded in the prompt, capped.
-                <code>dashboard.html</code> is served separately and the
-                <code>decisions.qmd</code> audit log is left out.
+                Embedded in the prompt, capped. <code>decisions.qmd</code> is left
+                out; <code>dashboard.html</code> is served separately.
               </p>
             {/if}
           </section>
 
-          <section class="field">
-            <div class="field-head">
-              <span class="label">Session</span>
-              <span class="meta">
-                {run?.model ?? 'default'}
-                {#if run?.cost != null}· ${run.cost.toFixed(4)}{/if}
-              </span>
-            </div>
-            <p class="session">
-              {run?.sessionId ?? 'no session yet'}
-            </p>
-            {#if run?.currentDecision}
-              <p class="hint">
-                Current: <code>{run.currentDecision}</code>
+          <footer class="side-foot">
+            <span class="meta">{run?.model ?? 'default model'}</span>
+            {#if run?.cost != null}
+              <span class="meta">${run.cost.toFixed(4)}</span>
+            {/if}
+            <span class="meta">
+              {#if run?.timeoutMs}
+                limit {formatDuration(run.timeoutMs)}
+              {:else}
+                No default time limit
+              {/if}
+            </span>
+          </footer>
+        </aside>
+
+        <section class="stream-pane">
+          <div class="stream" bind:this={streamEl}>
+            {#if stream.length === 0 && !running}
+              <p class="hint empty">
+                Nothing yet. Execute the signed decisions, then ask a follow-up
+                here.
               </p>
             {/if}
-            {#if run?.timeoutMs}
-              <p class="hint">Time limit: {formatDuration(run.timeoutMs)}</p>
-            {:else}
-              <p class="hint">No default time limit; press Stop to end the run.</p>
-            {/if}
-          </section>
 
-          <section class="field grow">
-            <label class="label" for="agent-message">Ask or refine</label>
+            {#each stream as row (row.key)}
+              {#if row.kind === 'user' && row.turn}
+                <div class="turn user">
+                  <span class="who">You</span>
+                  <p>{row.turn.text}</p>
+                </div>
+              {:else if row.kind === 'reasoning' && row.item}
+                <div class="thinking">
+                  <button
+                    type="button"
+                    class="block-head"
+                    aria-expanded={showThinking}
+                    onclick={() => (showThinking = !showThinking)}
+                  >
+                    <span class="block-title">Thinking</span>
+                    <span class="block-meta">{showThinking ? 'hide' : `${row.item.text.length} chars`}</span>
+                  </button>
+                  {#if showThinking}
+                    <pre class="reasoning">{row.item.text}</pre>
+                  {/if}
+                </div>
+              {:else if row.kind === 'text' && row.item}
+                <div class="stream-text">
+                  <pre>{row.item.text}</pre>
+                </div>
+              {:else if row.kind === 'tool' && row.item?.tool}
+                {@const tool = row.item.tool}
+                <div class="tool">
+                  <button
+                    type="button"
+                    class="tool-head"
+                    aria-expanded={Boolean(openTools[row.key])}
+                    title="Show the tool output"
+                    onclick={() => toggleTool(row.key)}
+                  >
+                    <span class="tool-name">{tool.tool}</span>
+                    <span class="pill" class:ok={toolState(tool.status) === 'ok'} class:bad={toolState(tool.status) === 'bad'}>{tool.status}</span>
+                    <span class="tool-input">{tool.input || '—'}</span>
+                    <span class="tool-caret">{openTools[row.key] ? '▾' : '▸'}</span>
+                  </button>
+                  {#if openTools[row.key]}
+                    <pre class="tool-body">{tool.output || 'no output'}</pre>
+                  {/if}
+                </div>
+              {:else if row.item}
+                <div class="event mark kind-{row.kind}">
+                  <span class="event-label">{row.item.text}</span>
+                </div>
+              {/if}
+            {/each}
+
+            {#if running}
+              <div class="working">
+                <span class="spinner" aria-hidden="true"></span>
+                <span>{phase}…</span>
+              </div>
+            {/if}
+
+            {#if status === 'cancelled'}
+              <div class="banner warn" role="status">Run cancelled. Run again or send a new instruction when ready.</div>
+            {/if}
+            {#if run?.error}
+              <div class="banner error" role="alert">{run.error}</div>
+            {/if}
+            {#if run?.warning}
+              <div class="banner warn" role="status">{run.warning}</div>
+            {/if}
+          </div>
+
+          <div class="composer">
             <textarea
               id="agent-message"
               bind:this={composer}
               bind:value={message}
               placeholder={hasSession
-                ? 'e.g. The script used the wrong column. Fix it and rerun the plot, then tell me what changed.'
+                ? 'Ask a follow-up, or tell the agent what to fix. ⌘⏎ sends.'
                 : 'Run Execute first, then ask the build agent to refine or explain the result.'}
               spellcheck="false"
               disabled={running || starting || sending || !hasSession}
@@ -274,163 +327,20 @@
                 }
               }}
             ></textarea>
-            <div class="send-row">
-              <span class="meta">
-                {#if running}
-                  {phase} · {formatDuration(elapsed)}
-                {:else if sending}
-                  Sending…
-                {:else}
-                  Follow-ups continue the same build session
-                {/if}
-              </span>
-              <button
-                type="button"
-                class="primary"
-                disabled={running || starting || sending || !hasSession || !message.trim()}
-                onclick={send}
-              >
-                {sending ? 'Sending…' : 'Send'}
-              </button>
-            </div>
-          </section>
-
-          <section class="thread">
-            <div class="field-head">
-              <span class="label">Conversation</span>
-              <span class="meta">{turns.length}</span>
-            </div>
-            <div class="thread-list" bind:this={threadEl}>
-              {#each turns as turn, index (index)}
-                <div class="turn {turn.role} {turn.kind}">
-                  <span class="who">{roleLabel(turn)}</span>
-                  <p>{turn.text}</p>
-                </div>
-              {/each}
-              {#if turns.length === 0}
-                <p class="hint">
-                  Nothing yet. Execute the signed decisions, then ask a follow-up
-                  or a question here.
-                </p>
-              {/if}
-            </div>
-          </section>
-
-        </aside>
-
-        <section class="activity">
-          <div class="activity-head">
-            <span class="label">Activity</span>
-            <span class="meta">{events.length} events · {tools.length} tools</span>
-            <span class="spacer"></span>
             <button
               type="button"
-              class="tiny"
-              class:active={showThinking}
-              onclick={() => (showThinking = !showThinking)}
-            >Thinking</button>
-            <button
-              type="button"
-              class="tiny"
-              class:active={showOutput}
-              onclick={() => (showOutput = !showOutput)}
-            >Output</button>
-            {#if stderr}
-              <button
-                type="button"
-                class="tiny"
-                class:active={showStderr}
-                onclick={() => (showStderr = !showStderr)}
-              >stderr</button>
-            {/if}
+              class="primary"
+              disabled={running || starting || sending || !hasSession || !message.trim()}
+              onclick={send}
+            >{sending ? 'Sending…' : 'Send'}</button>
           </div>
-
-          {#if reasoning}
-            <div class="thinking" class:collapsed={!showThinking}>
-              <div class="block-head">
-                <span>Thinking</span>
-                <span class="meta">{reasoning.length} chars</span>
-              </div>
-              {#if showThinking}
-                <pre bind:this={reasoningEl} class="reasoning">{reasoning}</pre>
-              {/if}
-            </div>
-          {/if}
-
-          <div class="log" bind:this={activityEl}>
-            {#if events.length === 0 && !running}
-              <p class="hint">No activity yet.</p>
-            {/if}
-            {#each events as event (event.seq)}
-              <div class="event {event.kind}">
-                <span class="time">{formatClock(event.atMs)}</span>
-                <span class="kind">{event.kind}</span>
-                <span class="event-label">{event.label}</span>
-                {#if event.detail}<span class="detail">{event.detail}</span>{/if}
-              </div>
-            {/each}
-            {#if running}
-              <div class="event live">
-                <span class="spinner" aria-hidden="true"></span>
-                <span>Working…</span>
-              </div>
-            {/if}
-          </div>
-
-          {#if tools.length > 0}
-            <div class="tools">
-              <div class="block-head">
-                <span>Tool calls</span>
-                <span class="meta">{tools.length}</span>
-              </div>
-              <div class="tool-list">
-                {#each tools as tool, index (index)}
-                  <div class="tool">
-                    <span class="tool-name">{tool.tool}</span>
-                    <span class="pill" class:ok={tool.status === 'completed'} class:bad={tool.status === 'failed' || tool.status === 'error'}>{tool.status}</span>
-                    <span class="tool-input" title={tool.input}>{tool.input || '—'}</span>
-                    <span class="tool-output" title={tool.output}>{tool.output || '—'}</span>
-                  </div>
-                {/each}
-              </div>
-            </div>
-          {/if}
-
-          {#if showOutput && output}
-            <div class="output">
-              <div class="block-head">
-                <span>Model output</span>
-                <span class="meta">{output.length} chars</span>
-              </div>
-              <pre>{output}</pre>
-            </div>
-          {/if}
-
-          {#if showStderr && stderr}
-            <div class="output stderr">
-              <div class="block-head">
-                <span>stderr</span>
-                <span class="meta">{stderr.length} chars</span>
-              </div>
-              <pre>{stderr}</pre>
-            </div>
-          {/if}
-
-          {#if status === 'cancelled'}
-            <div class="banner warn" role="status">Run cancelled. Run again or send a new instruction when ready.</div>
-          {/if}
-          {#if run?.error}
-            <div class="banner error" role="alert">{run.error}</div>
-          {/if}
-          {#if run?.warning}
-            <div class="banner warn" role="status">{run.warning}</div>
-          {/if}
         </section>
       </div>
 
       <footer class="foot">
         <span class="meta">
-          {run?.sessionId ? `session ${run.sessionId}` : 'no session yet'}
+          {#if stderr && status === 'failed'}stderr captured · {/if}
+          {#if queueTotal > 0}{queueDone}/{queueTotal} decisions{/if}
         </span>
         <span class="spacer"></span>
         {#if canCancel}
@@ -456,8 +366,8 @@
   }
 
   .panel {
-    width: min(80rem, 100%);
-    height: min(50rem, 100%);
+    width: min(84rem, 100%);
+    height: min(52rem, 100%);
     display: flex;
     flex-direction: column;
     background: var(--panel);
@@ -556,50 +466,46 @@
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 28rem 1fr;
+    grid-template-columns: 22rem 1fr;
   }
 
-  .brief {
+  /* ---------- left: queue + brief ---------- */
+
+  .side {
     display: flex;
     flex-direction: column;
-    gap: 0.65rem;
+    gap: 0.9rem;
     min-height: 0;
-    padding: 0.7rem 0.8rem;
+    overflow-y: auto;
+    padding: 0.8rem;
     border-right: 1px solid var(--border);
-    overflow: auto;
+    background: var(--panel-alt);
   }
 
   .field {
     display: flex;
     flex-direction: column;
-    gap: 0.3rem;
-    min-height: 0;
+    gap: 0.35rem;
+    min-width: 0;
   }
 
-  .field.grow {
-    flex: 1;
-    min-height: 9rem;
-  }
-
-  .field-head,
-  .activity-head,
-  .block-head {
+  .field-head {
     display: flex;
-    align-items: center;
+    align-items: baseline;
     justify-content: space-between;
     gap: 0.5rem;
   }
 
   .label {
-    font-size: 0.68rem;
-    font-weight: 600;
-    letter-spacing: 0.06em;
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--muted);
   }
 
   .meta {
-    font-size: 0.7rem;
+    font-size: 0.68rem;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
@@ -607,22 +513,12 @@
   .hint {
     margin: 0;
     font-size: 0.72rem;
-    line-height: 1.5;
+    line-height: 1.45;
     color: var(--muted);
   }
 
-  .hint code,
-  .session {
-    font-family: var(--mono);
-    font-size: 0.68rem;
-  }
-
-  .session {
-    margin: 0;
-    color: var(--muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .hint code {
+    font-size: 0.7rem;
   }
 
   .queue {
@@ -631,87 +527,51 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 0.1rem;
+    gap: 0.25rem;
   }
 
   .queue li {
-    display: flex;
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
     align-items: center;
     gap: 0.4rem;
-    padding: 0.18rem 0.3rem;
-    border-radius: 4px;
-    border: 1px solid transparent;
+    padding: 0.25rem 0.35rem;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--panel);
     font-size: 0.72rem;
   }
 
   .queue li.running {
-    background: color-mix(in srgb, var(--accent) 8%, var(--panel));
-    border-color: color-mix(in srgb, var(--accent) 24%, var(--border));
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
   }
 
   .queue li.done {
-    opacity: 0.78;
+    opacity: 0.75;
   }
 
-  .queue code {
-    font-family: var(--mono);
-    font-size: 0.66rem;
+  .queue .when {
+    font-variant-numeric: tabular-nums;
     color: var(--muted);
-    flex: none;
+    white-space: nowrap;
   }
 
   .queue .task {
-    flex: 1;
-    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .brief-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.05rem;
-  }
-
-  .brief-list li {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.1rem 0.3rem;
-    border-radius: 4px;
-    font-size: 0.7rem;
-  }
-
-  .brief-list li:hover {
-    background: var(--hover);
-  }
-
-  .brief-list code {
-    font-family: var(--mono);
-    font-size: 0.66rem;
-  }
-
-  .brief-list .bytes {
-    color: var(--muted);
-    font-size: 0.64rem;
-    font-variant-numeric: tabular-nums;
-  }
-
   .dot {
-    width: 6px;
-    height: 6px;
+    width: 0.4rem;
+    height: 0.4rem;
     border-radius: 50%;
     background: var(--border-strong);
-    flex: none;
   }
 
   .dot.running {
     background: var(--accent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
   }
 
   .dot.done {
@@ -723,327 +583,261 @@
   }
 
   .pill {
-    flex: none;
-    font-size: 0.6rem;
-    text-align: center;
-    border-radius: 999px;
-    border: 1px solid var(--border-strong);
+    font-size: 0.62rem;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
     color: var(--muted);
-    padding: 0 0.3rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    padding: 0 0.32rem;
+    white-space: nowrap;
   }
 
   .pill.ok {
     color: var(--ok);
-    border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+    border-color: color-mix(in srgb, var(--ok) 45%, var(--border-strong));
   }
 
   .pill.bad {
     color: var(--danger);
-    border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+    border-color: color-mix(in srgb, var(--danger) 45%, var(--border-strong));
   }
 
-  textarea {
-    flex: 1;
-    min-height: 7rem;
-    font-family: var(--mono);
-    font-size: 0.76rem;
-    line-height: 1.55;
-    color: var(--text);
-    background: var(--bg);
-    border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    padding: 0.45rem 0.55rem;
-    resize: none;
-  }
-
-  textarea:focus {
-    outline: 2px solid var(--accent);
-    outline-offset: 0;
-  }
-
-  .send-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.6rem;
-  }
-
-  .primary {
-    font: inherit;
-    font-size: 0.76rem;
-    font-weight: 500;
-    color: #fff;
-    background: var(--accent);
-    border: 1px solid var(--accent);
-    border-radius: 6px;
-    padding: 0.24rem 0.75rem;
-    cursor: pointer;
-  }
-
-  .primary:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-
-  .ghost,
-  .danger {
-    font: inherit;
-    font-size: 0.72rem;
-    border-radius: 5px;
-    padding: 0.2rem 0.6rem;
-    cursor: pointer;
-  }
-
-  .ghost {
-    color: var(--text);
-    background: none;
-    border: 1px solid var(--border-strong);
-  }
-
-  .ghost:hover:not(:disabled) {
-    background: var(--hover);
-  }
-
-  .danger {
-    color: var(--danger);
-    background: color-mix(in srgb, var(--danger) 10%, var(--panel));
-    border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--border));
-  }
-
-  .danger:hover {
-    background: color-mix(in srgb, var(--danger) 18%, var(--panel));
-  }
-
-  .ghost:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-
-  .thread {
-    display: flex;
-    flex-direction: column;
-    gap: 0.3rem;
-    flex: 0 1 15rem;
-    min-height: 7rem;
-  }
-
-  .thread-list {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-    padding: 0.25rem;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-  }
-
-  .turn {
+  .brief-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
     display: flex;
     flex-direction: column;
     gap: 0.1rem;
-    padding: 0.3rem 0.4rem;
-    border-radius: 5px;
-    border: 1px solid transparent;
   }
 
-  .turn.user {
-    background: color-mix(in srgb, var(--accent) 8%, var(--panel));
-    border-color: color-mix(in srgb, var(--accent) 20%, var(--border));
-  }
-
-  .turn.assistant {
-    background: var(--panel-alt);
-    border-color: var(--border);
-  }
-
-  .turn.system {
-    color: var(--muted);
+  .brief-list li {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
     font-size: 0.72rem;
   }
 
-  .turn.error p {
-    color: var(--danger);
+  .brief-list code {
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    color: var(--text);
   }
 
-  .who {
+  .bytes {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .side-foot {
+    margin-top: auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--border);
+  }
+
+  /* ---------- right: one flowing stream ---------- */
+
+  .stream-pane {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  .stream {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.8rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+  }
+
+  .hint.empty {
+    padding: 1rem 0;
+  }
+
+  .turn.user {
+    align-self: flex-end;
+    max-width: 80%;
+    background: color-mix(in srgb, var(--accent) 10%, var(--panel-alt));
+    border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--border));
+    border-radius: 9px;
+    padding: 0.4rem 0.6rem;
+  }
+
+  .turn.user .who {
+    display: block;
     font-size: 0.62rem;
-    font-weight: 600;
-    letter-spacing: 0.05em;
+    font-weight: 700;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--muted);
+    margin-bottom: 0.15rem;
   }
 
-  .turn p {
+  .turn.user p {
     margin: 0;
-    font-size: 0.74rem;
-    line-height: 1.45;
+    font-size: 0.8rem;
+    line-height: 1.5;
     white-space: pre-wrap;
   }
 
-  .actions {
-    display: flex;
-    gap: 0.4rem;
-    flex: none;
-  }
-
-  .activity {
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
-    min-height: 0;
-    padding: 0.7rem 0.8rem;
-    overflow: hidden;
-  }
-
-  .activity-head {
-    flex: none;
-  }
-
-  .spacer {
-    flex: 1;
-  }
-
-  .tiny {
-    font: inherit;
-    font-size: 0.66rem;
-    color: var(--muted);
-    background: none;
-    border: 1px solid var(--border);
-    border-radius: 5px;
-    padding: 0.1rem 0.4rem;
-    cursor: pointer;
-  }
-
-  .tiny.active {
-    color: var(--text);
-    background: var(--hover);
-    border-color: var(--border-strong);
-  }
-
   .thinking {
-    flex: 0 1 14rem;
-    min-height: 3rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-  }
-
-  .thinking.collapsed {
-    flex: none;
+    border-left: 2px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+    padding-left: 0.6rem;
   }
 
   .block-head {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    width: 100%;
+    font: inherit;
     font-size: 0.68rem;
-    font-weight: 600;
+    color: var(--muted);
+    background: none;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .block-title {
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .block-meta {
     color: var(--muted);
   }
 
   .reasoning {
-    flex: 1;
-    min-height: 0;
-    margin: 0;
-    overflow: auto;
+    margin: 0.25rem 0 0;
     font-family: var(--mono);
-    font-size: 0.7rem;
+    font-size: 0.72rem;
     line-height: 1.5;
+    color: var(--muted);
     white-space: pre-wrap;
-    color: var(--text);
-    background: color-mix(in srgb, var(--accent) 5%, var(--bg));
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.4rem 0.5rem;
+    word-break: break-word;
+    max-height: 22rem;
+    overflow-y: auto;
   }
 
-  .log {
-    flex: 1;
-    min-height: 4rem;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    padding: 0.25rem;
-    background: var(--bg);
+  .stream-text pre {
+    margin: 0;
+    font-family: inherit;
+    font-size: 0.82rem;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .tool {
     border: 1px solid var(--border);
     border-radius: 6px;
+    background: var(--panel-alt);
+    overflow: hidden;
+  }
+
+  .tool-head {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.45rem;
+    width: 100%;
+    font: inherit;
+    font-size: 0.72rem;
+    color: var(--text);
+    background: none;
+    border: none;
+    padding: 0.28rem 0.5rem;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .tool-head:hover {
+    background: var(--hover);
+  }
+
+  .tool-name {
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    color: var(--accent);
+  }
+
+  .tool-input {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--muted);
+  }
+
+  .tool-caret {
+    color: var(--muted);
+  }
+
+  .tool-body {
+    margin: 0;
+    padding: 0.4rem 0.6rem;
+    border-top: 1px solid var(--border);
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    line-height: 1.45;
+    color: var(--muted);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 18rem;
+    overflow-y: auto;
   }
 
   .event {
     display: flex;
-    align-items: baseline;
     gap: 0.4rem;
-    padding: 0.16rem 0.3rem;
-    border-radius: 4px;
-    font-size: 0.72rem;
-  }
-
-  .event:hover {
-    background: var(--hover);
-  }
-
-  .event .time {
-    flex: none;
-    font-family: var(--mono);
-    font-size: 0.62rem;
+    font-size: 0.68rem;
     color: var(--muted);
-  }
-
-  .event .kind {
-    flex: none;
-    min-width: 4.6rem;
-    font-size: 0.6rem;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--muted);
+    padding-left: 0.1rem;
   }
 
   .event-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
 
-  .event .detail {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--muted);
-    font-family: var(--mono);
-    font-size: 0.66rem;
-  }
-
-  .event.error .event-label,
-  .event.error .detail,
-  .event.stderr .event-label,
-  .event.stderr .detail {
+  .event.kind-error .event-label {
     color: var(--danger);
   }
 
-  .event.tool .event-label {
-    color: var(--accent);
+  .event.kind-stderr .event-label {
+    color: var(--warn);
+    font-family: var(--mono);
   }
 
-  .event.reasoning .event-label {
-    color: var(--ok);
+  .event.kind-status .event-label {
+    color: var(--text);
   }
 
-  .event.live {
-    color: var(--muted);
+  .working {
+    display: flex;
     align-items: center;
+    gap: 0.45rem;
+    font-size: 0.72rem;
+    color: var(--muted);
   }
 
   .spinner {
-    width: 10px;
-    height: 10px;
-    border: 1.5px solid var(--border-strong);
+    width: 0.7rem;
+    height: 0.7rem;
+    border: 2px solid var(--border-strong);
     border-top-color: var(--accent);
     border-radius: 50%;
     animation: spin 0.8s linear infinite;
-    flex: none;
   }
 
   @keyframes spin {
@@ -1052,115 +846,107 @@
     }
   }
 
-  .tools {
-    flex: 0 1 9rem;
-    min-height: 3rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-  }
-
-  .tool-list {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--bg);
-  }
-
-  .tool {
-    display: grid;
-    grid-template-columns: 5rem 5rem minmax(0, 1fr) minmax(0, 1.2fr);
-    gap: 0.4rem;
-    align-items: baseline;
-    padding: 0.18rem 0.35rem;
-    font-size: 0.7rem;
-  }
-
-  .tool:hover {
-    background: var(--hover);
-  }
-
-  .tool-name {
-    font-family: var(--mono);
-    font-size: 0.68rem;
-    color: var(--accent);
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .tool-input,
-  .tool-output {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-family: var(--mono);
-    font-size: 0.66rem;
-    color: var(--muted);
-  }
-
-  .output {
-    flex: 0 1 10rem;
-    min-height: 3rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-  }
-
-  .output.stderr {
-    flex: 0 1 7rem;
-  }
-
-  .output pre {
-    flex: 1;
-    min-height: 0;
-    margin: 0;
-    overflow: auto;
-    font-family: var(--mono);
-    font-size: 0.7rem;
-    line-height: 1.5;
-    white-space: pre-wrap;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.4rem 0.5rem;
-  }
-
-  .output.stderr pre {
-    color: var(--warn);
-  }
-
   .banner {
-    flex: none;
-    padding: 0.35rem 0.55rem;
-    border-radius: 6px;
     font-size: 0.74rem;
+    border-radius: 6px;
+    padding: 0.35rem 0.55rem;
   }
 
   .banner.error {
     color: var(--danger);
     background: color-mix(in srgb, var(--danger) 10%, var(--panel));
-    border: 1px solid color-mix(in srgb, var(--danger) 30%, var(--border));
+    border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
   }
 
   .banner.warn {
     color: var(--warn);
     background: color-mix(in srgb, var(--warn) 10%, var(--panel));
-    border: 1px solid color-mix(in srgb, var(--warn) 30%, var(--border));
+    border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border));
+  }
+
+  .composer {
+    display: flex;
+    gap: 0.45rem;
+    padding: 0.6rem 1rem;
+    border-top: 1px solid var(--border);
+    background: var(--panel-alt);
+    flex: none;
+  }
+
+  textarea {
+    flex: 1;
+    min-height: 2.4rem;
+    max-height: 7rem;
+    resize: vertical;
+    font: inherit;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    padding: 0.4rem 0.55rem;
+  }
+
+  textarea:focus {
+    outline: none;
+    border-color: var(--accent);
+  }
+
+  .primary {
+    align-self: flex-end;
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--panel);
+    background: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    padding: 0.42rem 0.9rem;
+    cursor: pointer;
+  }
+
+  .primary:disabled {
+    opacity: 0.45;
+    cursor: default;
   }
 
   .foot {
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    padding: 0.4rem 0.9rem;
+    padding: 0.45rem 0.9rem;
     border-top: 1px solid var(--border);
     background: var(--panel-alt);
     flex: none;
+  }
+
+  .spacer {
+    flex: 1;
+  }
+
+  .danger,
+  .ghost {
+    font: inherit;
+    font-size: 0.74rem;
+    border-radius: 5px;
+    padding: 0.2rem 0.6rem;
+    cursor: pointer;
+    background: none;
+  }
+
+  .danger {
+    color: var(--danger);
+    border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border-strong));
+  }
+
+  .ghost {
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+  }
+
+  .danger:hover,
+  .ghost:hover {
+    background: var(--hover);
   }
 </style>

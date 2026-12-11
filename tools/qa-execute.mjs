@@ -135,20 +135,31 @@ const labels = await evaluate(
   `[...document.querySelectorAll('.event .event-label')].map((node) => node.textContent.trim())`,
 )
 assert.ok(labels.some((label) => label.includes('Decision 1 of 1')), 'the queue phase is missing')
-assert.ok(labels.some((label) => label.includes('read [completed]')), 'the read tool call is missing')
-assert.ok(labels.some((label) => label.includes('shell [completed]')), 'the shell tool call is missing')
+const toolNames = await evaluate(
+  `[...document.querySelectorAll('.tool .tool-name')].map((node) => node.textContent.trim())`,
+)
+assert.ok(toolNames.includes('read'), 'the read tool call is missing')
+assert.ok(toolNames.includes('shell'), 'the shell tool call is missing')
 
-const turns = await evaluate(
-  `[...document.querySelectorAll('.turn')].map((node) => node.innerText.replace(/\\s+/g, ' ').trim())`,
+const written = await evaluate(
+  `[...document.querySelectorAll('.stream-text')].map((node) => node.innerText.replace(/\\s+/g, ' ').trim())`,
 )
 assert.ok(
-  turns.some((turn) => turn.includes('I read the brief')),
-  'the build result turn is missing',
+  written.some((text) => text.includes('updated code/run.py')),
+  'the agent output is missing from the stream',
 )
 const queue = await evaluate(
   `[...document.querySelectorAll('.queue li')].map((node) => node.innerText.replace(/\\s+/g, ' ').trim())`,
 )
-assert.ok(queue.some((row) => row.includes('e5c82b5e')), 'the queued decision is missing')
+assert.ok(queue.some((row) => row.includes('test')), 'the queued decision is missing')
+assert.ok(
+  queue.some((row) => /^\d{2}:\d{2}/.test(row)),
+  'the queue row has no human-readable decision time',
+)
+assert.ok(
+  queue.every((row) => !/[0-9a-f]{8}-[0-9a-f]{4}/.test(row)),
+  'the queue still shows a decision id',
+)
 
 const brief = await evaluate(
   `[...document.querySelectorAll('.brief-list code')].map((node) => node.textContent.trim())`,
@@ -185,8 +196,10 @@ assert.ok(
   'the user chat turn is missing',
 )
 assert.ok(
-  chatTurns.some((turn) => turn.includes('I changed the column')),
-  'the assistant chat turn is missing',
+  (await evaluate(
+    `[...document.querySelectorAll('.stream-text')].map((node) => node.innerText).join(' ')`,
+  )).includes('I changed the column'),
+  'the assistant chat reply is missing',
 )
 
 const shot = await send('Page.captureScreenshot', { format: 'png' })
@@ -226,7 +239,7 @@ assert.ok(
   `the model error is missing from the banner: ${banner}`,
 )
 const errorEvents = await evaluate(
-  `[...document.querySelectorAll('.event.error .event-label')].map((node) => node.textContent.trim())`,
+  `[...document.querySelectorAll('.event.kind-error .event-label')].map((node) => node.textContent.trim())`,
 )
 assert.ok(
   errorEvents.some((label) => label.includes('Execution failed')),

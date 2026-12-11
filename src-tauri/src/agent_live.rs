@@ -55,6 +55,26 @@ pub struct AgentTurn {
     pub cost: Option<f64>,
 }
 
+/// One block in the single flowing stream the console shows: a thinking
+/// paragraph, a piece of writing, a tool call, or a phase/status line.
+///
+/// Consecutive reasoning or text chunks are merged into one block, and a tool
+/// call is updated in place, so the stream reads like the OpenCode web UI
+/// instead of a list of deltas.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentTimelineItem {
+    /// `reasoning`, `text`, `tool`, `phase`, `status`, `stderr` or `error`.
+    pub kind: String,
+    pub at_ms: u64,
+    /// The block's growing body for reasoning and text; the label for the rest.
+    pub text: String,
+    pub tool: Option<ToolCall>,
+    /// Groups the updates of one tool call; not sent to the UI.
+    #[serde(skip)]
+    pub tool_id: Option<String>,
+}
+
 /// One signed decision in the Execute queue.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +83,8 @@ pub struct AgentQueueItem {
     pub task: String,
     /// `pending`, `running`, `done`, `failed` or `cancelled`.
     pub status: String,
+    /// The decision time, for the human-readable queue line.
+    pub timestamp: Option<String>,
 }
 
 /// One chapter document embedded in the build prompt.
@@ -88,6 +110,8 @@ pub struct AgentRunView {
     /// the run has no default time limit; Stop ends it.
     pub timeout_ms: Option<u64>,
     pub events: Vec<AgentEvent>,
+    /// The flowing stream: thinking, tool calls and writing in one sequence.
+    pub timeline: Vec<AgentTimelineItem>,
     pub reasoning: String,
     pub text: String,
     pub stderr: String,
@@ -118,6 +142,7 @@ impl AgentRunView {
             elapsed_ms: 0,
             timeout_ms: None,
             events: Vec::new(),
+            timeline: Vec::new(),
             reasoning: String::new(),
             text: String::new(),
             stderr: String::new(),
@@ -147,6 +172,7 @@ struct Run {
     ended_at_ms: Option<u64>,
     timeout_ms: Option<u64>,
     events: Vec<AgentEvent>,
+    timeline: Vec<AgentTimelineItem>,
     reasoning: String,
     text: String,
     stderr: String,
@@ -181,6 +207,7 @@ impl Run {
             ended_at_ms: None,
             timeout_ms: None,
             events: Vec::new(),
+            timeline: Vec::new(),
             reasoning: String::new(),
             text: String::new(),
             stderr: String::new(),
@@ -212,6 +239,7 @@ impl Run {
         self.ended_at_ms = None;
         self.timeout_ms = None;
         self.events.clear();
+        self.timeline.clear();
         self.reasoning.clear();
         self.text.clear();
         self.stderr.clear();
@@ -244,6 +272,7 @@ impl Run {
             elapsed_ms: self.elapsed_ms(),
             timeout_ms: self.timeout_ms,
             events: self.events.clone(),
+            timeline: self.timeline.clone(),
             reasoning: self.reasoning.clone(),
             text: self.text.clone(),
             stderr: self.stderr.clone(),
@@ -265,16 +294,95 @@ impl Run {
 
     fn push(&mut self, kind: &str, label: impl Into<String>, detail: impl Into<String>) {
         self.seq += 1;
+        let label = label.into();
+        let detail = detail.into();
         self.events.push(AgentEvent {
             seq: self.seq,
             at_ms: now_ms(),
             kind: kind.to_string(),
-            label: label.into(),
-            detail: detail.into(),
+            label: label.clone(),
+            detail: detail.clone(),
         });
         if self.events.len() > MAX_EVENTS {
             self.events.remove(0);
         }
+        // One-line markers (phase, status, error, stderr, stdout) also belong in
+        // the flowing stream. Reasoning, text and tool calls are added by their
+        // own handlers, which keep the full text.
+        if !matches!(kind, "reasoning" | "text" | "tool") {
+            let line = if detail.trim().is_empty() {
+                label
+            } else {
+                format!("{label} · {detail}")
+            };
+            self.mark(kind, line);
+        }
+    }
+
+    /// Appends to the flowing stream. Consecutive chunks of the same kind stay
+    /// in one block: reasoning paragraphs are separated by a blank line and
+    /// writing by a single newline, exactly like the parts the agent emits.
+    fn stream(&mut self, kind: &str, text: &str) {
+        let text = text.trim_end();
+        if text.trim().is_empty() {
+            return;
+        }
+        if let Some(last) = self.timeline.last_mut() {
+            if last.kind == kind && last.tool.is_none() {
+                if !last.text.is_empty() {
+                    last.text.push_str(if kind == "text" { "\n" } else { "\n\n" });
+                }
+                last.text.push_str(text);
+                let max = if kind == "reasoning" {
+                    MAX_REASONING_CHARS
+                } else {
+                    MAX_TEXT_CHARS
+                };
+                cap(&mut last.text, max);
+                return;
+            }
+        }
+        self.timeline.push(AgentTimelineItem {
+            kind: kind.to_string(),
+            at_ms: now_ms(),
+            text: text.to_string(),
+            tool: None,
+            tool_id: None,
+        });
+    }
+
+    /// A one-line marker: a phase, a status change, an error, stderr.
+    fn mark(&mut self, kind: &str, text: impl Into<String>) {
+        self.timeline.push(AgentTimelineItem {
+            kind: kind.to_string(),
+            at_ms: now_ms(),
+            text: text.into(),
+            tool: None,
+            tool_id: None,
+        });
+    }
+
+    /// Records a tool call, or updates the block of the same call when the
+    /// agent reports it again with a new status or output.
+    fn tool_step(&mut self, id: &str, call: ToolCall) {
+        if !id.is_empty() {
+            if let Some(item) = self
+                .timeline
+                .iter_mut()
+                .rev()
+                .find(|item| item.tool_id.as_deref() == Some(id))
+            {
+                item.tool = Some(call);
+                return;
+            }
+        }
+        self.timeline.push(AgentTimelineItem {
+            kind: "tool".to_string(),
+            at_ms: now_ms(),
+            text: String::new(),
+            tool: Some(call),
+            tool_id: (!id.is_empty()).then(|| id.to_string()),
+        });
     }
 
     fn turn(&mut self, role: &str, kind: &str, text: impl Into<String>) {
@@ -359,6 +467,7 @@ impl AgentLiveState {
                 id: decision.id.clone().unwrap_or_default(),
                 task: task_of(decision),
                 status: "pending".to_string(),
+                timestamp: decision.timestamp.clone(),
             });
         }
         guard.turn(
@@ -650,7 +759,7 @@ fn run_queue(
             guard.push(
                 "phase",
                 format!("Decision {} of {}", index + 1, decisions.len()),
-                format!("{id} — {}", one_line(&task, 120)),
+                one_line(&task, 160),
             );
             guard.turn("system", "decision", format!("{id} — {task}"));
         }
@@ -1033,6 +1142,7 @@ fn handle_stream_line(line: &str, is_stderr: bool, run: &Arc<Mutex<Run>>) {
                 }
                 guard.reasoning.push_str(text);
                 cap(&mut guard.reasoning, MAX_REASONING_CHARS);
+                guard.stream("reasoning", text);
                 guard.push("reasoning", "Thinking", one_line(text, MAX_DETAIL_CHARS));
             }
             guard.phase = "Thinking".to_string();
@@ -1048,6 +1158,7 @@ fn handle_stream_line(line: &str, is_stderr: bool, run: &Arc<Mutex<Run>>) {
                 }
                 guard.text.push_str(text);
                 cap(&mut guard.text, MAX_TEXT_CHARS);
+                guard.stream("text", text);
                 guard.push("text", "Writing", one_line(text, MAX_DETAIL_CHARS));
             }
             guard.phase = "Writing".to_string();
@@ -1097,6 +1208,7 @@ fn handle_stream_line(line: &str, is_stderr: bool, run: &Arc<Mutex<Run>>) {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string();
+            guard.tool_step(&id, call.clone());
             if let Some(index) = guard.tool_ids.get(&id).copied() {
                 if let Some(existing) = guard.tool_calls.get_mut(index) {
                     *existing = call;
@@ -1346,6 +1458,71 @@ mod tests {
         assert_eq!(view.cost, Some(0.0125));
         assert!(view.events.iter().any(|event| event.kind == "reasoning"));
         assert!(view.events.iter().any(|event| event.kind == "tool"));
+    }
+
+    #[test]
+    fn the_timeline_keeps_thinking_tools_and_writing_in_order() {
+        let run = run();
+        for (kind, text) in [
+            ("reasoning", "First thought."),
+            ("reasoning", "Second thought."),
+            ("text", "Reading the brief."),
+        ] {
+            handle_stream_line(
+                &json!({ "type": kind, "part": { "text": text } }).to_string(),
+                false,
+                &run,
+            );
+        }
+        handle_stream_line(
+            &json!({
+                "type": "tool_use",
+                "part": {
+                    "id": "call-9",
+                    "tool": "read",
+                    "state": { "status": "running", "input": { "filePath": "brief.qmd" } }
+                }
+            })
+            .to_string(),
+            false,
+            &run,
+        );
+        handle_stream_line(
+            &json!({
+                "type": "tool_use",
+                "part": {
+                    "id": "call-9",
+                    "tool": "read",
+                    "state": {
+                        "status": "completed",
+                        "input": { "filePath": "brief.qmd" },
+                        "output": "12 lines"
+                    }
+                }
+            })
+            .to_string(),
+            false,
+            &run,
+        );
+        handle_stream_line(
+            &json!({ "type": "text", "part": { "text": "Done." } }).to_string(),
+            false,
+            &run,
+        );
+
+        let view = run.lock().unwrap().view();
+        let kinds: Vec<&str> = view.timeline.iter().map(|item| item.kind.as_str()).collect();
+        assert_eq!(kinds, vec!["reasoning", "text", "tool", "text"]);
+        assert_eq!(
+            view.timeline[0].text,
+            "First thought.\n\nSecond thought.",
+            "consecutive thinking must merge into one block"
+        );
+        assert_eq!(view.timeline[1].text, "Reading the brief.");
+        let tool = view.timeline[2].tool.as_ref().expect("the tool block is missing");
+        assert_eq!(tool.status, "completed", "the tool block was not updated in place");
+        assert_eq!(tool.output, "12 lines");
+        assert_eq!(view.timeline[3].text, "Done.");
     }
 
     #[test]

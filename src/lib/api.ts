@@ -414,6 +414,19 @@ export interface AgentRunEvent {
   detail: string
 }
 
+/**
+ * One block of the console's flowing stream: a thinking paragraph, a piece of
+ * writing, a tool call, or a phase/status line, in the order they happened.
+ */
+export interface AgentTimelineItem {
+  /** `reasoning`, `text`, `tool`, `phase`, `status`, `stderr` or `error`. */
+  kind: string
+  atMs: number
+  /** The growing body for reasoning and text; the label for the rest. */
+  text: string
+  tool: AgentToolCall | null
+}
+
 /** One user/assistant/system row in the Execute console's conversation. */
 export interface AgentRunTurn {
   role: string
@@ -432,6 +445,8 @@ export interface AgentQueueItem {
   task: string
   /** `pending`, `running`, `done`, `failed` or `cancelled`. */
   status: string
+  /** The decision time, shown as a human-readable stamp. */
+  timestamp: string | null
 }
 
 /** One chapter document embedded in the build prompt. */
@@ -452,6 +467,8 @@ export interface AgentRunView {
   /** The current decision's explicit timeout; `null` means no default limit. */
   timeoutMs: number | null
   events: AgentRunEvent[]
+  /** Thinking, tool calls and writing in one sequence. */
+  timeline: AgentTimelineItem[]
   reasoning: string
   text: string
   stderr: string
