@@ -32,12 +32,17 @@ export function whatOffset(template: string): number {
 }
 
 function section(block: string, name: string): string {
-  const heading = new RegExp(`^###\\s+${name}\\s*$`, 'm')
+  // The heading may carry its text on the same line — `### What Rerun …` is a
+  // normal way to write it — so the remainder of that line is part of the
+  // section, not a missing section.
+  const heading = new RegExp(`^###\\s+${name}[ \\t]*(.*)$`, 'm')
   const match = block.match(heading)
   if (!match || match.index === undefined) return ''
+  const inline = (match[1] ?? '').trim()
   const rest = block.slice(match.index + match[0].length)
   const next = rest.search(/^#{2,3}\s/m)
-  return (next >= 0 ? rest.slice(0, next) : rest).trim()
+  const body = (next >= 0 ? rest.slice(0, next) : rest).trim()
+  return [inline, body].filter((part) => part.length > 0).join('\n')
 }
 
 export function findDrafts(text: string): DecisionDraft[] {

@@ -485,9 +485,12 @@
   /** Creates an unsigned proposal from the draft at the cursor, then switches
    *  to the Decisions panel. Signing stays a separate, explicit click. */
   async function pushDraft(): Promise<void> {
-    if (!entry?.file || !handle || pushing) return
+    if (!entry?.file || pushing) return
+    // The editor handle can be missing while a panel remounts; the draft at
+    // the cursor is a convenience, never a requirement.
+    const cursor = handle?.cursorOffset() ?? entry.buffer.length
     const draft =
-      draftAt(entry.buffer, handle.cursorOffset()) ?? drafts[drafts.length - 1] ?? null
+      draftAt(entry.buffer, cursor) ?? drafts[drafts.length - 1] ?? null
     if (!draft) {
       error = 'No decision draft in the ScratchPad.'
       return
@@ -883,6 +886,10 @@
 
   {#if notice}
     <div class="banner ok" role="status">{notice}</div>
+  {/if}
+
+  {#if error}
+    <div class="banner warn" role="alert">{error}</div>
   {/if}
 
   {#if entry?.error}

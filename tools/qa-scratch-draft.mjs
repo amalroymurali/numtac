@@ -131,9 +131,67 @@ await evaluate(
 await sleep(600)
 assert.match(await editorText(), new RegExp(what.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), 'the draft left the ScratchPad')
 
+// A draft whose What text sits on the heading line — `### What Rerun …` — is
+// still a draft. It used to parse as empty and leave the button silently dead.
+const inline = 'Inline heading draft QA'
+const doc = await evaluate(`window.__NUMTAC_DEMO__.doc('chapter-01::scratchpad')`)
+assert.ok(doc, 'the ScratchPad fixture is missing')
+const inlineDoc =
+  `\n\n## Decision draft — inline\n\n### What ${inline}\n\n### Why written on the heading line\n` + doc
+await evaluate(
+  `window.__NUMTAC_DEMO__.externalEdit('chapter-01', 'scratchpad', ${JSON.stringify(inlineDoc)})`,
+)
+await waitFor(
+  `(document.querySelector('.cm-content')?.innerText ?? '').includes(${JSON.stringify(inline)})`,
+  5_000,
+  'the inline draft to reach the editor',
+)
+await evaluate(
+  `[...document.querySelectorAll('button')].find((b) => b.innerText.includes('Push as proposal'))?.click()`,
+)
+await waitFor(
+  `document.querySelector('[data-stage][aria-selected="true"]')?.dataset.stage === 'decisions'`,
+  5_000,
+  'the Decisions panel after the inline push',
+)
+await waitFor(
+  `Boolean([...document.querySelectorAll('tr[data-decision]')].find((row) => row.innerText.includes(${JSON.stringify(inline)})))`,
+  5_000,
+  'the inline draft proposal',
+)
+
+// A draft with no What says so in the panel instead of doing nothing.
+await evaluate(`[...document.querySelectorAll('[data-stage="scratchpad"]')][0]?.click()`)
+await sleep(600)
+await evaluate(
+  `window.__NUMTAC_DEMO__.externalEdit('chapter-01', 'scratchpad', ${JSON.stringify('\n\n## Decision draft — empty\n\n### What\n\n### Why nothing written yet\n')})`,
+)
+await waitFor(
+  `(document.querySelector('.cm-content')?.innerText ?? '').includes('Decision draft — empty')`,
+  5_000,
+  'the empty draft',
+)
+await evaluate(
+  `[...document.querySelectorAll('button')].find((b) => b.innerText.includes('Push as proposal'))?.click()`,
+)
+await waitFor(
+  `[...document.querySelectorAll('.banner.warn')].some((b) => b.innerText.includes('Write a What line'))`,
+  5_000,
+  'a visible complaint about the empty What',
+)
+assert.equal(
+  await evaluate(
+    `document.querySelector('[data-stage][aria-selected="true"]')?.dataset.stage`,
+  ),
+  'scratchpad',
+  'an empty draft should not leave the ScratchPad',
+)
+
 const { data } = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(data, 'base64'))
 console.log('draft: New decision opens the ScratchPad with a What/Why template')
 console.log('draft: Push as proposal creates an unsigned PROPOSED decision and lands there')
+console.log('draft: a What written on the heading line is pushed, not ignored')
+console.log('draft: an empty What is reported in the panel, not silently dropped')
 console.log(`screenshot: ${out}`)
 socket.close()

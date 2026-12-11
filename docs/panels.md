@@ -180,6 +180,9 @@ append-only `decisions.qmd`:
   **⇪ Push as proposal** creates an **unsigned PROPOSED** decision and returns
   to the table. Signing is always a separate click; nothing is ever signed
   silently. The draft stays in the ScratchPad, so copies there are expected.
+  The What text may sit on the heading line (`### What Rerun …`) or below it.
+  A draft with no What, or a push the backend refuses, says so in a banner in
+  the panel instead of doing nothing.
 - **EXECUTE n** opens the **Build agent** console and runs every signed,
   verified build decision that has no successful agent execution yet and whose
   last attempt did not fail. A decision whose job is still **SQUEUED** or
