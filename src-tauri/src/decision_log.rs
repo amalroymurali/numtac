@@ -1239,6 +1239,53 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
     })
 }
 
+/// Records that a signed decision's work is done.
+///
+/// Completion is an execution fact, not a new authorisation: the decision keeps
+/// its `SIGNED` status and signature, and the append-only log gains a
+/// `### Completed <time> [ok]` block tied by `- decision: <id>`, read exactly
+/// like `### Agent` / `### Job`. It is refused for a decision that is not
+/// signed, and idempotent: a decision already completed is returned unchanged.
+pub fn complete(chapter: &Path, id: &str, note: &str) -> AppResult<Decision> {
+    let file = fs_guard::read_stage_file(chapter, "decisions")?;
+    let blocks = parse_decisions(&file.text);
+    let current = blocks
+        .iter()
+        .rev()
+        .find(|decision| decision.id.as_deref() == Some(id))
+        .ok_or_else(|| AppError::new("unknownDecision", format!("no decision with id {id}")))?;
+
+    if current.status != "SIGNED" {
+        return Err(AppError::new(
+            "notSigned",
+            format!(
+                "decision {id} is {}; only a SIGNED decision can be completed",
+                current.status
+            ),
+        ));
+    }
+
+    let already = parse_executions(&file.text)
+        .iter()
+        .any(|entry| entry.decision_id == id && entry.kind == "completed");
+    if !already {
+        let at = signing::now_iso8601();
+        let by = signing::current_user();
+        let mut block = format!("### Completed {at} [ok]\n- decision: {id}\n- by: {by}");
+        let note = one_line(note);
+        if !note.is_empty() {
+            block.push_str(&format!("\n- note: {note}"));
+        }
+        append(chapter, &block)?;
+    }
+
+    let text = fs_guard::read_stage_file(chapter, "decisions")?.text;
+    summarise(parse_decisions(&text))
+        .into_iter()
+        .find(|decision| decision.id.as_deref() == Some(id))
+        .ok_or_else(|| AppError::new("unknownDecision", format!("no decision with id {id}")))
+}
+
 /// Deletes an unsigned proposal.
 ///
 /// This is the one exception to the append-only rule, and it is deliberately
@@ -2076,6 +2123,51 @@ mod tests {
             .unwrap();
         assert!(!explicit.inferred, "a recorded value is never inferred");
         assert_eq!(explicit.value, "0.5 mm");
+    }
+
+    #[test]
+    fn completion_is_an_execution_record_not_a_new_status() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        fs::write(chapter.join(DECISIONS_FILE), "# Workbench\n").unwrap();
+
+        let proposal = propose(&chapter, "decision", "Run the gate", "{}").unwrap();
+        let id = proposal.id.clone().unwrap();
+        let signed = transition(&chapter, &id, "SIGNED").unwrap();
+        assert!(signed.verified);
+
+        let completed = complete(&chapter, &id, "the bot reported done").unwrap();
+        assert_eq!(
+            completed.status, "SIGNED",
+            "completion must not change the authorisation status"
+        );
+        assert!(completed.verified, "the signature must still verify");
+
+        let executions = list_executions(&chapter).unwrap();
+        let done: Vec<_> = executions
+            .iter()
+            .filter(|entry| entry.decision_id == id && entry.kind == "completed")
+            .collect();
+        assert_eq!(done.len(), 1, "one completion record");
+        assert_eq!(done[0].status, "ok");
+
+        // Idempotent: a second call adds nothing.
+        complete(&chapter, &id, "").unwrap();
+        let executions = list_executions(&chapter).unwrap();
+        assert_eq!(
+            executions
+                .iter()
+                .filter(|entry| entry.decision_id == id && entry.kind == "completed")
+                .count(),
+            1,
+            "completion must not be recorded twice"
+        );
+
+        // A proposal has no authorisation to complete.
+        let draft = propose(&chapter, "decision", "Another", "{}").unwrap();
+        let error = complete(&chapter, draft.id.as_deref().unwrap(), "").unwrap_err();
+        assert_eq!(error.code, "notSigned");
     }
 
     #[test]

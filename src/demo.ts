@@ -902,6 +902,35 @@ function demoStamp(): string {
       case 'list_executions':
         return structuredClone(executionsState)
 
+      case 'complete_decision': {
+        const decision = decisionsState.find((entry) => entry.id === args.id)
+        if (!decision) fail('unknownDecision', `no decision with id ${String(args.id)}`)
+        if (decision.status !== 'SIGNED') {
+          fail('notSigned', `decision ${String(args.id)} is ${decision.status}`)
+        }
+        const id = decision.id ?? ''
+        if (!executionsState.some((entry) => entry.decisionId === id && entry.kind === 'completed')) {
+          executionsState.push({
+            kind: 'completed',
+            timestamp: demoStamp(),
+            status: 'ok',
+            decisionId: id,
+            line: executionsState.length + 1,
+            agent: null,
+            model: null,
+            task: null,
+            command: null,
+            exitCode: null,
+            durationMs: null,
+            cost: null,
+            toolCalls: [],
+            output: String(args.note ?? ''),
+            stderr: '',
+          })
+        }
+        return structuredClone(decision)
+      }
+
       case 'decide': {
         const decision = decisionsState.find((entry) => entry.id === args.decisionId)
         if (!decision) fail('unknownDecision', `no decision with id ${String(args.decisionId)}`)

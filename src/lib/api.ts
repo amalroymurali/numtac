@@ -983,6 +983,18 @@ export async function agentInsert(
   })
 }
 
+/**
+ * Records that a signed decision's work is done, without changing its status.
+ * The log gains a `### Completed …` block; the decision stays SIGNED.
+ */
+export async function completeDecision(
+  chapterPath: string,
+  id: string,
+  note = '',
+): Promise<Decision> {
+  return invoke<Decision>('complete_decision', { chapterPath, id, note })
+}
+
 /** Submits a signed decision's script over SSH and logs the job id. */
 export async function submitJob(
   chapterPath: string,

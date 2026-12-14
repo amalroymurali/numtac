@@ -888,6 +888,16 @@ pub struct AgentDispatch {
     pub run: AgentRun,
 }
 
+/// Records that a signed decision's work is done, without changing its status.
+#[tauri::command]
+pub fn complete_decision(
+    chapter_path: String,
+    id: String,
+    note: String,
+) -> AppResult<Decision> {
+    decision_log::complete(Path::new(&chapter_path), &id, &note)
+}
+
 /// Submits a signed decision's script over SSH and logs the job id.
 #[tauri::command]
 pub fn submit_job(chapter_path: String, decision_id: String) -> AppResult<JobSubmission> {

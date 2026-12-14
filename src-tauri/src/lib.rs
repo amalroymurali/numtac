@@ -188,6 +188,7 @@ pub fn run() {
             commands::chat_history,
             commands::opencode_chat_url,
             commands::opencode_last_reply,
+            commands::complete_decision,
             commands::submit_job,
             commands::parameter_index,
             commands::parameter_index_status,

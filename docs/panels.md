@@ -242,7 +242,15 @@ append-only `decisions.qmd`:
   items stay queued. A decision that sets `parameters.timeout_seconds` still
   gets that explicit deadline.
 - **Exec** on each row shows the post-execute entries (`agent`, `run`, `chat`,
-  `job`). Click it to expand the update, its tool calls and its output.
+  `job`, `completed`). Click it to expand the update, its tool calls and its
+  output.
+- **Complete** on a signed decision records that its work is done **without
+  changing its status**: a `### Completed … [ok]` block is appended, the row
+  shows `SIGNED` with a `completed` mark, and the decision leaves the EXECUTE
+  queue. It exists for work finished outside the queue — a build chat, a manual
+  run, or a bot that reports it is done — where no `### Agent` record was
+  written. It is idempotent and never signs again; the decision keeps its
+  signature.
 - **Run cmd** runs a decision's allow-listed shell command; **Submit** sends a
   job over SSH. These are separate from the LLM execute queue.
 - A submitted job makes its decision **executed**: the decision was carried out

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
-  import { agentChat, agentRunView, cancelAgentRun, decide, deleteEntry, editDecision, jobSetHost, jobStatus, listDecisions, listExecutions, proposeEntry, runDecision, startAgentQueue, submitJob, type AgentRunView, type ChapterEntry, type Decision, type ExecutionEntry, type ValuePair } from '../api'
+  import { agentChat, agentRunView, cancelAgentRun, completeDecision, decide, deleteEntry, editDecision, jobSetHost, jobStatus, listDecisions, listExecutions, proposeEntry, runDecision, startAgentQueue, submitJob, type AgentRunView, type ChapterEntry, type Decision, type ExecutionEntry, type ValuePair } from '../api'
   import { activity } from '../activity.svelte'
   import { scratchDraft } from '../scratchDraft.svelte'
   import { study } from '../study.svelte'
@@ -158,10 +158,17 @@
     return executions.filter((entry) => entry.decisionId === id)
   }
 
+  /** A completion record written by the explicit Mark completed action. */
+  function isCompleted(item: Decision): boolean {
+    return executionsFor(item.id).some((entry) => entry.kind === 'completed')
+  }
+
   function isExecuted(item: Decision): boolean {
     return executionsFor(item.id).some(
       (entry) =>
-        (entry.kind === 'agent' && entry.status === 'ok') || entry.kind === 'job',
+        (entry.kind === 'agent' && entry.status === 'ok') ||
+        entry.kind === 'job' ||
+        entry.kind === 'completed',
     )
   }
 
@@ -598,6 +605,22 @@
   }
 
   /** Run one decision again after a failed attempt. */
+  async function markCompleted(item: Decision): Promise<void> {
+    if (!item.id || locked) return
+    busy = item.id
+    actionError = null
+    notice = null
+    try {
+      await completeDecision(chapter.path, item.id, '')
+      await reloadLog()
+      notice = `Marked ${short(item.id)} completed; the decision stays signed.`
+    } catch (cause) {
+      actionError = describeError(cause)
+    } finally {
+      busy = null
+    }
+  }
+
   async function retry(item: Decision): Promise<void> {
     if (!item.id || locked || agentStarting) return
     await startQueue([item.id])
@@ -912,7 +935,9 @@
                             >
                               {item.status}
                             </span>
-                            {#if isExecuted(item)}
+                            {#if isCompleted(item)}
+                              <span class="completed" title="marked completed; the decision stays signed">completed</span>
+                            {:else if isExecuted(item)}
                               <span class="executed" title="executed by the build agent">executed</span>
                             {/if}
                           {/if}
@@ -962,6 +987,15 @@
                                 : 'Edit this proposal'}
                               onclick={() => startEdit(item)}
                             >Edit</button>
+                          {/if}
+                          {#if item.status === 'SIGNED' && !isCompleted(item)}
+                            <button
+                              type="button"
+                              class="complete"
+                              disabled={locked || busy === item.id}
+                              title="Record that this decision's work is done; the decision stays signed"
+                              onclick={() => void markCompleted(item)}
+                            >{busy === item.id ? 'Completing…' : 'Complete'}</button>
                           {/if}
                           {#if isFailed(item)}
                             <button
@@ -1492,6 +1526,17 @@
     margin-left: 0.25rem;
   }
 
+  .completed {
+    font-size: 0.6rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ok);
+    border: 1px solid color-mix(in srgb, var(--ok) 40%, var(--border));
+    border-radius: 999px;
+    padding: 0 0.3rem;
+    margin-left: 0.25rem;
+  }
+
   .failed {
     font-size: 0.6rem;
     letter-spacing: 0.04em;
@@ -1582,6 +1627,11 @@
   .actions button.retry {
     color: var(--danger);
     border-color: color-mix(in srgb, var(--danger) 35%, var(--border-strong));
+  }
+
+  .actions button.complete {
+    color: var(--ok);
+    border-color: color-mix(in srgb, var(--ok) 35%, var(--border-strong));
   }
 
   .actions button.poke {

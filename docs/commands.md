@@ -750,6 +750,20 @@ agent read the value rather than the block recording it.
 - `indexParameters` is explicit: it is the only command that spends a model
   call. Errors: `badIndex`, `indexAgentError`, `indexJoin`, `io`.
 
+## `complete_decision`
+
+Records that a signed decision's work is done, without changing its status.
+
+```ts
+completeDecision(chapterPath, id, note?): Promise<Decision>
+```
+
+Appends a `### Completed <time> [ok]` block with `- decision: <id>`, `- by:`
+and an optional `- note:`. The decision stays `SIGNED` and its signature still
+verifies; the panel treats the record like `### Agent` / `### Job` and drops
+the decision from the EXECUTE queue. Idempotent. Errors: `unknownDecision`,
+`notSigned`.
+
 ## `start_preview_server`
 
 Starts (or reuses) the loopback plot server for a study root. Idempotent per
