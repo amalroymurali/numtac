@@ -430,7 +430,7 @@ function demoBeginAgentRun(
     })),
     brief: [
       { file: 'instruct.qmd', bytes: 34074, total: 34074 },
-      { file: 'scratchpad.qmd', bytes: 12000, total: 371027 },
+      { file: 'scratchpad.qmd', bytes: 371027, total: 371027 },
       { file: 'results.qmd', bytes: 507, total: 507 },
       { file: 'draft.qmd', bytes: 0, total: 0 },
       { file: 'publish.qmd', bytes: 464, total: 464 },

@@ -217,8 +217,8 @@
                 {/each}
               </ul>
               <p class="hint">
-                The size is the part embedded in the prompt; the full file stays on
-                disk. <code>decisions.qmd</code> is left out;
+                Sizes are what is embedded in the prompt; a capped document shows
+                <em>embedded of full</em>. <code>decisions.qmd</code> is left out;
                 <code>dashboard.html</code> is served separately.
               </p>
             {/if}

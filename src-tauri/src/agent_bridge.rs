@@ -309,7 +309,7 @@ fn build_followup_prompt(message: &str) -> String {
          - Read the `numtac-scratchpad` skill before you start. It defines where and how to record the code you write and run.\n\
          - You may write inside `code/`, `data/`, `plots/` and to the chapter's `dashboard.html`.\n\
          - You may add to `scratchpad.qmd` only: after code is written and executed, quote the actual snippet under a `#### Progress` heading in the section that describes the work. Add only; never rewrite or delete existing text.\n\
-         - The scratchpad is an append-only log; the brief carries only its most recent part. Before you start, read the full `scratchpad.qmd` from the chapter. If the read tool returns a truncated view, read the remaining lines in chunks.\n\
+         - The scratchpad is an append-only log. The brief carries it in full when it fits; if the panel says it was capped, read the rest of `scratchpad.qmd` from the chapter in chunks.\n\
          - Never edit `decisions.qmd`, `instruct.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` or `present.qmd`: the scientist owns them and `decisions.qmd` is append-only.\n\
          - Do not modify anything outside the chapter directory.\n\
          - Make the change the scientist asks for, then reply with a short summary of what you changed and why.\n\n\
@@ -1302,10 +1302,12 @@ pub fn brief_inventory(chapter: &Path) -> Vec<(String, u64, u64)> {
 }
 
 /// `instruct.qmd` is the chapter's own brief, so it gets a larger share than
-/// the working documents. Everything is capped: an agent needs the shape of a
-/// document, not its whole history.
+/// the working documents. The scratchpad is the chapter's working record and is
+/// embedded in full while it fits, so the agent sees the whole history without
+/// having to read it back; the other documents keep a shape, not their history.
 const INSTRUCT_LIMIT: usize = 64_000;
 const DOCUMENT_LIMIT: usize = 12_000;
+const SCRATCHPAD_LIMIT: usize = 400_000;
 
 /// The whole text of one file, or `None` when the file is not part of the
 /// brief. A missing file reads as `(unreadable)`, so the agent sees the gap.
@@ -1320,10 +1322,10 @@ fn brief_full(file: &str, path: &Path) -> Option<String> {
 /// part of it.
 fn brief_text(file: &str, path: &Path) -> Option<String> {
     let text = brief_full(file, path)?;
-    let limit = if file == "instruct.qmd" {
-        INSTRUCT_LIMIT
-    } else {
-        DOCUMENT_LIMIT
+    let limit = match file {
+        "instruct.qmd" => INSTRUCT_LIMIT,
+        "scratchpad.qmd" => SCRATCHPAD_LIMIT,
+        _ => DOCUMENT_LIMIT,
     };
     Some(truncate_for(file, &text, limit))
 }
@@ -1394,7 +1396,7 @@ fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
          - The working directory is this chapter. You may write inside `code/`, `data/`, `plots/` and to the chapter's `dashboard.html`.\n\
          - To insert a figure, use `![caption](plots/<file>){#fig-<id>}` with a file from the plot list.\n\
          - You may add to `scratchpad.qmd` only: after code is written and executed, quote the actual snippet under a `#### Progress` heading in the section that describes the work. Add only; never rewrite or delete existing text.\n\
-         - The scratchpad is an append-only log; the brief carries only its most recent part. Before you start, read the full `scratchpad.qmd` from the chapter. If the read tool returns a truncated view, read the remaining lines in chunks.\n\
+         - The scratchpad is an append-only log. The brief carries it in full when it fits; if the panel says it was capped, read the rest of `scratchpad.qmd` from the chapter in chunks.\n\
          - Never edit `decisions.qmd`, `instruct.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` or `present.qmd`: the scientist owns them and `decisions.qmd` is append-only.\n\
          - Do not modify anything outside the chapter directory.\n\
          - When you are finished, reply with a short summary of what you changed and why.\n",
@@ -2933,7 +2935,7 @@ mod tests {
         }
         let head = "OLDEST-CONTENT\n";
         let tail = "MOST-RECENT-PROGRESS\n";
-        let padding = "x".repeat(DOCUMENT_LIMIT * 3);
+        let padding = "x".repeat(SCRATCHPAD_LIMIT + 1_000);
         let scratch = format!("{head}{padding}{tail}");
         std::fs::write(chapter.join("scratchpad.qmd"), &scratch).unwrap();
 
@@ -2955,6 +2957,30 @@ mod tests {
             "the brief embedded the oldest scratchpad instead of the tail"
         );
         assert!(prompt.contains("earlier scratchpad elided"));
+    }
+
+    #[test]
+    fn a_full_scratchpad_is_embedded_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = tmp.path().join("chapter-01");
+        std::fs::create_dir_all(&chapter).unwrap();
+        for file in crate::fs_guard::CHAPTER_FILES {
+            std::fs::write(chapter.join(file), "placeholder\n").unwrap();
+        }
+        let scratch = format!("SCRATCH-HEAD\n{}\nSCRATCH-TAIL", "x".repeat(362_000));
+        std::fs::write(chapter.join("scratchpad.qmd"), &scratch).unwrap();
+
+        let inventory = brief_inventory(&chapter);
+        let (_, embedded, total) = inventory
+            .iter()
+            .find(|(file, _, _)| file == "scratchpad.qmd")
+            .expect("scratchpad is missing");
+        assert_eq!(*embedded, *total, "a 362 kB scratchpad must not be capped");
+
+        let prompt = build_prompt(&chapter, "Continue").unwrap();
+        assert!(prompt.contains("SCRATCH-HEAD"), "the start is missing");
+        assert!(prompt.contains("SCRATCH-TAIL"), "the end is missing");
+        assert!(!prompt.contains("earlier scratchpad elided"));
     }
 
     #[test]
@@ -2985,8 +3011,8 @@ mod tests {
         assert!(prompt.contains("numtac-scratchpad"));
         assert!(prompt.contains("You may add to `scratchpad.qmd` only"));
         assert!(
-            prompt.contains("read the full `scratchpad.qmd`"),
-            "the build prompt must ask for the full scratchpad"
+            prompt.contains("carries it in full when it fits"),
+            "the build prompt must say the scratchpad is embedded whole"
         );
         assert!(prompt.contains("#### Progress"));
         assert!(prompt.contains("Never edit `decisions.qmd`, `instruct.qmd`"));
@@ -3008,7 +3034,7 @@ mod tests {
         .unwrap();
         std::fs::write(
             chapter.join("scratchpad.qmd"),
-            "SCRATCH-MARKER ".repeat(2000),
+            "SCRATCH-MARKER ".repeat(40_000),
         )
         .unwrap();
 
@@ -3021,7 +3047,7 @@ mod tests {
             prompt.contains("earlier scratchpad elided"),
             "the large scratchpad was not capped"
         );
-        assert!(prompt.len() < 40_000, "the brief is {} bytes", prompt.len());
+        assert!(prompt.len() < 500_000, "the brief is {} bytes", prompt.len());
     }
 
     #[test]
@@ -3029,7 +3055,7 @@ mod tests {
         let prompt = build_followup_prompt("run the azimuthal average");
         assert!(prompt.contains("numtac-scratchpad"));
         assert!(prompt.contains("You may add to `scratchpad.qmd` only"));
-        assert!(prompt.contains("read the full `scratchpad.qmd`"));
+        assert!(prompt.contains("carries it in full when it fits"));
         assert!(prompt.contains("#### Progress"));
         assert!(prompt.contains("Never edit `decisions.qmd`, `instruct.qmd`"));
     }
