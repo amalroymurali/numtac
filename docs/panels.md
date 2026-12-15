@@ -232,9 +232,13 @@ append-only `decisions.qmd`:
   reaches the scientist instead of being hidden behind the final exit code.
 - **Console** reopens the last Execute run without starting a new one, so the
   stream can be inspected after the run finished. The **Brief** list shows
-  every chapter document embedded in the prompt
-  with its size, including `instruct.qmd`; `dashboard.html` is served
-  separately and is not part of the prose brief. The **Ask or refine** box
+  every chapter document embedded in the prompt, with the size embedded and,
+  when it is capped, the full file size (`11.7 kB of 362.3 kB`). A document
+  over its budget keeps its opening; the append-only `scratchpad.qmd` keeps its
+  **most recent** part, because that is the current work, and the prompt tells
+  the agent to read the file for earlier context. `dashboard.html` is served
+  separately and is not part of the prose brief; `decisions.qmd` is left out
+  because the task itself is the decision. The **Ask or refine** box
   continues the same OpenCode session: the follow-up is signed as an
   `agent-chat` decision, the agent keeps the chapter context, and its reply is
   appended to the log. There is no default time limit — a long post-processing

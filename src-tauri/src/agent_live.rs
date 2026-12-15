@@ -92,7 +92,10 @@ pub struct AgentQueueItem {
 #[serde(rename_all = "camelCase")]
 pub struct AgentBriefItem {
     pub file: String,
+    /// The part embedded in the prompt.
     pub bytes: u64,
+    /// The whole file on disk, so the panel can show what was capped.
+    pub total: u64,
 }
 
 /// A snapshot of the live build run for one chapter.
@@ -455,7 +458,7 @@ impl AgentLiveState {
         guard.timeout_ms = decisions.first().and_then(timeout_of);
         guard.brief = agent_bridge::brief_inventory(chapter)
             .into_iter()
-            .map(|(file, bytes)| AgentBriefItem { file, bytes })
+            .map(|(file, bytes, total)| AgentBriefItem { file, bytes, total })
             .collect();
         guard.queue.clear();
         guard.queue_total = decisions.len();

@@ -209,13 +209,17 @@
                 {#each brief as item (item.file)}
                   <li>
                     <code>{item.file}</code>
-                    <span class="bytes">{formatBytes(item.bytes)}</span>
+                    <span class="bytes">
+                      {formatBytes(item.bytes)}{#if item.total > item.bytes}<span class="of">
+                          of {formatBytes(item.total)}</span>{/if}
+                    </span>
                   </li>
                 {/each}
               </ul>
               <p class="hint">
-                Embedded in the prompt, capped. <code>decisions.qmd</code> is left
-                out; <code>dashboard.html</code> is served separately.
+                The size is the part embedded in the prompt; the full file stays on
+                disk. <code>decisions.qmd</code> is left out;
+                <code>dashboard.html</code> is served separately.
               </p>
             {/if}
           </section>
@@ -637,6 +641,12 @@
     justify-content: space-between;
     gap: 0.5rem;
     font-size: 0.72rem;
+  }
+
+  .brief-list .of {
+    color: var(--muted);
+    font-size: 0.68rem;
+    margin-left: 0.25rem;
   }
 
   .brief-list code {

@@ -309,6 +309,7 @@ fn build_followup_prompt(message: &str) -> String {
          - Read the `numtac-scratchpad` skill before you start. It defines where and how to record the code you write and run.\n\
          - You may write inside `code/`, `data/`, `plots/` and to the chapter's `dashboard.html`.\n\
          - You may add to `scratchpad.qmd` only: after code is written and executed, quote the actual snippet under a `#### Progress` heading in the section that describes the work. Add only; never rewrite or delete existing text.\n\
+         - The scratchpad is an append-only log; the brief carries its most recent part. Read `scratchpad.qmd` from the chapter when you need earlier context.\n\
          - Never edit `decisions.qmd`, `instruct.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` or `present.qmd`: the scientist owns them and `decisions.qmd` is append-only.\n\
          - Do not modify anything outside the chapter directory.\n\
          - Make the change the scientist asks for, then reply with a short summary of what you changed and why.\n\n\
@@ -1284,12 +1285,18 @@ fn read_lines<R: Read>(
 /// hundreds of kilobytes, and embedding it once pushed the brief past what the
 /// model could take in. The live console shows this list so the scientist can
 /// see exactly what was attached.
-pub fn brief_inventory(chapter: &Path) -> Vec<(String, u64)> {
+pub fn brief_inventory(chapter: &Path) -> Vec<(String, u64, u64)> {
     CHAPTER_FILES
         .iter()
         .filter_map(|file| {
-            brief_text(file, &chapter.join(file))
-                .map(|text| (file.to_string(), text.len() as u64))
+            let path = chapter.join(file);
+            let full = brief_full(file, &path)?;
+            let embedded = brief_text(file, &path)?;
+            Some((
+                file.to_string(),
+                embedded.len() as u64,
+                full.len() as u64,
+            ))
         })
         .collect()
 }
@@ -1300,19 +1307,47 @@ pub fn brief_inventory(chapter: &Path) -> Vec<(String, u64)> {
 const INSTRUCT_LIMIT: usize = 64_000;
 const DOCUMENT_LIMIT: usize = 12_000;
 
-/// The text of one file as it enters the brief, or `None` when the file is not
-/// part of it.
-fn brief_text(file: &str, path: &Path) -> Option<String> {
+/// The whole text of one file, or `None` when the file is not part of the
+/// brief. A missing file reads as `(unreadable)`, so the agent sees the gap.
+fn brief_full(file: &str, path: &Path) -> Option<String> {
     if file == "dashboard.html" || file == "decisions.qmd" {
         return None;
     }
+    Some(std::fs::read_to_string(path).unwrap_or_else(|_| "(unreadable)".to_string()))
+}
+
+/// The text of one file as it enters the brief, or `None` when the file is not
+/// part of it.
+fn brief_text(file: &str, path: &Path) -> Option<String> {
+    let text = brief_full(file, path)?;
     let limit = if file == "instruct.qmd" {
         INSTRUCT_LIMIT
     } else {
         DOCUMENT_LIMIT
     };
-    let text = std::fs::read_to_string(path).unwrap_or_else(|_| "(unreadable)".to_string());
-    Some(truncate_chars(&text, limit))
+    Some(truncate_for(file, &text, limit))
+}
+
+/// Truncates a document to its budget. The scratchpad is an append-only log,
+/// so its recent work is at the end and that is the part the agent needs; the
+/// other documents keep their opening. Both say what was left out.
+fn truncate_for(file: &str, text: &str, limit: usize) -> String {
+    if text.len() <= limit {
+        return text.to_string();
+    }
+    if file == "scratchpad.qmd" {
+        let mut start = text.len() - limit;
+        while start < text.len() && !text.is_char_boundary(start) {
+            start += 1;
+        }
+        return format!(
+            "… (earlier scratchpad elided: {} of {} bytes shown)\n\n{}",
+            text.len() - start,
+            text.len(),
+            &text[start..]
+        );
+    }
+    truncate_chars(text, limit)
 }
 
 /// Truncates on a character boundary and says so, so the agent knows the rest
@@ -2860,9 +2895,9 @@ mod tests {
         assert_eq!(inventory.len(), 6);
         assert!(inventory
             .iter()
-            .any(|(file, bytes)| file == "instruct.qmd" && *bytes == 10));
-        assert!(!inventory.iter().any(|(file, _)| file == "dashboard.html"));
-        assert!(!inventory.iter().any(|(file, _)| file == "decisions.qmd"));
+            .any(|(file, bytes, total)| file == "instruct.qmd" && *bytes == 10 && *total == 10));
+        assert!(!inventory.iter().any(|(file, _, _)| file == "dashboard.html"));
+        assert!(!inventory.iter().any(|(file, _, _)| file == "decisions.qmd"));
     }
 
     #[test]
@@ -2885,6 +2920,40 @@ mod tests {
             !prompt.contains("MARKER-TWO"),
             "the brief leaked the other chapter's instruct.qmd"
         );
+    }
+
+    #[test]
+    fn a_long_scratchpad_keeps_its_recent_work_and_reports_the_full_size() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = tmp.path().join("chapter-01");
+        std::fs::create_dir_all(&chapter).unwrap();
+        for file in crate::fs_guard::CHAPTER_FILES {
+            std::fs::write(chapter.join(file), "placeholder\n").unwrap();
+        }
+        let head = "OLDEST-CONTENT\n";
+        let tail = "MOST-RECENT-PROGRESS\n";
+        let padding = "x".repeat(DOCUMENT_LIMIT * 3);
+        let scratch = format!("{head}{padding}{tail}");
+        std::fs::write(chapter.join("scratchpad.qmd"), &scratch).unwrap();
+
+        let inventory = brief_inventory(&chapter);
+        let (_, embedded, total) = inventory
+            .iter()
+            .find(|(file, _, _)| file == "scratchpad.qmd")
+            .expect("scratchpad is missing");
+        assert_eq!(*total, scratch.len() as u64, "the full size is reported");
+        assert!(
+            *embedded < *total,
+            "the embedded part must be smaller than the file"
+        );
+
+        let prompt = build_prompt(&chapter, "Continue").unwrap();
+        assert!(prompt.contains(tail), "the recent scratchpad is missing");
+        assert!(
+            !prompt.contains(head),
+            "the brief embedded the oldest scratchpad instead of the tail"
+        );
+        assert!(prompt.contains("earlier scratchpad elided"));
     }
 
     #[test]
@@ -2943,7 +3012,10 @@ mod tests {
             !prompt.contains("DECISIONS-MARKER"),
             "the audit log entered the brief"
         );
-        assert!(prompt.contains("truncated"), "the large document was not capped");
+        assert!(
+            prompt.contains("earlier scratchpad elided"),
+            "the large scratchpad was not capped"
+        );
         assert!(prompt.len() < 40_000, "the brief is {} bytes", prompt.len());
     }
 

@@ -535,7 +535,10 @@ export interface AgentQueueItem {
 /** One chapter document embedded in the build prompt. */
 export interface AgentBriefItem {
   file: string
+  /** The part embedded in the prompt. */
   bytes: number
+  /** The whole file on disk, so the panel can show what was capped. */
+  total: number
 }
 
 /** A snapshot of the live build run for one chapter. */
