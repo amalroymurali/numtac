@@ -309,7 +309,7 @@ fn build_followup_prompt(message: &str) -> String {
          - Read the `numtac-scratchpad` skill before you start. It defines where and how to record the code you write and run.\n\
          - You may write inside `code/`, `data/`, `plots/` and to the chapter's `dashboard.html`.\n\
          - You may add to `scratchpad.qmd` only: after code is written and executed, quote the actual snippet under a `#### Progress` heading in the section that describes the work. Add only; never rewrite or delete existing text.\n\
-         - The scratchpad is an append-only log; the brief carries its most recent part. Read `scratchpad.qmd` from the chapter when you need earlier context.\n\
+         - The scratchpad is an append-only log; the brief carries only its most recent part. Before you start, read the full `scratchpad.qmd` from the chapter. If the read tool returns a truncated view, read the remaining lines in chunks.\n\
          - Never edit `decisions.qmd`, `instruct.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` or `present.qmd`: the scientist owns them and `decisions.qmd` is append-only.\n\
          - Do not modify anything outside the chapter directory.\n\
          - Make the change the scientist asks for, then reply with a short summary of what you changed and why.\n\n\
@@ -1394,6 +1394,7 @@ fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
          - The working directory is this chapter. You may write inside `code/`, `data/`, `plots/` and to the chapter's `dashboard.html`.\n\
          - To insert a figure, use `![caption](plots/<file>){#fig-<id>}` with a file from the plot list.\n\
          - You may add to `scratchpad.qmd` only: after code is written and executed, quote the actual snippet under a `#### Progress` heading in the section that describes the work. Add only; never rewrite or delete existing text.\n\
+         - The scratchpad is an append-only log; the brief carries only its most recent part. Before you start, read the full `scratchpad.qmd` from the chapter. If the read tool returns a truncated view, read the remaining lines in chunks.\n\
          - Never edit `decisions.qmd`, `instruct.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` or `present.qmd`: the scientist owns them and `decisions.qmd` is append-only.\n\
          - Do not modify anything outside the chapter directory.\n\
          - When you are finished, reply with a short summary of what you changed and why.\n",
@@ -2983,6 +2984,10 @@ mod tests {
         }
         assert!(prompt.contains("numtac-scratchpad"));
         assert!(prompt.contains("You may add to `scratchpad.qmd` only"));
+        assert!(
+            prompt.contains("read the full `scratchpad.qmd`"),
+            "the build prompt must ask for the full scratchpad"
+        );
         assert!(prompt.contains("#### Progress"));
         assert!(prompt.contains("Never edit `decisions.qmd`, `instruct.qmd`"));
         assert!(prompt.contains("`dashboard.html`"));
@@ -3024,6 +3029,7 @@ mod tests {
         let prompt = build_followup_prompt("run the azimuthal average");
         assert!(prompt.contains("numtac-scratchpad"));
         assert!(prompt.contains("You may add to `scratchpad.qmd` only"));
+        assert!(prompt.contains("read the full `scratchpad.qmd`"));
         assert!(prompt.contains("#### Progress"));
         assert!(prompt.contains("Never edit `decisions.qmd`, `instruct.qmd`"));
     }
