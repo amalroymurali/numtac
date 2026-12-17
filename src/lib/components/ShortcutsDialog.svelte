@@ -5,6 +5,7 @@
     {
       title: 'File',
       rows: [
+        { keys: ['⌘', 'N'], what: 'New chapter in the open study' },
         { keys: ['⌘', 'O'], what: 'Open a study folder' },
         { keys: ['⌘', 'S'], what: 'Save the current document' },
         { keys: ['⌘', 'R'], what: 'Rescan the study' },

@@ -137,6 +137,155 @@ pub fn open_study(root: &str) -> AppResult<StudyIndex> {
     })
 }
 
+/// The next free `chapter-NN` folder name for a study root. Looks at every
+/// existing directory with a trailing number and increments the maximum.
+pub fn next_chapter_id(root: &str) -> AppResult<String> {
+    let root = PathBuf::from(root);
+    let root = root.canonicalize().map_err(|err| {
+        AppError::new("notFound", format!("Study root does not exist: {err}"))
+    })?;
+    let mut max = 0u32;
+    if let Ok(entries) = fs::read_dir(&root) {
+        for entry in entries.flatten() {
+            if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(number) = trailing_number(&name) {
+                max = max.max(number);
+            }
+        }
+    }
+    Ok(format!("chapter-{:02}", max + 1))
+}
+
+fn safe_chapter_id(value: &str) -> bool {
+    let trimmed = value.trim();
+    !trimmed.is_empty()
+        && trimmed == value
+        && trimmed != "."
+        && trimmed != ".."
+        && !trimmed.starts_with('.')
+        && trimmed != SITE_DIR
+        && !trimmed.contains('/')
+        && !trimmed.contains('\\')
+        && !trimmed.contains('\0')
+        && trimmed.chars().count() <= 80
+}
+
+fn yaml_string(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn html_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Creates a new chapter folder under the study root with the closed-schema
+/// scaffold (eight files + three folders). `folder` defaults to the next free
+/// `chapter-NN`; `title` defaults to the folder name. Returns the new entry
+/// from a fresh index scan.
+pub fn create_chapter(
+    root: &str,
+    folder: Option<&str>,
+    title: Option<&str>,
+) -> AppResult<ChapterEntry> {
+    let root_path = PathBuf::from(root);
+    if !root_path.exists() {
+        return Err(AppError::new(
+            "notFound",
+            format!("Study root does not exist: {}", root_path.display()),
+        ));
+    }
+    if !root_path.is_dir() {
+        return Err(AppError::new(
+            "notADirectory",
+            format!("Study root is not a folder: {}", root_path.display()),
+        ));
+    }
+    let root = root_path.canonicalize().map_err(|err| {
+        AppError::new("io", format!("Cannot resolve {}: {err}", root_path.display()))
+    })?;
+    let id = match folder.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(value) => value.to_string(),
+        None => next_chapter_id(&root.display().to_string())?,
+    };
+    if !safe_chapter_id(&id) {
+        return Err(AppError::new(
+            "badChapterName",
+            "The chapter folder name must be a single non-hidden folder name.",
+        ));
+    }
+    let target = root.join(&id);
+    if target.exists() {
+        return Err(AppError::new(
+            "chapterExists",
+            format!("A folder named {id} already exists in this study."),
+        ));
+    }
+    let title = title
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| id.clone());
+
+    let created = (|| -> AppResult<()> {
+        fs::create_dir(&target)
+            .map_err(|err| AppError::new("io", format!("cannot create {id}: {err}")))?;
+        for dir in fs_guard::CHAPTER_DIRS {
+            fs::create_dir(target.join(dir))
+                .map_err(|err| AppError::new("io", format!("cannot create {id}/{dir}: {err}")))?;
+        }
+        let instruct = format!(
+            "---\ntitle: {}\n---\n\n# Instructions\n\nWrite the chapter instructions here.\n",
+            yaml_string(&title)
+        );
+        let dashboard = format!(
+            "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{0}</title>\n</head>\n<body>\n<main><h1>{0}</h1></main>\n</body>\n</html>\n",
+            html_escape(&title)
+        );
+        let files: [(&str, &str); 8] = [
+            ("instruct.qmd", &instruct),
+            ("decisions.qmd", ""),
+            ("scratchpad.qmd", "# ScratchPad\n\n"),
+            ("results.qmd", "# Results\n\n"),
+            ("draft.qmd", "# Draft\n\n"),
+            ("publish.qmd", "# Publish\n\n"),
+            ("present.qmd", "# Present\n\n"),
+            ("dashboard.html", &dashboard),
+        ];
+        for (name, content) in files {
+            fs::write(target.join(name), content)
+                .map_err(|err| AppError::new("io", format!("cannot write {id}/{name}: {err}")))?;
+        }
+        if let Err(violations) = fs_guard::validate_chapter_schema(&target) {
+            return Err(AppError::new(
+                "invalidChapter",
+                format!(
+                    "the new chapter does not match the closed schema ({} violation(s))",
+                    violations.len()
+                ),
+            ));
+        }
+        Ok(())
+    })();
+    if let Err(err) = created {
+        let _ = fs::remove_dir_all(&target);
+        return Err(err);
+    }
+
+    let index = open_study(&root.display().to_string())?;
+    index
+        .chapters
+        .into_iter()
+        .find(|chapter| chapter.id == id)
+        .ok_or_else(|| AppError::new("io", "the new chapter did not appear in the index"))
+}
+
 /// Parses the longest trailing run of ASCII digits, e.g. `chapter-07` → 7.
 fn trailing_number(name: &str) -> Option<u32> {
     let digits: String = name
@@ -290,5 +439,50 @@ mod tests {
         assert_eq!(trailing_number("chapter-07"), Some(7));
         assert_eq!(trailing_number("part1-ch12"), Some(12));
         assert_eq!(trailing_number("intro"), None);
+    }
+
+    #[test]
+    fn creates_the_next_chapter_with_a_valid_closed_schema() {
+        let tmp = tempfile::tempdir().unwrap();
+        legal_chapter(tmp.path(), "chapter-01", Some("First"));
+        legal_chapter(tmp.path(), "chapter-03", Some("Third"));
+
+        let entry = create_chapter(tmp.path().to_str().unwrap(), None, Some("Fourth")).unwrap();
+        assert_eq!(entry.id, "chapter-04");
+        assert_eq!(entry.ordinal, 4);
+        assert_eq!(entry.title.as_deref(), Some("Fourth"));
+        assert!(matches!(entry.status, ChapterStatus::Valid));
+        for name in fs_guard::CHAPTER_FILES {
+            assert!(tmp.path().join("chapter-04").join(name).is_file(), "{name} missing");
+        }
+        for name in fs_guard::CHAPTER_DIRS {
+            assert!(tmp.path().join("chapter-04").join(name).is_dir(), "{name} missing");
+        }
+        let instruct = fs::read_to_string(tmp.path().join("chapter-04/instruct.qmd")).unwrap();
+        assert!(instruct.contains("title: \"Fourth\""));
+    }
+
+    #[test]
+    fn create_chapter_rejects_existing_and_unsafe_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        legal_chapter(tmp.path(), "chapter-01", None);
+        assert_eq!(
+            create_chapter(tmp.path().to_str().unwrap(), Some("chapter-01"), None)
+                .unwrap_err()
+                .code,
+            "chapterExists"
+        );
+        for bad in ["../escape", ".hidden", "a/b", "_site", ".."] {
+            assert_eq!(
+                create_chapter(tmp.path().to_str().unwrap(), Some(bad), None)
+                    .unwrap_err()
+                    .code,
+                "badChapterName",
+                "{bad} should be rejected"
+            );
+        }
+        // A named chapter works and defaults its title to the folder name.
+        let entry = create_chapter(tmp.path().to_str().unwrap(), Some("chapter-05"), None).unwrap();
+        assert_eq!(entry.title.as_deref(), Some("chapter-05"));
     }
 }

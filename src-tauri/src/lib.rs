@@ -69,6 +69,9 @@ pub fn run() {
                 .quit()
                 .build()?;
 
+            let new_chapter = MenuItemBuilder::with_id("new-chapter", "New Chapter…")
+                .accelerator("CmdOrCtrl+N")
+                .build(app)?;
             let open = MenuItemBuilder::with_id("open", "Open Study…")
                 .accelerator("CmdOrCtrl+O")
                 .build(app)?;
@@ -79,6 +82,7 @@ pub fn run() {
                 .accelerator("CmdOrCtrl+R")
                 .build(app)?;
             let file_menu = SubmenuBuilder::new(app, "File")
+                .item(&new_chapter)
                 .item(&open)
                 .item(&save)
                 .item(&rescan)
@@ -149,6 +153,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::open_study,
+            commands::create_chapter,
             commands::save_stage_file,
             commands::read_stage_file,
             commands::audit_web_edit,

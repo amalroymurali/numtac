@@ -11,7 +11,7 @@ use tauri::State;
 use crate::agent_bridge::{self, AgentRun};
 use crate::agent_live::{self, AgentLiveState, AgentRunView};
 use crate::agent_runner::{self, RunRecord};
-use crate::chapter_index::{self, StudyIndex};
+use crate::chapter_index::{self, ChapterEntry, StudyIndex};
 use crate::error::{AppError, AppResult};
 use crate::fs_guard::{self, StageFile};
 use crate::opencode_web::{self, ChatSession, LastReply, OpenCodeWebState};
@@ -31,6 +31,17 @@ use crate::decision_log::{self, Decision};
 #[tauri::command]
 pub fn open_study(path: String) -> AppResult<StudyIndex> {
     chapter_index::open_study(&path)
+}
+
+/// Creates a new chapter folder with the closed-schema scaffold under the
+/// study root. `folder` defaults to the next free `chapter-NN`.
+#[tauri::command]
+pub fn create_chapter(
+    root: String,
+    folder: Option<String>,
+    title: Option<String>,
+) -> AppResult<ChapterEntry> {
+    chapter_index::create_chapter(&root, folder.as_deref(), title.as_deref())
 }
 
 /// Starts a live Agent-at-cursor insertion; the popover polls `insert_run`.

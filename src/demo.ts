@@ -983,6 +983,64 @@ function demoStamp(): string {
     switch (command) {
       case 'open_study':
         return index
+      case 'create_chapter': {
+        const root = String(args.root ?? index.root).replace(/\/$/, '')
+        const requested = args.folder == null ? '' : String(args.folder).trim()
+        let id = requested
+        if (!id) {
+          let max = 0
+          for (const chapter of index.chapters) {
+            const match = /(\d+)$/.exec(chapter.id)
+            if (match) max = Math.max(max, Number(match[1]))
+          }
+          id = `chapter-${String(max + 1).padStart(2, '0')}`
+        }
+        if (
+          id.startsWith('.') ||
+          id === '_site' ||
+          id.includes('/') ||
+          id.includes('\\')
+        ) {
+          fail('badChapterName', 'The chapter folder name must be a single non-hidden folder name.')
+        }
+        if (index.chapters.some((chapter) => chapter.id === id)) {
+          fail('chapterExists', `A folder named ${id} already exists in this study.`)
+        }
+        const title =
+          args.title == null || String(args.title).trim() === ''
+            ? id
+            : String(args.title).trim()
+        const match = /(\d+)$/.exec(id)
+        const entry = {
+          id,
+          ordinal: match ? Number(match[1]) : index.chapters.length + 1,
+          path: `${root}/${id}`,
+          title,
+          status: { state: 'valid' as const },
+        }
+        index.chapters.push(entry)
+        index.chapters.sort((a, b) => a.ordinal - b.ordinal || a.id.localeCompare(b.id))
+        const templates: Record<string, string> = {
+          instruct: `---\ntitle: "${title}"\n---\n\n# Instructions\n\nWrite the chapter instructions here.\n`,
+          decisions: '',
+          scratchpad: '# ScratchPad\n\n',
+          results: '# Results\n\n',
+          draft: '# Draft\n\n',
+          publish: '# Publish\n\n',
+          present: '# Present\n\n',
+        }
+        for (const [stage, text] of Object.entries(templates) as [Stage, string][]) {
+          files.set(`${id}::${stage}`, {
+            path: `${entry.path}/${stage}.qmd`,
+            stage,
+            text,
+            bytes: byteLength(text),
+            modifiedAtMs: Date.now(),
+            fingerprint: `demo-${id}-${stage}`,
+          })
+        }
+        return structuredClone(entry)
+      }
       case 'initial_study':
         return null
       case 'app_info':

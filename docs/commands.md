@@ -27,6 +27,27 @@ openStudy(path: string): Promise<StudyIndex>
 
 Errors: `notFound`, `notADirectory`, `io`.
 
+## `create_chapter`
+
+Creates a new chapter folder under the open study root with the closed-schema
+scaffold: the eight stage files (`instruct.qmd`, `decisions.qmd`,
+`scratchpad.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd`, `present.qmd`,
+`dashboard.html`) and the three folders (`code/`, `data/`, `plots/`). Exposed
+as **File → New Chapter…** (`⌘N`).
+
+```ts
+createChapter(root: string, folder: string | null, title: string | null): Promise<ChapterEntry>
+```
+
+`folder` defaults to the next free `chapter-NN` (highest existing trailing
+number + 1); it must be a single non-hidden folder name and must not already
+exist. `title` defaults to the folder name and becomes the `title:` in
+`instruct.qmd`. On any failure the new folder is removed. Returns the fresh
+`ChapterEntry` from a new index scan.
+
+Errors: `notFound`, `notADirectory`, `badChapterName`, `chapterExists`,
+`invalidChapter`, `io`.
+
 ## `read_stage_file`
 
 Reads one of the seven text stage files verbatim. Read-only; the file name comes from

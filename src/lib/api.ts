@@ -107,6 +107,15 @@ export async function openStudy(path: string): Promise<StudyIndex> {
   return invoke<StudyIndex>('open_study', { path })
 }
 
+/** Creates a new chapter folder with the closed-schema scaffold. */
+export async function createChapter(
+  root: string,
+  folder: string | null,
+  title: string | null,
+): Promise<ChapterEntry> {
+  return invoke<ChapterEntry>('create_chapter', { root, folder, title })
+}
+
 /** Reads one stage file of a chapter. Read-only. */
 export async function readStageFile(
   chapterPath: string,

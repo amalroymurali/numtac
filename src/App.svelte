@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { initialStudy } from './lib/api'
   import ChapterList from './lib/components/ChapterList.svelte'
+  import NewChapterDialog from './lib/components/NewChapterDialog.svelte'
   import StagePane from './lib/components/StagePane.svelte'
   import SettingsDialog from './lib/components/SettingsDialog.svelte'
   import ShortcutsDialog from './lib/components/ShortcutsDialog.svelte'
@@ -56,6 +57,13 @@
       return
     }
 
+    if (key === 'n') {
+      if (!study.index) return
+      event.preventDefault()
+      newChapterOpen = true
+      return
+    }
+
     if (key === 'o') {
       event.preventDefault()
       await openStudy()
@@ -86,6 +94,7 @@
   let studyName = $derived(study.index?.name ?? 'No study open')
   let settingsOpen = $state(false)
   let shortcutsOpen = $state(false)
+  let newChapterOpen = $state(false)
   // Study-root observations are advisory; a new scan shows them again.
   let warningsOpen = $state(true)
   $effect(() => {
@@ -118,6 +127,9 @@
               break
             case 'shortcuts':
               shortcutsOpen = true
+              break
+            case 'new-chapter':
+              if (study.index) newChapterOpen = true
               break
             case 'open':
               void openStudy()
@@ -303,6 +315,7 @@
 
   <SettingsDialog bind:open={settingsOpen} />
   <ShortcutsDialog bind:open={shortcutsOpen} />
+  <NewChapterDialog bind:open={newChapterOpen} />
 </div>
 
 <style>
