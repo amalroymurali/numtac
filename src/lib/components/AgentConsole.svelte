@@ -218,7 +218,8 @@
               </ul>
               <p class="hint">
                 Sizes are what is embedded in the prompt; a capped document shows
-                <em>embedded of full</em>. <code>decisions.qmd</code> is left out;
+                <em>embedded of full</em>. <code>decisions.qmd</code> is the full
+                current decision table (all signed decisions, latest block per id);
                 <code>dashboard.html</code> is served separately.
               </p>
             {/if}

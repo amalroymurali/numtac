@@ -15,9 +15,14 @@ The ScratchPad has a separate **read-only chat**; see below.
 One brief, built by `agent_bridge::build_prompt`, containing:
 
 1. the task, exactly as typed in the dialog;
-2. the full text of the seven prose documents — `instruct.qmd`, `decisions.qmd`,
-   `scratchpad.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd`, `present.qmd`;
-   `dashboard.html` is HTML and is left out of the prose brief;
+2. the prose documents — `instruct.qmd`, `scratchpad.qmd`, `results.qmd`,
+   `draft.qmd`, `publish.qmd`, `present.qmd`, and a **condensed
+   `decisions.qmd`**: the current decision table (latest block per id) with
+   every current decision, all **signed decisions included in full** (status,
+   What, Why, Details, Values, Action). Only superseded transitions and
+   `### Agent`/`### Run` execution records are left out; the raw append-only
+   log stays on disk. `dashboard.html` is HTML and is left out of the prose
+   brief;
 3. the rules: the working directory is the chapter, write only inside
    `code/`, `data/`, `plots/` or to `dashboard.html`; the **ScratchPad is the
    one stage file the agent may add to** — after code is written and executed,

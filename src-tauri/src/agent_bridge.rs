@@ -1281,10 +1281,10 @@ fn read_lines<R: Read>(
 /// contributes (after capping).
 ///
 /// `dashboard.html` is deliberately absent: it is HTML, not part of the prose
-/// brief. `decisions.qmd` is absent too: the append-only audit log grows to
-/// hundreds of kilobytes, and embedding it once pushed the brief past what the
-/// model could take in. The live console shows this list so the scientist can
-/// see exactly what was attached.
+/// brief. `decisions.qmd` is included as a condensed digest of the current
+/// decision table (latest block per id), not as the raw append-only audit log,
+/// which grows to megabytes with repeated transitions and agent runs. The live
+/// console shows this list so the scientist can see exactly what was attached.
 pub fn brief_inventory(chapter: &Path) -> Vec<(String, u64, u64)> {
     CHAPTER_FILES
         .iter()
@@ -1312,7 +1312,7 @@ const SCRATCHPAD_LIMIT: usize = 400_000;
 /// The whole text of one file, or `None` when the file is not part of the
 /// brief. A missing file reads as `(unreadable)`, so the agent sees the gap.
 fn brief_full(file: &str, path: &Path) -> Option<String> {
-    if file == "dashboard.html" || file == "decisions.qmd" {
+    if file == "dashboard.html" {
         return None;
     }
     Some(std::fs::read_to_string(path).unwrap_or_else(|_| "(unreadable)".to_string()))
@@ -1322,12 +1322,91 @@ fn brief_full(file: &str, path: &Path) -> Option<String> {
 /// part of it.
 fn brief_text(file: &str, path: &Path) -> Option<String> {
     let text = brief_full(file, path)?;
+    if file == "decisions.qmd" {
+        return Some(decision_brief(&text));
+    }
     let limit = match file {
         "instruct.qmd" => INSTRUCT_LIMIT,
         "scratchpad.qmd" => SCRATCHPAD_LIMIT,
         _ => DOCUMENT_LIMIT,
     };
     Some(truncate_for(file, &text, limit))
+}
+
+/// Condenses the append-only decisions log to the current decision table: the
+/// latest block per id, in decision order, with the fields the build agent
+/// needs for context (status, What, Why, Details, Values, Action). Every
+/// current decision — including **all signed decisions** — is included in
+/// full; nothing is capped or elided. Only superseded transitions and
+/// `### Agent`/`### Run` execution records are left out; the raw log remains on
+/// disk for reading.
+pub(crate) fn decision_brief(raw: &str) -> String {
+    let blocks = crate::decision_log::summarise(crate::decision_log::parse_decisions(raw));
+    if blocks.is_empty() {
+        if raw.trim().is_empty() {
+            return "(no decisions recorded yet)".to_string();
+        }
+        return format!(
+            "(no parsed decisions; the decisions.qmd opening is shown)\n\n{}",
+            truncate_chars(raw, DOCUMENT_LIMIT.saturating_sub(64))
+        );
+    }
+    let mut out = String::new();
+    out.push_str(&format!(
+        "# Current decisions (condensed from decisions.qmd; latest block per id; {} entries)\n",
+        blocks.len()
+    ));
+    out.push_str("Superseded history and agent/run records are omitted; read decisions.qmd on disk for the raw log.\n\n");
+    for block in &blocks {
+        let kind = if block.kind == "surprise" {
+            "Surprise"
+        } else {
+            "Decision"
+        };
+        let when = block
+            .timestamp
+            .as_deref()
+            .map(|stamp| format!(" {stamp}"))
+            .unwrap_or_default();
+        let id = block
+            .id
+            .as_deref()
+            .map(|value| format!(" #{value}"))
+            .unwrap_or_default();
+        out.push_str(&format!("## {kind} [{status}]{id}{when}\n", status = block.status));
+        if let Some(what) = block.what.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            out.push_str(&format!("What: {what}\n"));
+        }
+        if let Some(why) = block.why.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            out.push_str(&format!("Why: {why}\n"));
+        }
+        if let Some(details) = block
+            .details
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            out.push_str(&format!("Details: {details}\n"));
+        }
+        if !block.values.is_empty() {
+            let values: Vec<String> = block
+                .values
+                .iter()
+                .map(|pair| format!("{} = {}", pair.name, pair.value))
+                .collect();
+            out.push_str(&format!("Values: {}\n", values.join("; ")));
+        }
+        if let Some(action) = block
+            .action
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            out.push_str(&format!("Action: {action}\n"));
+        }
+        out.push('\n');
+    }
+    out
 }
 
 /// Truncates a document to its budget. The scratchpad is an append-only log,
@@ -1385,7 +1464,7 @@ fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
     }
 
     prompt.push_str(
-        "The decisions log is not included: the Task above is the decision to carry out.\n\n",
+        "`### decisions.qmd` is the current decision table condensed from the append-only log (latest block per id: status, What, Why, Details, Values, Action); all signed decisions are included in full, while superseded transitions and agent/run records are omitted. The raw log is on disk as `decisions.qmd` if you need the history.\n\n",
     );
 
     append_plot_inventory(&mut prompt, chapter);
@@ -1397,7 +1476,7 @@ fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
          - To insert a figure, use `![caption](plots/<file>){#fig-<id>}` with a file from the plot list.\n\
          - You may add to `scratchpad.qmd` only: after code is written and executed, quote the actual snippet under a `#### Progress` heading in the section that describes the work. Add only; never rewrite or delete existing text.\n\
          - The scratchpad is an append-only log. The brief carries it in full when it fits; if the panel says it was capped, read the rest of `scratchpad.qmd` from the chapter in chunks.\n\
-         - Never edit `decisions.qmd`, `instruct.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` or `present.qmd`: the scientist owns them and `decisions.qmd` is append-only.\n\
+         - Never edit `decisions.qmd`, `instruct.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` or `present.qmd`: the scientist owns them and `decisions.qmd` is append-only. The brief's `decisions.qmd` section is the current decision table; read the raw `decisions.qmd` on disk only if you need superseded history or run logs.\n\
          - Do not modify anything outside the chapter directory.\n\
          - When you are finished, reply with a short summary of what you changed and why.\n",
     );
@@ -2897,12 +2976,15 @@ mod tests {
         }
 
         let inventory = brief_inventory(&chapter);
-        assert_eq!(inventory.len(), 6);
+        assert_eq!(inventory.len(), 7);
         assert!(inventory
             .iter()
             .any(|(file, bytes, total)| file == "instruct.qmd" && *bytes == 10 && *total == 10));
         assert!(!inventory.iter().any(|(file, _, _)| file == "dashboard.html"));
-        assert!(!inventory.iter().any(|(file, _, _)| file == "decisions.qmd"));
+        assert!(
+            inventory.iter().any(|(file, _, _)| file == "decisions.qmd"),
+            "the decision table must be in the brief"
+        );
     }
 
     #[test]
@@ -3002,14 +3084,10 @@ mod tests {
                 assert!(!prompt.contains("content of dashboard.html"));
                 continue;
             }
-            if file == "decisions.qmd" {
-                // The append-only log is far too large to embed.
-                assert!(!prompt.contains("content of decisions.qmd"));
-                continue;
-            }
             assert!(prompt.contains(file), "missing {file}");
             assert!(prompt.contains(&format!("content of {file}")));
         }
+        assert!(prompt.contains("all signed decisions are included in full"));
         assert!(prompt.contains("numtac-scratchpad"));
         assert!(prompt.contains("You may add to `scratchpad.qmd` only"));
         assert!(
@@ -3022,18 +3100,15 @@ mod tests {
     }
 
     #[test]
-    fn the_brief_leaves_out_the_decisions_log_and_caps_working_documents() {
+    fn the_brief_condenses_the_decisions_table_and_caps_working_documents() {
         let tmp = tempfile::tempdir().unwrap();
         let chapter = tmp.path().join("chapter-01");
         std::fs::create_dir_all(&chapter).unwrap();
         for file in crate::fs_guard::CHAPTER_FILES {
             std::fs::write(chapter.join(file), "# placeholder\n").unwrap();
         }
-        std::fs::write(
-            chapter.join("decisions.qmd"),
-            "DECISIONS-MARKER ".repeat(1000),
-        )
-        .unwrap();
+        let decisions = "## Decision 2026-12-17T10:00:00Z [PROPOSED]\n- kind: decision\n- id: block-1\n### What\nOLD-PROPOSAL-MARKER\n\n## Decision 2026-12-17T16:00:00Z [SIGNED]\n- kind: decision\n- id: block-1\n- action: Run FWH post processing\n### What\nSIGNED-DECISION-MARKER\n### Why\nCritical context for validation\n### Details\nchunk 0, mesh 3\n\n### Agent 2026-12-17T16:01:00Z [ok]\n- decision: block-1\nRAW-AGENT-MARKER\n";
+        std::fs::write(chapter.join("decisions.qmd"), decisions.repeat(40)).unwrap();
         std::fs::write(
             chapter.join("scratchpad.qmd"),
             "SCRATCH-MARKER ".repeat(40_000),
@@ -3042,14 +3117,31 @@ mod tests {
 
         let prompt = build_prompt(&chapter, "carry out the task").unwrap();
         assert!(
-            !prompt.contains("DECISIONS-MARKER"),
-            "the audit log entered the brief"
+            prompt.contains("SIGNED-DECISION-MARKER"),
+            "the signed decision is missing from the brief"
+        );
+        assert!(prompt.contains("Critical context for validation"));
+        assert!(prompt.contains("chunk 0, mesh 3"));
+        assert!(
+            !prompt.contains("OLD-PROPOSAL-MARKER"),
+            "a superseded proposal entered the digest"
+        );
+        assert!(
+            !prompt.contains("RAW-AGENT-MARKER"),
+            "an execution record entered the digest"
         );
         assert!(
             prompt.contains("earlier scratchpad elided"),
             "the large scratchpad was not capped"
         );
         assert!(prompt.len() < 500_000, "the brief is {} bytes", prompt.len());
+
+        let inventory = brief_inventory(&chapter);
+        let (_, embedded, total) = inventory
+            .iter()
+            .find(|(file, _, _)| file == "decisions.qmd")
+            .expect("decisions is missing");
+        assert!(*embedded < *total, "the digest should be smaller than the raw log");
     }
 
     #[test]

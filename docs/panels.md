@@ -238,8 +238,11 @@ append-only `decisions.qmd`:
   agent sees the whole working history without reading it back; only a larger
   one is capped to its most recent part, and the prompt then says so. The other
   documents keep their opening. `dashboard.html` is served
-  separately and is not part of the prose brief; `decisions.qmd` is left out
-  because the task itself is the decision. The **Ask or refine** box
+  separately and is not part of the prose brief. `decisions.qmd` is included
+  as the full current decision table condensed from the append-only log:
+  latest block per id, all signed decisions in full, no cap; superseded
+  transitions and agent/run records stay out of the digest and remain on disk
+  in the raw log. The **Ask or refine** box
   continues the same OpenCode session: the follow-up is signed as an
   `agent-chat` decision, the agent keeps the chapter context, and its reply is
   appended to the log. There is no default time limit — a long post-processing
