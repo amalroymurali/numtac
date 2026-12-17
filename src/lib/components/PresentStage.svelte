@@ -24,6 +24,7 @@
   import { ui } from '../ui.svelte'
   import PresentConsole from './PresentConsole.svelte'
   import PresentPreview from './PresentPreview.svelte'
+  import PresentSource from './PresentSource.svelte'
   import ProseStage from './ProseStage.svelte'
 
   let { chapter }: { chapter: ChapterEntry } = $props()
@@ -49,6 +50,9 @@
   let loadSeq = 0
   let lastSaveEpoch = -1
   let splitEl = $state<HTMLDivElement>()
+  let editorTab = $state<'builder' | 'source'>('builder')
+  let sourceTarget = $state<{ id: string; nonce: number } | null>(null)
+  let sourceNonce = 0
 
   let activeRun = $derived(run?.status === 'running')
   let busyIndicator = $derived(
@@ -376,6 +380,15 @@
     selected = value
     fullError = null
     slideRenderError = null
+    if (editorTab === 'source' && typeof value === 'number') {
+      const item = deck?.slides[value]
+      if (item) openSlideSource(item)
+    }
+  }
+
+  function openSlideSource(item: PresentSlide): void {
+    editorTab = 'source'
+    sourceTarget = { id: `slide:${item.file}`, nonce: ++sourceNonce }
   }
 
   // Rendering a slide is explicit: selecting one only opens the last render,
@@ -470,7 +483,49 @@
     style="grid-template-columns: {ui.splitRatio * 100}% 6px minmax(0, 1fr)"
   >
     <div class="pane editor">
-      <ProseStage {chapter} stage="present" />
+      <div class="pane-tabs" role="tablist" aria-label="Present editor source">
+        <button
+          type="button"
+          role="tab"
+          class="pane-tab"
+          class:active={editorTab === 'builder'}
+          aria-selected={editorTab === 'builder'}
+          title="The scientist's present.qmd (content and layout intent)"
+          onclick={() => (editorTab = 'builder')}
+        >Builder</button>
+        <button
+          type="button"
+          role="tab"
+          class="pane-tab"
+          class:active={editorTab === 'source'}
+          aria-selected={editorTab === 'source'}
+          title="The generated presentation qmd, title slide and slide qmds"
+          onclick={() => (editorTab = 'source')}
+        >Source</button>
+        <span class="tab-spacer"></span>
+        <span class="tab-hint">{editorTab === 'builder'
+            ? 'present.qmd · instruct'
+            : 'present-master.qmd · generated'}</span>
+      </div>
+      <div class="pane-body">
+        {#if editorTab === 'builder'}
+          <ProseStage {chapter} stage="present" />
+        {:else}
+          <PresentSource
+            {chapter}
+            {deck}
+            target={sourceTarget}
+            onupdated={(next) => {
+              deck = next
+              full = next.full ?? full
+            }}
+            onnotice={(message) => {
+              notice = message
+              error = null
+            }}
+          />
+        {/if}
+      </div>
     </div>
 
     <!-- A splitter is an interactive separator; the ARIA pattern needs both. -->
@@ -497,7 +552,7 @@
         <p
           class="side-note"
           title="Every slide file is a complete Quarto document with the deck template; the isolated preview is the slide as it appears in the full deck."
-        >Each slide carries the deck template.</p>
+        >One presentation qmd; each slide view is its extracted section.</p>
 
         {#if loading}
           <p class="side-state">Loading…</p>
@@ -559,6 +614,13 @@
                     <span class="mark none" title="Not rendered yet"></span>
                   {/if}
                 </button>
+                <button
+                  type="button"
+                  class="source-btn"
+                  title="Open this slide's qmd source"
+                  aria-label={`Open ${item.title} qmd source`}
+                  onclick={() => openSlideSource(item)}
+                >&lt;/&gt;</button>
                 <button
                   type="button"
                   class="include"
@@ -757,6 +819,23 @@
     background: none;
   }
 
+  .source-btn {
+    flex: none;
+    padding: 0.08rem 0.25rem;
+    font: inherit;
+    font-size: 0.58rem;
+    color: var(--muted);
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+
+  .source-btn:hover {
+    color: var(--text);
+    border-color: var(--border);
+  }
+
   .include {
     flex: none;
     width: 1.15rem;
@@ -952,6 +1031,55 @@
     display: flex;
     flex-direction: column;
     background: var(--panel-alt);
+    overflow: hidden;
+  }
+
+  .pane-tabs {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.22rem 0.45rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel);
+    font-size: 0.72rem;
+  }
+
+  .pane-tab {
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    padding: 0.18rem 0.55rem;
+    cursor: pointer;
+  }
+
+  .pane-tab:hover {
+    color: var(--text);
+  }
+
+  .pane-tab.active {
+    color: var(--text);
+    background: var(--accent-soft, rgba(80, 140, 255, 0.14));
+    border-color: var(--accent, #4b7bec);
+    font-weight: 600;
+  }
+
+  .tab-spacer {
+    flex: 1;
+  }
+
+  .tab-hint {
+    color: var(--muted);
+    font-size: 0.66rem;
+    font-family: var(--mono, ui-monospace, monospace);
+  }
+
+  .pane-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
     overflow: hidden;
   }
 

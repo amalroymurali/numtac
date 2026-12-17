@@ -174,6 +174,8 @@ pub fn run() {
             commands::insert_cancel,
             commands::build_present,
             commands::load_present,
+            commands::load_present_source,
+            commands::save_present_source,
             commands::render_present_full,
             commands::render_present_slide,
             commands::set_present_slide_render,

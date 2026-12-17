@@ -474,9 +474,14 @@ denied; the model returns the deck as text and never writes a file. It writes:
 
 ```
 <study>/_site/<chapter>/present-master.qmd
-<study>/_site/<chapter>/present-slides-N.qmd
 <study>/_site/<chapter>/present-manifest.json
 ```
+
+`present-master.qmd` is ONE complete presentation qmd: the master frontmatter,
+title/section slides and every slide body inline (the app replaces the model's
+`{{< include present-slides-N.qmd >}}` placeholders with the slide bodies).
+No slide source files are written. After writing, build renders the full deck
+and every slide preview with Quarto (no extra model call).
 
 The session is archived so it stays out of the normal OpenCode session list.
 The live phases, reasoning, tool calls and text are read with `present_run`;
@@ -485,14 +490,13 @@ chapter root is never touched. Executable code chunks and nested
 `{{< include >}}` shortcodes in a slide are rejected. A missing, duplicate or
 non-slide include in the master falls back to a deterministic master.
 
-Every slide file is a complete Quarto document. The app copies the master's
-frontmatter into it — format/theme, CSS, fonts, logo, footer, `include-in-*`,
-slide number and every other reveal.js option — removes only the title-slide
-keys (`title`, `subtitle`, `author`, `institute`, `date`) so the include cannot
-override the deck title, and forces `embed-resources: false`. Quarto merges the
-identical frontmatter when the master includes the slides, so the full deck and
-a standalone slide render share one template. The model returns slide bodies;
-any YAML in its `qmd` is replaced.
+The slide template is the master's frontmatter — format/theme, CSS, fonts,
+logo, footer, `include-in-*`, slide number and every other reveal.js option —
+with only the title-slide keys (`title`, `subtitle`, `author`, `institute`,
+`date`) removed and `embed-resources: false` forced. The model returns slide
+bodies; any YAML in its `qmd` is replaced. Template assets for the CERFACS
+2560x1440 profile are copied into `_site/<chapter>/` as real files, and
+external CSS `@import`s are copied alongside (never symlinks outside the site).
 
 Errors: `emptyPresent`, `badPresent`, `presentTooLarge`, `presentBusy`,
 `presentTimeout`, `presentApi`, `cancelled`, `logTampered`, `io`.
@@ -507,9 +511,31 @@ loadPresent(chapterPath): Promise<PresentDeck | null>
 
 Returns `null` when `_site/<chapter>/present-manifest.json` does not exist.
 `deck.full` is set when a previous Render-Full produced
-`present-master.html`.
+`present-master.html`. Each slide's `qmd` is its extracted standalone document
+(template + section from the single master). A legacy deck whose master used
+includes + slide files is migrated on load.
 
 Errors: `badPresent`, `io`.
+
+## `load_present_source` / `save_present_source`
+
+Loads and saves the generated qmd files exposed in the Present editor's Source
+tab.
+
+```ts
+loadPresentSource(chapterPath): Promise<PresentSource | null>
+savePresentSource(chapterPath, id, text): Promise<PresentDeck>
+```
+
+`PresentSource`: `{ master, template, files }` where each file is
+`{ id, title, kind, slide, qmd }`. `id` is `master`, `title`,
+`slide:<file>` or `section:<index>`. Saving a slide/section view writes only
+its body back into that section of the single master; `title` updates the
+title-slide frontmatter keys; `master` replaces the whole qmd. The manifest is
+re-synced (titles/order, render toggles preserved) and cached renders become
+stale by fingerprint/timestamp.
+
+Errors: `noPresent`, `badMaster`, `badSlide`, `badSource`, `io`.
 
 ## `render_present_slide`
 
@@ -519,15 +545,16 @@ Renders one generated slide with Quarto for the real slide preview.
 renderPresentSlide(chapterPath, slideIndex): Promise<PresentSlidePreview>
 ```
 
-`PresentSlidePreview`: `{ url, builtAtMs }`. The command syncs the slide file
-with the current master template (keeping its body) and renders that very file:
-`quarto render present-slides-N.qmd --no-execute --output
-present-preview-N.html`. The slide is already a complete document, so this is
-the slide exactly as it appears in the full deck; no one-slide master is
-generated. `embed-resources` is forced to `false`, so the HTML is small and the
-Reveal.js libraries live in `present-slides-N_files/` while plots are served
-from `/plots/<chapter>/…`. The result is cached per slide by a SHA-256 of the
-deck template and the slide qmd; a cache hit returns the existing URL.
+`PresentSlidePreview`: `{ url, builtAtMs }`. The command extracts slide N's
+section from the single `present-master.qmd`, prepends the master template
+(title-slide keys removed, `embed-resources: false`), writes a temporary
+`present-render-slide-N.qmd` and renders `present-preview-N.html`. This is the
+slide exactly as it appears in the full deck. The Reveal.js libraries live in
+`present-render-slide-N_files/` while plots are served from
+`/plots/<chapter>/…`; compiled theme CSS (`default.css`) and theme fonts are
+synced into the site after rendering. The result is cached per slide by a
+SHA-256 of the deck template and the extracted slide qmd; a cache hit returns
+the existing URL.
 
 Rendering is explicit: selecting a slide never calls this command. The deck
 payload carries each slide's `preview` (`{ url, builtAtMs, stale, embedded }`)
@@ -616,11 +643,11 @@ an **unlogged** decision with `mode: "present-full"` — enough to authorise the
 read-only master check, but deliberately not appended to `decisions.qmd`, so a
 render never appears in the Decisions panel. It asks the model to review
 `present-master.qmd` through the same streaming session and validates the
-includes. It rewrites every slide file's frontmatter from the checked master
-template (body preserved), so a master check that changes the theme or CSS also
-changes the standalone slide renders. It then writes `present-render.qmd` with
-the disabled includes removed (title and section slides stay) and
-`embed-resources: false` forced, and runs:
+single-qmd master: the model must preserve every frontmatter value verbatim
+(a blanked `title`/`subtitle`/`author`/`institute`/`date` is restored from the
+previous master), must not use includes, and must keep every slide. It writes
+`present-render.qmd` with the disabled slide sections removed (title and
+section slides stay) and `embed-resources: false` forced, and runs:
 
 ```sh
 quarto render present-render.qmd --to revealjs --no-execute --output present-master.html
@@ -636,7 +663,9 @@ agent render removed the bridge, the preview server injects it while serving.
 
 `--no-execute` is mandatory. The HTML is served at
 `/present/<chapter>/present-master.html` by the loopback preview server, so the
-frontend can embed it in an iframe. If the model's master check fails, times out
+frontend can embed it in an iframe. After the render, the compiled
+`quarto-*.css` is copied to `default.css` and the theme fonts to `fonts/` so the
+theme links resolve. If the model's master check fails, times out
 or returns an unusable master, the previous master is rendered and `warning`
 explains why. The master check and the Quarto phase both appear in the console
 and can be stopped. `present-full.json` records the selection used, so the Full

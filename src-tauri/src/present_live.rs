@@ -712,6 +712,48 @@ async fn build_inner(
     )?;
 
     let agent_run = agent_run(decision, "Build the Present deck", &message, run);
+
+    // Build makes the deck viewable immediately: render the full deck and all
+    // slide previews deterministically with Quarto (no extra model call).
+    set_phase(run, "Rendering with Quarto");
+    let run_for_render = run.clone();
+    let run_for_cancel = run.clone();
+    let chapter_for_render = chapter.to_path_buf();
+    let render = tokio::task::spawn_blocking(move || {
+        present::render_after_build(
+            &chapter_for_render,
+            &|message| set_phase(&run_for_render, message),
+            &|| {
+                run_for_cancel
+                    .lock()
+                    .map(|guard| guard.cancel_requested)
+                    .unwrap_or(false)
+            },
+        )
+    })
+    .await
+    .map_err(|err| {
+        AppError::new(
+            "presentRender",
+            format!("the Quarto render task stopped: {err}"),
+        )
+    })?;
+    let deck = match render {
+        Ok(rendered) => rendered,
+        Err(err) => {
+            if err.code == "cancelled" {
+                return Err(err);
+            }
+            if let Ok(mut guard) = run.lock() {
+                guard.warning = Some(format!(
+                    "the deck was built but the Quarto render failed: {}",
+                    err.message
+                ));
+                guard.push("status", "Render warning", err.message.clone());
+            }
+            present::load(chapter)?.unwrap_or(deck)
+        }
+    };
     Ok((agent_run, deck))
 }
 
@@ -781,12 +823,6 @@ async fn render_full_inner(
         .iter()
         .map(|slide| (slide.file.clone(), slide.title.clone()))
         .collect();
-    let manifest_slides: Vec<(String, String, bool)> = deck
-        .slides
-        .iter()
-        .map(|slide| (slide.file.clone(), slide.title.clone(), slide.render))
-        .collect();
-    let files: Vec<String> = deck.slides.iter().map(|slide| slide.file.clone()).collect();
     let enabled: Vec<String> = deck
         .slides
         .iter()
@@ -836,8 +872,8 @@ async fn render_full_inner(
             {
                 return Err(cancelled("the master check was cancelled"));
             }
-            match present::normalise_master(&message.text, &deck.title, &files) {
-                Ok((master, order)) => {
+            match present::normalise_checked_master(&message.text, &deck.master, &site) {
+                Ok(master) => {
                     std::fs::write(site.join(present::MASTER_FILE), master.as_bytes()).map_err(
                         |err| {
                             AppError::new(
@@ -846,7 +882,7 @@ async fn render_full_inner(
                             )
                         },
                     )?;
-                    present::write_manifest_ordered(&site, &deck.title, &manifest_slides, &order)?;
+                    present::sync_manifest_from_master(&site, &master, &deck.title)?;
                     checked = Some(agent_run(
                         decision,
                         "Check the Present master",

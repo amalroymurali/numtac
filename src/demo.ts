@@ -648,9 +648,10 @@ function demoBuildPresent(): PresentDeck {
     ),
     slide('present-slides-3.qmd', 'Thank you', '## Thank you\n\nCERFACS'),
   ]
-  const master = `---\ntitle: "${title}"\n${template}\n---\n\n${slides
-    .map((slide) => `{{< include ${slide.file} >}}`)
-    .join('\n\n')}\n`
+  const masterBody = slides
+    .map((slide) => slide.qmd.replace(/^---\n[\s\S]*?\n---\n*/, '').trim())
+    .join('\n\n')
+  const master = `---\ntitle: "${title}"\n${template}\n---\n\n${masterBody}\n`
   demoPresentFull = null
   return {
     title,
@@ -660,6 +661,161 @@ function demoBuildPresent(): PresentDeck {
     builtAtMs: Date.now(),
     full: demoPresentFull,
   }
+}
+
+function demoStripFrontmatter(text: string): string {
+  return text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '')
+}
+
+function demoSplitFrontmatter(text: string): { fm: string; body: string } {
+  const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/)
+  if (!match) return { fm: '', body: text }
+  return { fm: match[1], body: match[2] }
+}
+
+interface DemoSection {
+  level: number
+  title: string
+  text: string
+}
+
+function demoParseSections(body: string): DemoSection[] {
+  const lines = body.split('\n')
+  const sections: DemoSection[] = []
+  let current: string[] = []
+  let level = 0
+  let title = ''
+  const flush = () => {
+    const text = current.join('\n').trim()
+    if (text) sections.push({ level, title, text })
+    current = []
+  }
+  for (const line of lines) {
+    const match = /^(#{1,6})\s+(.*)$/.exec(line.trimStart())
+    if (match) {
+      flush()
+      level = match[1].length
+      title = match[2].replace(/\s*\{[^}]*\}\s*$/, '').trim()
+      current.push(line)
+    } else {
+      current.push(line)
+    }
+  }
+  flush()
+  return sections
+}
+
+function demoPresentSource() {
+  if (!demoPresent) return null
+  const { fm, body } = demoSplitFrontmatter(demoPresent.master)
+  const templateLines = fm
+    .split('\n')
+    .filter((line) => !/^(title|subtitle|author|institute|date):/.test(line))
+  const template = templateLines.join('\n')
+  const titleFm = fm
+    .split('\n')
+    .filter((line) => /^(title|subtitle|author|institute|date):/.test(line))
+  const files: Array<{
+    id: string
+    title: string
+    kind: string
+    slide: string | null
+    qmd: string
+  }> = [
+    {
+      id: 'master',
+      title: 'present-master.qmd',
+      kind: 'master',
+      slide: null,
+      qmd: demoPresent.master,
+    },
+    {
+      id: 'title',
+      title: 'Title slide',
+      kind: 'title',
+      slide: null,
+      qmd: `---\n${titleFm.join('\n')}\n---\n`,
+    },
+  ]
+  const sections = demoParseSections(body)
+  const used = new Set<string>()
+  sections.forEach((section, index) => {
+    const slide = demoPresent?.slides.find(
+      (item) => !used.has(item.file) && item.title === section.title,
+    )
+    if (slide) {
+      used.add(slide.file)
+      files.push({
+        id: `slide:${slide.file}`,
+        title: slide.title,
+        kind: 'slide',
+        slide: slide.file,
+        qmd: slide.qmd,
+      })
+    } else {
+      files.push({
+        id: `section:${index}`,
+        title: section.title || 'Preamble',
+        kind: 'section',
+        slide: null,
+        qmd: `---\n${template}\n---\n\n${section.text}\n`,
+      })
+    }
+  })
+  return { master: demoPresent.master, template, files }
+}
+
+function demoSaveSource(id: string, text: string) {
+  if (!demoPresent) fail('noPresent', 'build the Present deck first')
+  const { fm, body } = demoSplitFrontmatter(demoPresent.master)
+  let nextMaster = demoPresent.master
+  if (id === 'master') {
+    nextMaster = text.trimEnd() + '\n'
+  } else if (id === 'title') {
+    const { fm: titleFm } = demoSplitFrontmatter(text.trim())
+    const keys = titleFm
+      .split('\n')
+      .filter((line) => /^(title|subtitle|author|institute|date):/.test(line))
+    const kept = fm
+      .split('\n')
+      .filter((line) => !/^(title|subtitle|author|institute|date):/.test(line))
+    nextMaster = `---\n${[...keys, ...kept].join('\n')}\n---\n\n${body.trim()}\n`
+  } else {
+    const sections = demoParseSections(body)
+    const index = id.startsWith('slide:')
+      ? demoPresent.slides.findIndex((item) => item.file === id.slice(6))
+      : Number(id.slice(8))
+    const sectionIndex = id.startsWith('slide:')
+      ? sections.findIndex(
+          (section) =>
+            section.title === demoPresent?.slides.find((item) => item.file === id.slice(6))?.title,
+        )
+      : index
+    if (sectionIndex >= 0) {
+      const newBody = demoStripFrontmatter(text.trim()).trim()
+      const rebuilt = sections.map((section, itemIndex) =>
+        itemIndex === sectionIndex ? newBody : section.text,
+      )
+      nextMaster = `---\n${fm}\n---\n\n${rebuilt.join('\n\n')}\n`
+      if (id.startsWith('slide:') && index >= 0) {
+        const slide = demoPresent.slides[index]
+        const slideFm = slide.qmd.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? ''
+        demoPresent.slides[index] = {
+          ...slide,
+          title: newBody.split('\n')[0].replace(/^#+\s*/, '').replace(/\s*\{[^}]*\}\s*$/, ''),
+          qmd: `---\n${slideFm}\n---\n\n${newBody}\n`,
+          preview: slide.preview ? { ...slide.preview, stale: true } : null,
+        }
+      }
+    }
+  }
+  demoPresent = {
+    ...demoPresent,
+    master: nextMaster,
+    builtAtMs: Date.now(),
+    full: demoPresent.full ? { ...demoPresent.full, stale: true } : null,
+  }
+  return structuredClone(demoPresent)
 }
 
 function appendWorkbenchBlock(block: string): void {
@@ -2061,6 +2217,14 @@ function demoStamp(): string {
 
       case 'load_present':
         return demoPresent ? structuredClone(demoPresent) : null
+
+      case 'load_present_source':
+        return demoPresentSource()
+
+      case 'save_present_source': {
+        if (!demoPresent) fail('noPresent', 'build the Present deck first')
+        return demoSaveSource(String(args.id), String(args.text ?? ''))
+      }
 
       case 'render_present_slide': {
         if (!demoPresent) fail('noPresent', 'build the Present deck first')

@@ -583,7 +583,24 @@ export interface PresentSlidePreview {
   embedded: boolean
 }
 
-/** Builds present-master.qmd + present-slides-N.qmd from present.qmd. */
+/** One generated source qmd shown in the Present editor's Source tab. */
+export interface PresentSourceFile {
+  /** `master`, `title`, `slide:<file>` or `section:<index>`. */
+  id: string
+  title: string
+  /** `master`, `title`, `slide` or `section`. */
+  kind: string
+  slide: string | null
+  qmd: string
+}
+
+export interface PresentSource {
+  master: string
+  template: string
+  files: PresentSourceFile[]
+}
+
+/** Builds the single present-master.qmd from present.qmd. */
 export async function buildPresent(chapterPath: string): Promise<PresentBuild> {
   return invoke<PresentBuild>('build_present', { chapterPath })
 }
@@ -591,6 +608,22 @@ export async function buildPresent(chapterPath: string): Promise<PresentBuild> {
 /** Loads the last generated deck without calling the model. */
 export async function loadPresent(chapterPath: string): Promise<PresentDeck | null> {
   return invoke<PresentDeck | null>('load_present', { chapterPath })
+}
+
+/** Loads the generated qmds exposed in the Source tab. */
+export async function loadPresentSource(
+  chapterPath: string,
+): Promise<PresentSource | null> {
+  return invoke<PresentSource | null>('load_present_source', { chapterPath })
+}
+
+/** Saves one Source-tab view back into the single presentation qmd. */
+export async function savePresentSource(
+  chapterPath: string,
+  id: string,
+  text: string,
+): Promise<PresentDeck> {
+  return invoke<PresentDeck>('save_present_source', { chapterPath, id, text })
 }
 
 /** Checks the master with the model and renders the real Reveal.js deck. */

@@ -230,9 +230,9 @@ await waitFor(
   'leaving full screen',
 )
 
-// The source toggle exposes the generated slide qmd.
+// The preview source toggle exposes the generated slide qmd.
 await evaluate(`(() => {
-  const button = [...document.querySelectorAll('button')]
+  const button = [...document.querySelectorAll('.preview .head button')]
     .find((candidate) => candidate.textContent.trim() === 'Source')
   if (!button) throw new Error('Source button is missing')
   button.click()
@@ -251,7 +251,7 @@ assert.ok(
   'the slide qmd is not a complete standalone document with the deck template',
 )
 await evaluate(`(() => {
-  const button = [...document.querySelectorAll('button')]
+  const button = [...document.querySelectorAll('.preview .head button')]
     .find((candidate) => candidate.textContent.trim() === 'Source')
   if (!button) throw new Error('Source button is missing')
   button.click()
@@ -362,6 +362,62 @@ assert.ok(
   'the Render slide button is missing',
 )
 
+
+// The left Builder/Source tabs expose the generated qmds: the main qmd with
+// its outline, the title slide and each slide qmd; editing a slide view saves
+// back into the single master.
+await evaluate(`(() => {
+  const tab = [...document.querySelectorAll('.pane-tabs .pane-tab')]
+    .find((candidate) => candidate.textContent.trim() === 'Source')
+  if (!tab) throw new Error('Source tab is missing')
+  tab.click()
+})()`)
+await waitFor(
+  `document.querySelector('.source .file-row') ? true : false`,
+  5_000,
+  'the Source tab file list',
+)
+assert.equal(
+  await evaluate(`document.querySelectorAll('.source .outline').length > 0`),
+  true,
+  'the main presentation qmd has no outline',
+)
+const sourceFiles = await evaluate(
+  `[...document.querySelectorAll('.source .file-row')].map((row) => row.innerText.replace(/\\s+/g, ' ').trim())`,
+)
+assert.ok(sourceFiles[0].includes('present-master.qmd'), `first source file is not the master: ${sourceFiles[0]}`)
+assert.ok(sourceFiles.some((row) => row.toLowerCase().includes('title slide')), 'the title slide is missing from Source')
+assert.ok(sourceFiles.some((row) => row.includes('Details')), 'the slide qmds are missing from Source')
+await evaluate(`(() => {
+  const row = [...document.querySelectorAll('.source .file-row')]
+    .find((candidate) => candidate.innerText.includes('Details'))
+  if (!row) throw new Error('Details source row is missing')
+  row.click()
+})()`)
+await sleep(250)
+assert.ok(
+  await evaluate(`document.querySelector('.source .cm-content')?.innerText.includes('Details')`),
+  'selecting a slide source row did not open its qmd',
+)
+await evaluate(`(() => {
+  const content = document.querySelector('.source .cm-content')
+  content.focus()
+  document.execCommand('selectAll')
+  document.execCommand('insertText', false, '---\\nformat: revealjs\\nembed-resources: false\\n---\\n\\n## Details\\n\\nEdited in Source.')
+})()`)
+await sleep(200)
+await evaluate(`document.querySelector('.source .save').click()`)
+await waitFor(
+  `(document.querySelector('.source .ok')?.innerText ?? '').includes('Saved')`,
+  5_000,
+  'saving the edited slide source',
+)
+await waitFor(
+  `window.__NUMTAC_DEMO__.presentBuilds() >= 1`,
+  3_000,
+  'the saved master to update the deck',
+)
+console.log('source tab: main qmd outline, title slide and slide qmds; edits save into the master')
 
 const shot = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(shot.data, 'base64'))

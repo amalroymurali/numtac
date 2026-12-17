@@ -1482,24 +1482,26 @@ pub(crate) fn build_present_prompt(chapter: &Path) -> AppResult<String> {
          Read the `numtac-present` skill first. Then return ONE JSON object and nothing else. No code fence, no commentary.\n\n\
          {\n\
            \"title\": \"deck title\",\n\
-           \"master\": \"---\\ntitle: ...\\nformat:\\n  revealjs:\\n    theme: ...\\nembed-resources: false\\n---\\n\\n{{< include present-slides-1.qmd >}}\\n...\",\n\
+           \"master\": \"---\\ntitle: ...\\nformat: revealjs\\n...\\n---\\n\\n{{< include present-slides-1.qmd >}}\\n...\",\n\
            \"slides\": [\n\
              {\"title\": \"slide title\", \"qmd\": \"## slide title\\n\\nslide content\"}\n\
            ]\n\
          }\n\n\
          ## Rules\n\n\
-         - The app writes your slides as `present-slides-1.qmd`, `present-slides-2.qmd`, ... in the order you return them, and writes `present-master.qmd` from the `master` field.\n\
-         - `master` must start with YAML frontmatter containing `format: revealjs` and `embed-resources: false`, and must include every slide exactly once with `{{< include present-slides-N.qmd >}}`.\n\
-         - Put the whole deck template in the master frontmatter: theme, CSS, fonts, logo, footer, slide number and any other reveal.js option. The app copies that frontmatter verbatim into every slide file, so the template must be complete there and must not depend on a per-slide setting.\n\
-         - Every `present-slides-N.qmd` is written as a complete standalone Quarto document: the same frontmatter as the master, with the title-slide keys (`title`, `subtitle`, `author`, `institute`, `date`) removed and `embed-resources: false`. This is what makes a single-slide preview identical to that slide in the full deck. You only return the slide body; any YAML you put in `qmd` is replaced by the app's template.\n\
-         - Each slide body starts with `## <slide title>` and contains only that slide. No `{{< include >}}`, no executable code chunks.\n\
+         - The app writes ONE presentation qmd, `_site/<chapter>/present-master.qmd`: it takes your `master` frontmatter and title/section slides, replaces every `{{< include present-slides-N.qmd >}}` with the matching `slides` body in order, and drops the includes. No separate slide files exist on disk; single-slide renders extract the slide section from this master.\n\
+         - `master` must start with YAML frontmatter containing `format: revealjs` and `embed-resources: false`, and must include every slide exactly once with `{{< include present-slides-N.qmd >}}` in presentation order. You may put title, section or divider slides around the includes.\n\
+         - Put the whole deck template in the master frontmatter. If the scientist asks for the CERFACS 2560x1440 template (quarto-cerfacs) use the EXACT local profile from the `numtac-present` skill: `theme: default`, `css: [deck_res2560x1440.css]`, `include-in-header: [deck-head.html]`, `include-after-body: [deck-local-paths.html]`, `width: 2560`, `height: 1440`, `margin: 0`, `center: false`, footer, `slide-number: c`, `progress: true`, `transition: none`, `background-transition: none`, `embed-resources: false`. Never write an absolute `/Users/...` or `../../../Presentations/...` path in `css:`, `theme:`, `include-in-header:` or `include-after-body:`: the app copies the template files into `_site/<chapter>/` and the preview server only serves files inside that folder.\n\
+         - Each slide body in `slides[i].qmd` starts with `## <slide title>` and contains only that slide. No YAML frontmatter, no `{{< include >}}`, no executable code chunks. Any YAML you put in `qmd` is replaced by the app's template.\n\
          - Quarto creates the opening title slide from the master's YAML `title`, `subtitle`, `author`, `institute` and `date`. Put the title-slide text there; do not duplicate it as the first entry of `slides`. Start `slides` with the first content slide unless the scientist explicitly asks for a second opening slide.\n\
          - Use Quarto reveal.js layout: `::: {.columns}` / `::: {.column width=\"50%\"}` for columns, callouts, `$...$`/`$$...$$` maths.\n\
-         - For an interactive HTML plot (`plots/<file>.html`), embed it as raw HTML: `<iframe src=\"plots/<file>.html\" width=\"100%\" height=\"420\" style=\"border:0\"></iframe>`. For a static image (`plots/<file>.png|jpg|svg`), use `![caption](plots/<file>){#fig-<id>}`.\n\
+         - For the CERFACS template, figures are positioned by the qmd layout attributes (the qmd is the layout source of truth): put `.free` on the slide heading (`## Title {.free}`), and give every `iframe`, `img` or `.cap` div `xpos`, `ypos`, `w`, `h` (2560x1440 px coordinates) and `layer=\"default\"`. Keep titles/content at `ypos >= 128` so they clear the top-left rainbow. A caption is `::: {.cap}` (optionally `xpos`/`ypos`/`w`). Do NOT use a generic `<iframe src=\"plots/…\" width=\"100%\" height=\"420\">` for a CERFACS deck.\n\
+         - Reference chapter-local assets as `plots/<file>` or `/plots/<chapter>/<file>`. A figure from another chapter (e.g. chapter 2 pre-FWH figures) is referenced as `/plots/chapter02/<file>`; check the available plots list in this brief and never reference a plot that does not exist.\n\
+         - The Present agent has no shell/edit/write/rsync permission: it cannot copy or fetch a file. Every referenced asset must already be staged in the chapter's `plots/` folder (or another chapter's `plots/`). If the scientist's notes ask for an image that is not in the available plots, do not invent a path or rsync it: use a clear text note on the slide and mention the missing staged asset in your reasoning.\n\
+         - For a non-CERFACS generic deck: interactive HTML plots can be embedded as `<iframe src=\"plots/<file>.html\" ...>` and static images as `![caption](plots/<file>){#fig-<id>}`.\n\
          - Preserve the scientist's wording, numbers, units and claims. Never invent a result, citation or value.\n\
          - The scientist wrote the content and the layout intent; you only translate it into a clean reveal.js deck. Do not add new scientific claims.\n\
          - Aim for 5-15 slides, one idea per slide. Use the chapter context only to resolve names and context.\n\
-         - Do not write any file. The app writes the files from your JSON.\n",
+         - Do not write any file. The app writes the master and manifest from your JSON.\n",
     );
 
     Ok(prompt)
@@ -1517,13 +1519,13 @@ pub(crate) fn build_master_prompt(master: &str, slides: &[(String, String)]) -> 
     }
     prompt.push_str(
         "\n## What to return\n\n\
-         Return ONLY the corrected `present-master.qmd`. No code fence, no commentary.\n\n\
+         Return ONLY the corrected complete `present-master.qmd` (YAML frontmatter + every title/section slide + every content slide inline). No code fence, no commentary.\n\n\
          ## Rules\n\n\
          - Keep the YAML frontmatter and make sure it contains `format: revealjs` and `embed-resources: false`.\n\
-         - The app copies this frontmatter into every slide file, so keep the complete deck template here: theme, CSS, fonts, logo, footer, slide number and reveal.js options.\n\
-         - Include every slide file exactly once, in the best presentation order, with `{{< include present-slides-N.qmd >}}`.\n\
-         - You may add title, section or divider slides in the master, but do not change the slide files.\n\
-         - Do not use `{{< include >}}` for anything except the listed `present-slides-N.qmd` files.\n\
+         - PRESERVE EVERY FRONTMATTER VALUE verbatim: `title`, `subtitle`, `author`, `institute`, `date`, `footer`, `css`, `theme`, `include-in-header`, `include-after-body`, `width`, `height`, `margin`, `center`, `slide-number`, `progress`, `transition` and any other option. Never blank, shorten, translate or replace a value. (A subtitle that is an empty string when the input had text is a bug.)\n\
+         - Keep the complete deck template in the frontmatter; the app uses it when rendering single extracted slides. Never point `css:`/`theme:`/`include-*` at paths outside the site; keep the local template file names (`deck_res2560x1440.css`, `deck-head.html`, `deck-local-paths.html`).\n\
+         - This is ONE single qmd: keep every slide inline, in the best presentation order. Do NOT add `{{< include >}}` shortcodes and do NOT create or reference slide files.\n\
+         - You may add title, section or divider slides, but do not drop slides and do not rewrite the scientist's content or numbers.\n\
          - Do not add executable code chunks.\n",
     );
     prompt

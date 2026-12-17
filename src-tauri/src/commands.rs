@@ -15,7 +15,9 @@ use crate::chapter_index::{self, StudyIndex};
 use crate::error::{AppError, AppResult};
 use crate::fs_guard::{self, StageFile};
 use crate::opencode_web::{self, ChatSession, LastReply, OpenCodeWebState};
-use crate::present::{self, PresentBuild, PresentDeck, PresentFull, PresentSlidePreview};
+use crate::present::{
+    self, PresentBuild, PresentDeck, PresentFull, PresentSlidePreview, PresentSource,
+};
 use crate::insert_live::{InsertState, InsertView};
 use crate::present_live::{self, PresentChat, PresentLiveState, PresentRunView};
 use crate::preview_server::{self, PlotEntry, PreviewInfo, PreviewServer};
@@ -760,6 +762,25 @@ pub async fn render_present_slide(
                 format!("the slide preview task stopped: {err}"),
             )
         })?
+}
+
+/// Loads the generated source qmds exposed in the Present editor's Source tab.
+#[tauri::command]
+pub fn load_present_source(chapter_path: String) -> AppResult<Option<PresentSource>> {
+    present::load_source(Path::new(&chapter_path))
+}
+
+/// Saves one Source-tab view back into the single presentation qmd.
+#[tauri::command(async)]
+pub async fn save_present_source(
+    chapter_path: String,
+    id: String,
+    text: String,
+) -> AppResult<PresentDeck> {
+    let chapter = Path::new(&chapter_path).to_path_buf();
+    tokio::task::spawn_blocking(move || present::save_source(&chapter, &id, &text))
+        .await
+        .map_err(|err| AppError::new("io", format!("the source save task stopped: {err}")))?
 }
 
 /// Enables or disables one generated slide for Render-Full.

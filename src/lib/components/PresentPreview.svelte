@@ -192,7 +192,7 @@
       type="button"
       class="ghost"
       disabled={building || fullBuilding || running}
-      title="Ask the model to rebuild the slide files from present.qmd"
+      title="Ask the model to rebuild the presentation qmd from present.qmd"
       onclick={onrebuild}
     >Rebuild</button>
     <button

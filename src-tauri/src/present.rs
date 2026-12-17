@@ -36,6 +36,7 @@ pub(crate) const MASTER_FILE: &str = "present-master.qmd";
 pub(crate) const MASTER_HTML: &str = "present-master.html";
 pub(crate) const SLIDE_PREFIX: &str = "present-slides-";
 const PREVIEW_PREFIX: &str = "present-preview-";
+const RENDER_SLIDE_PREFIX: &str = "present-render-slide-";
 const RENDER_MASTER_FILE: &str = "present-render.qmd";
 const FULL_MANIFEST_FILE: &str = "present-full.json";
 const SITE_PROJECT_FILE: &str = "_quarto.yml";
@@ -43,6 +44,70 @@ const SITE_PROJECT: &str = "project:\n  type: default\n  output-dir: .\n  render
 const PREVIEW_CSS: &str = "<style id=\"numtac-slide-preview\">.reveal .controls,.reveal .progress,.reveal .slide-number{display:none!important}</style>";
 const MAX_SLIDES: usize = 40;
 const RENDER_TIMEOUT_SECONDS: u64 = 180;
+
+/// The CERFACS template files copied into `_site/<chapter>/` as real files.
+const CERFACS_ASSETS: [&str; 4] = [
+    "deck_res2560x1440.css",
+    "deck_res1280x720.css",
+    "cerfacs_theme.css",
+    "deck-head.html",
+];
+const DECK_LOCAL_PATHS_FILE: &str = "deck-local-paths.html";
+/// The file:// path shim shipped with the CERFACS profile. Over http it does
+/// nothing; from disk it points `/plots/<chapter>/…` at the chapter plots.
+const DECK_LOCAL_PATHS_SHIM: &str = r#"<script>
+/* Open the deck from disk with its figures (NumTacStudio Render-Full writes
+   src="/plots/chapter02/…" and "/plots/chapter03/…", which only the app's
+   loopback server resolves). On file:// chapter-2 plots live at
+   ../../chapter02/plots/… and chapter-3 plots at plots/… ; over http the
+   paths are left untouched so the in-app preview keeps working. */
+(function () {
+  if (location.protocol !== 'file:') return;
+  var rules = [
+    ['/plots/chapter02/', '../../chapter02/plots/'],
+    ['/plots/chapter03/', 'plots/']
+  ];
+  function rewrite(el, attr) {
+    var v = el.getAttribute(attr);
+    if (!v) return;
+    for (var i = 0; i < rules.length; i++) {
+      if (v.indexOf(rules[i][0]) === 0) {
+        el.setAttribute(attr, rules[i][1] + v.slice(rules[i][0].length));
+        return;
+      }
+    }
+  }
+  ['iframe', 'img', 'video', 'source', 'embed'].forEach(function (tag) {
+    document.querySelectorAll(tag).forEach(function (el) {
+      ['src', 'data-src', 'poster'].forEach(function (attr) { rewrite(el, attr); });
+    });
+  });
+  document.querySelectorAll('a[href]').forEach(function (el) { rewrite(el, 'href'); });
+})();
+</script>
+"#;
+
+/// One generated source file exposed in the Present editor's Source tab.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresentSourceFile {
+    /// `master`, `title`, `slide:<file>` or `section:<index>`.
+    pub id: String,
+    pub title: String,
+    /// `master`, `title`, `slide` or `section`.
+    pub kind: String,
+    /// The manifest slide file for a content slide, if any.
+    pub slide: Option<String>,
+    pub qmd: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresentSource {
+    pub master: String,
+    pub template: String,
+    pub files: Vec<PresentSourceFile>,
+}
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 static PREVIEW_LOCK: Mutex<()> = Mutex::new(());
@@ -190,11 +255,51 @@ struct LlmSlide {
 pub fn build(chapter: &Path, decision: &Decision) -> AppResult<PresentBuild> {
     let (run, answer) = agent_bridge::present_build(chapter, decision)?;
     let deck = write_deck(chapter, &answer)?;
+    // Build makes the deck viewable immediately: render the full deck and
+    // every slide preview with Quarto (no extra model call). A render failure
+    // leaves the deck written so Render-Full/Render slide can retry.
+    let _ = render_after_build(chapter, &|_| {}, &|| false);
+    let deck = load(chapter)?.unwrap_or(deck);
     Ok(PresentBuild {
         decision: decision.clone(),
         run,
         deck,
     })
+}
+
+/// Renders the full deck and every slide preview after a build, so the panel
+/// does not open on old/stale HTML or an unrendered deck. Deterministic: it
+/// does not call the model (that is Render-Full's master check).
+pub fn render_after_build(
+    chapter: &Path,
+    progress: &dyn Fn(&str),
+    cancelled: &dyn Fn() -> bool,
+) -> AppResult<PresentDeck> {
+    let deck = load(chapter)?
+        .ok_or_else(|| AppError::new("noPresent", "build the Present deck first"))?;
+    let site = site_dir(chapter)?;
+    ensure_cerfacs_assets(chapter, &site)?;
+    let enabled: Vec<String> = deck
+        .slides
+        .iter()
+        .filter(|slide| slide.render)
+        .map(|slide| slide.file.clone())
+        .collect();
+    if !enabled.is_empty() {
+        progress("Rendering the full deck");
+        run_quarto_with(&site, chapter, &enabled, progress, cancelled)?;
+        let built_at_ms = file_ms(&site.join(MASTER_HTML));
+        write_full_manifest(&site, &enabled, built_at_ms)?;
+    }
+    let count = deck.slides.len();
+    for index in 0..count {
+        if cancelled() {
+            return Err(AppError::new("cancelled", "the render was cancelled"));
+        }
+        progress(&format!("Rendering slide {} of {count}", index + 1));
+        render_slide_preview(chapter, index)?;
+    }
+    load(chapter)?.ok_or_else(|| AppError::new("noPresent", "build the Present deck first"))
 }
 
 /// Loads the last generated deck, without calling the model.
@@ -203,7 +308,7 @@ pub fn load(chapter: &Path) -> AppResult<Option<PresentDeck>> {
         Ok(site) => site,
         Err(_) => return Ok(None),
     };
-    let Some(manifest) = read_manifest(&site)? else {
+    let Some(mut manifest) = read_manifest(&site)? else {
         return Ok(None);
     };
     if manifest.version != 1 {
@@ -213,17 +318,20 @@ pub fn load(chapter: &Path) -> AppResult<Option<PresentDeck>> {
     if manifest.master != MASTER_FILE {
         return Ok(None);
     }
-    let master = fs::read_to_string(site.join(MASTER_FILE)).map_err(|err| {
+    let mut master = fs::read_to_string(site.join(MASTER_FILE)).map_err(|err| {
         AppError::new("badPresent", format!("cannot read {MASTER_FILE}: {err}"))
     })?;
+    if migrate_legacy_deck(&site, &mut master, &mut manifest)? {
+        // The old master included separate slide files; it is now one qmd.
+    }
+    let _ = ensure_cerfacs_assets(chapter, &site);
     let template = localise_theme_paths(&site, &slide_template(&master));
 
     let mut slides = Vec::with_capacity(manifest.slides.len());
     for entry in &manifest.slides {
         let file = safe_slide_file(&entry.file)?;
-        let qmd = fs::read_to_string(site.join(&file)).map_err(|err| {
-            AppError::new("badPresent", format!("cannot read {file}: {err}"))
-        })?;
+        let section = extract_slide_section(&master, &entry.title, &file).unwrap_or_default();
+        let qmd = slide_document(&template, &section);
         let preview = load_slide_preview(chapter, &site, &template, &file, &qmd)?;
         slides.push(PresentSlide {
             file,
@@ -342,31 +450,6 @@ pub(crate) fn slide_body(qmd: &str) -> &str {
         .trim()
 }
 
-/// Rewrites a slide with the current deck template while keeping its body.
-fn sync_slide_document(qmd: &str, template: &str) -> String {
-    slide_document(template, slide_body(qmd))
-}
-
-/// Makes every slide file carry the current master template. This runs before
-/// Render-Full so a master check that changes the theme, CSS or reveal options
-/// also changes the standalone slide renders.
-fn sync_slide_templates(site: &Path, template: &str, files: &[String]) -> AppResult<()> {
-    for file in files {
-        let path = site.join(file);
-        let qmd = fs::read_to_string(&path).map_err(|err| {
-            AppError::new(
-                "badPresent",
-                format!("cannot read the slide {file}: {err}"),
-            )
-        })?;
-        let synced = sync_slide_document(&qmd, template);
-        if synced != qmd {
-            atomic_write(&path, synced.as_bytes())?;
-        }
-    }
-    Ok(())
-}
-
 fn load_slide_preview(
     chapter: &Path,
     site: &Path,
@@ -385,13 +468,16 @@ fn load_slide_preview(
         .ok()
         .and_then(|text| serde_json::from_str::<PreviewManifest>(&text).ok());
     let stem = preview_stem(slide_file)?;
-    // New previews render the slide file itself, so Quarto writes
-    // `present-slides-N_files`. Older previews used a generated
-    // `present-preview-N.qmd` and `present-preview-N_files`; accept either when
-    // deciding whether an HTML file is self-contained.
+    // Previews render an extracted temporary slide qmd, so Quarto writes
+    // `present-render-slide-N_files`. Older previews used the slide file
+    // (`present-slides-N_files`) or `present-preview-N.qmd`; accept any of
+    // them when deciding whether an HTML file is self-contained.
     let embedded = !site
-        .join(format!("{SLIDE_PREFIX}{stem}_files"))
+        .join(format!("{RENDER_SLIDE_PREFIX}{stem}_files"))
         .is_dir()
+        && !site
+            .join(format!("{SLIDE_PREFIX}{stem}_files"))
+            .is_dir()
         && !site
             .join(format!("{PREVIEW_PREFIX}{stem}_files"))
             .is_dir();
@@ -487,22 +573,29 @@ pub fn render_slide_preview(
             format!("cannot read {MASTER_FILE}: {err}"),
         )
     })?;
+    ensure_cerfacs_assets(chapter, &site)?;
 
-    // Keep the standalone slide in step with a master that was edited since the
-    // build, then render that very file.
+    // A slide render extracts the slide's section from the single master and
+    // prepends the deck template (title-slide keys removed). The section is
+    // rendered from a temporary qmd under the site; there is no slide source
+    // file on disk.
     let template = localise_theme_paths(&site, &slide_template(&master));
-    let qmd = sync_slide_document(&slide.qmd, &template);
+    let section = extract_slide_section(&master, &slide.title, &slide.file)
+        .ok_or_else(|| {
+            AppError::new(
+                "badPresent",
+                format!(
+                    "the slide {} ({}) is not in {MASTER_FILE}",
+                    slide_index + 1,
+                    slide.title
+                ),
+            )
+        })?;
+    let qmd = slide_document(&template, &section);
     let fingerprint = preview_fingerprint(&template, &qmd);
     let (html_name, manifest_name) = preview_names(&slide.file)?;
     let html_path = site.join(&html_name);
     let manifest_path = site.join(&manifest_name);
-
-    // The slide file itself is the preview source: upgrade an older fragment
-    // even when its cached HTML happens to be current.
-    let slide_path = site.join(&slide.file);
-    if qmd != slide.qmd {
-        atomic_write(&slide_path, qmd.as_bytes())?;
-    }
 
     if html_path.is_file() {
         if let Ok(text) = fs::read_to_string(&manifest_path) {
@@ -518,8 +611,11 @@ pub fn render_slide_preview(
         }
     }
 
+    let stem = preview_stem(&slide.file)?;
+    let input = format!("{RENDER_SLIDE_PREFIX}{stem}.qmd");
+    atomic_write(&site.join(&input), qmd.as_bytes())?;
     ensure_site_project(&site)?;
-    run_quarto_preview(&site, chapter, &slide.file, &html_name)?;
+    run_quarto_preview(&site, chapter, &input, &html_name)?;
 
     let built_at_ms = file_ms(&html_path);
     let manifest = PreviewManifest {
@@ -549,12 +645,6 @@ pub fn render_full(chapter: &Path, decision: &Decision) -> AppResult<PresentFull
         .iter()
         .map(|slide| (slide.file.clone(), slide.title.clone()))
         .collect();
-    let manifest_slides: Vec<(String, String, bool)> = deck
-        .slides
-        .iter()
-        .map(|slide| (slide.file.clone(), slide.title.clone(), slide.render))
-        .collect();
-    let files: Vec<String> = deck.slides.iter().map(|slide| slide.file.clone()).collect();
     let enabled: Vec<String> = deck
         .slides
         .iter()
@@ -573,10 +663,10 @@ pub fn render_full(chapter: &Path, decision: &Decision) -> AppResult<PresentFull
 
     match agent_bridge::present_master(chapter, decision, &deck.master, &slides) {
         Ok((checked_run, answer)) => {
-            match normalise_master(&answer, &deck.title, &files) {
-                Ok((master, order)) => {
+            match normalise_checked_master(&answer, &deck.master, &site) {
+                Ok(master) => {
                     atomic_write(&site.join(MASTER_FILE), master.as_bytes())?;
-                    write_manifest_ordered(&site, &deck.title, &manifest_slides, &order)?;
+                    sync_manifest_from_master(&site, &master, &deck.title)?;
                     run = Some(checked_run);
                 }
                 Err(err) => {
@@ -617,14 +707,13 @@ pub(crate) fn write_deck(chapter: &Path, raw: &str) -> AppResult<PresentDeck> {
         .map_err(|err| AppError::new("io", format!("cannot create {}: {err}", site.display())))?;
     ensure_plots_link(chapter, &site)?;
 
-    let files: Vec<String> = slides.iter().map(|slide| slide.file.clone()).collect();
+    ensure_cerfacs_assets(chapter, &site)?;
 
-    // Write the new files first, then the manifest, then remove the old
-    // slides. A failure before the manifest leaves the previous deck loadable.
-    for slide in &slides {
-        atomic_write(&site.join(&slide.file), slide.qmd.as_bytes())?;
-    }
+    // One presentation qmd on disk: the slide documents exist only in memory
+    // and in the manifest; single-slide renders extract their section.
     atomic_write(&site.join(MASTER_FILE), master.as_bytes())?;
+    // Remove any per-slide source files written by older builds.
+    clean_old_slides(&site, &[])?;
 
     // A rebuild keeps each slide's render toggle when the file survives, so a
     // subset survives iterating on present.qmd. New slides start enabled.
@@ -657,8 +746,7 @@ pub(crate) fn write_deck(chapter: &Path, raw: &str) -> AppResult<PresentDeck> {
     atomic_write(&site.join(MANIFEST_FILE), &json)?;
 
     // The deck is now complete; remove files that belonged to the old deck.
-    clean_old_slides(&site, &files)?;
-    clean_legacy_preview_sources(&site);
+    clean_all_previews(&site);
     let _ = fs::remove_file(site.join(MASTER_HTML));
     let _ = fs::remove_file(site.join(FULL_MANIFEST_FILE));
     let _ = fs::remove_file(site.join(RENDER_MASTER_FILE));
@@ -736,15 +824,25 @@ fn parse_deck(raw: &str, chapter: &Path) -> AppResult<(String, String, Vec<Prese
             ));
         }
 
-        let slide_title = llm
+        let mut slide_title = llm
             .title
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
-            .or_else(|| heading_title(&body))
-            .unwrap_or_else(|| format!("Slide {}", index + 1));
+            .unwrap_or_default();
 
         if !body.starts_with('#') {
+            if slide_title.is_empty() {
+                slide_title = format!("Slide {}", index + 1);
+            }
             body = format!("## {slide_title}\n\n{body}");
+        }
+        // The section's own heading is the authoritative title: single-slide
+        // renders and the manifest must agree on it.
+        if let Some(heading) = heading_title(&body) {
+            slide_title = heading;
+        }
+        if slide_title.is_empty() {
+            slide_title = format!("Slide {}", index + 1);
         }
         if body.contains("{{< include") {
             return Err(AppError::new(
@@ -771,32 +869,22 @@ fn parse_deck(raw: &str, chapter: &Path) -> AppResult<(String, String, Vec<Prese
     let files: Vec<String> = (1..=bodies.len())
         .map(|number| format!("{SLIDE_PREFIX}{number}.qmd"))
         .collect();
-    let (master, order) =
+    let (master_with_includes, order) =
         normalise_master(deck.master.as_deref().unwrap_or_default(), &title, &files)?;
     let site = site_dir(chapter)?;
     let _ = fs::create_dir_all(&site);
-    let template = localise_theme_paths(&site, &slide_template(&master));
-
-    // Every slide is written as a complete document with the master's template.
-    // The master includes the same files; Quarto merges the identical
-    // frontmatter, so the deck and the standalone render share one template.
-    let mut slides: Vec<PresentSlide> = bodies
-        .into_iter()
-        .enumerate()
-        .map(|(index, (slide_title, body))| PresentSlide {
-            file: files[index].clone(),
-            title: slide_title,
-            qmd: slide_document(&template, &body),
-            render: true,
-            preview: None,
-        })
-        .collect();
+    ensure_cerfacs_assets(chapter, &site)?;
 
     // Keep the slide list in the same order as the master's includes.
-    let mut ordered = Vec::with_capacity(slides.len());
+    let mut ordered: Vec<(String, String)> = Vec::with_capacity(bodies.len());
+    let mut by_file: std::collections::HashMap<String, (String, String)> =
+        std::collections::HashMap::new();
+    for (index, (slide_title, body)) in bodies.into_iter().enumerate() {
+        by_file.insert(files[index].clone(), (slide_title, body));
+    }
     for file in &order {
-        if let Some(position) = slides.iter().position(|slide| &slide.file == file) {
-            ordered.push(slides.remove(position));
+        if let Some(entry) = by_file.remove(file) {
+            ordered.push(entry);
         }
     }
     if ordered.len() != files.len() {
@@ -806,7 +894,65 @@ fn parse_deck(raw: &str, chapter: &Path) -> AppResult<(String, String, Vec<Prese
         ));
     }
 
-    Ok((title, master, ordered))
+    // Inline every slide body into the master: one complete qmd on disk, no
+    // include shortcodes and no per-slide source files.
+    let (frontmatter, body) = split_frontmatter(&master_with_includes).ok_or_else(|| {
+        AppError::new("badPresent", "the master has no frontmatter; nothing was written")
+    })?;
+    let localised = localise_theme_paths(&site, frontmatter);
+    let single_body = inline_includes(body, &by_file_ordered(&order, &ordered))?;
+    let master = format!("---\n{}\n---\n\n{}\n", localised.trim_end(), single_body.trim());
+    let template = localise_theme_paths(&site, &slide_template(&master));
+
+    let mut slides: Vec<PresentSlide> = Vec::with_capacity(ordered.len());
+    for (file, (slide_title, body)) in order.iter().zip(ordered.into_iter()) {
+        slides.push(PresentSlide {
+            file: file.clone(),
+            title: slide_title,
+            qmd: slide_document(&template, &body),
+            render: true,
+            preview: None,
+        });
+    }
+
+    Ok((title, master, slides))
+}
+
+/// The ordered `file -> body` map used to replace include lines.
+fn by_file_ordered(
+    order: &[String],
+    ordered: &[(String, String)],
+) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    for (file, (_, body)) in order.iter().zip(ordered.iter()) {
+        map.insert(file.clone(), body.clone());
+    }
+    map
+}
+
+/// Replaces each `{{< include present-slides-N.qmd >}}` line with the slide's
+/// body, preserving the surrounding title/section slides.
+fn inline_includes(
+    body: &str,
+    bodies: &std::collections::HashMap<String, String>,
+) -> AppResult<String> {
+    let mut out = String::new();
+    for line in body.lines() {
+        if let Some(file) = include_file(line) {
+            let slide_body = bodies.get(&file).ok_or_else(|| {
+                AppError::new(
+                    "badPresent",
+                    format!("the master includes {file}, which has no slide body"),
+                )
+            })?;
+            out.push_str(slide_body.trim());
+            out.push_str("\n\n");
+        } else {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    Ok(out)
 }
 
 /// Returns a valid master and the slide order it includes.
@@ -926,25 +1072,73 @@ fn safe_slide_file(name: &str) -> AppResult<String> {
     }
 }
 
-/// Older builds rendered a generated `present-preview-N.qmd` instead of the
-/// slide file. Remove those sources and their support folders; the HTML and its
-/// manifest stay until they are re-rendered and are marked stale by the new
-/// fingerprint.
-fn clean_legacy_preview_sources(site: &Path) {
+/// Removes every cached slide preview and its support folder, so a rebuild
+/// never leaves an old HTML document displayed as the current deck.
+fn clean_all_previews(site: &Path) {
     let Ok(entries) = fs::read_dir(site) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !name.starts_with(PREVIEW_PREFIX) {
-            continue;
-        }
-        if name.ends_with(".qmd") {
-            let _ = fs::remove_file(entry.path());
-        } else if name.ends_with("_files") {
-            let _ = fs::remove_dir_all(entry.path());
+        let preview = name.starts_with(PREVIEW_PREFIX) && !name.ends_with(".pdf");
+        let slide_support = name.starts_with(SLIDE_PREFIX) && name.ends_with("_files");
+        let render_slide = name.starts_with(RENDER_SLIDE_PREFIX);
+        if preview || slide_support || render_slide {
+            let path = entry.path();
+            if path.is_dir() {
+                let _ = fs::remove_dir_all(&path);
+            } else {
+                let _ = fs::remove_file(&path);
+            }
         }
     }
+}
+
+/// Upgrades an older deck whose master used `{{< include present-slides-N.qmd >}}`
+/// plus separate slide qmds into the single presentation qmd: the slide bodies
+/// are inlined, the master is rewritten and the slide source files removed.
+/// Preview HTML/JSON stay (their fingerprint still matches the extracted
+/// slide document).
+fn migrate_legacy_deck(
+    site: &Path,
+    master: &mut String,
+    manifest: &mut Manifest,
+) -> AppResult<bool> {
+    let Some((frontmatter, body)) = split_frontmatter(master.as_str()).map(|(f, b)| {
+        (f.to_string(), b.to_string())
+    }) else {
+        return Ok(false);
+    };
+    if !body.lines().any(|line| include_file(line).is_some()) {
+        return Ok(false);
+    }
+    let mut slides: Vec<(String, String)> = Vec::new();
+    for entry in &manifest.slides {
+        let file = safe_slide_file(&entry.file)?;
+        let Ok(qmd) = fs::read_to_string(site.join(&file)) else {
+            return Ok(false);
+        };
+        slides.push((file, slide_body(&qmd).to_string()));
+    }
+    let mut map = std::collections::HashMap::new();
+    for (file, body) in &slides {
+        map.insert(file.clone(), body.clone());
+    }
+    let Ok(inlined) = inline_includes(&body, &map) else {
+        return Ok(false);
+    };
+    let next = format!("---\n{}\n---\n\n{}\n", frontmatter.trim_end(), inlined.trim());
+    atomic_write(&site.join(MASTER_FILE), next.as_bytes())?;
+    *master = next;
+    for entry in &manifest.slides {
+        let _ = fs::remove_file(site.join(&entry.file));
+    }
+    // Keep the manifest's titles and order; the slide files are identifiers.
+    manifest.built_at_ms = manifest.built_at_ms.max(file_ms(&site.join(MASTER_FILE)));
+    let json = serde_json::to_vec_pretty(&manifest)
+        .map_err(|err| AppError::new("io", format!("cannot encode the present manifest: {err}")))?;
+    atomic_write(&site.join(MANIFEST_FILE), &json)?;
+    Ok(true)
 }
 
 fn clean_old_slides(site: &Path, keep: &[String]) -> AppResult<()> {
@@ -996,34 +1190,6 @@ fn ensure_plots_link(chapter: &Path, site: &Path) -> AppResult<()> {
     })
 }
 
-pub(crate) fn write_manifest_ordered(
-    site: &Path,
-    title: &str,
-    slides: &[(String, String, bool)],
-    order: &[String],
-) -> AppResult<()> {
-    let mut ordered = Vec::with_capacity(order.len());
-    for file in order {
-        if let Some((_, slide_title, render)) = slides.iter().find(|(name, _, _)| name == file) {
-            ordered.push(ManifestSlide {
-                file: file.clone(),
-                title: slide_title.clone(),
-                render: *render,
-            });
-        }
-    }
-    let manifest = Manifest {
-        version: 1,
-        title: title.to_string(),
-        master: MASTER_FILE.to_string(),
-        slides: ordered,
-        built_at_ms: now_ms(),
-    };
-    let json = serde_json::to_vec_pretty(&manifest)
-        .map_err(|err| AppError::new("io", format!("cannot encode the present manifest: {err}")))?;
-    atomic_write(&site.join(MANIFEST_FILE), &json)?;
-    Ok(())
-}
 
 /// The generated site is its own Quarto project. Without this, Quarto walks up
 /// to the study root's `_quarto.yml`, scans every `chapter*/*.qmd` (including
@@ -1166,23 +1332,10 @@ pub(crate) fn run_quarto_with(
     progress: &dyn Fn(&str),
     cancelled: &dyn Fn() -> bool,
 ) -> AppResult<()> {
+    ensure_cerfacs_assets(chapter, site)?;
     let master = fs::read_to_string(site.join(MASTER_FILE)).map_err(|err| {
         AppError::new("badPresent", format!("cannot read {MASTER_FILE}: {err}"))
     })?;
-
-    // The master may have been rewritten by the master check (or by hand)
-    // since the build. Bring every slide file onto the current template before
-    // the deck includes them, so the full render and the standalone renders
-    // cannot disagree.
-    let manifest = read_manifest(site)?
-        .ok_or_else(|| AppError::new("noPresent", "build the Present deck first"))?;
-    let files: Vec<String> = manifest
-        .slides
-        .iter()
-        .map(|entry| safe_slide_file(&entry.file))
-        .collect::<AppResult<Vec<_>>>()?;
-    let template = localise_theme_paths(site, &slide_template(&master));
-    sync_slide_templates(site, &template, &files)?;
 
     let render = render_master_text(site, &master, enabled)?;
     atomic_write(&site.join(RENDER_MASTER_FILE), render.as_bytes())?;
@@ -1200,10 +1353,19 @@ pub(crate) fn run_quarto_with(
 /// asks for a self-contained deck. Inlining plots produced 98 MB HTML files
 /// that WebKit re-parsed on every load; the loopback server serves the plot
 /// files and the generated support folder instead.
+///
+/// The master is the single presentation qmd: filtering removes the sections
+/// of disabled slides while keeping title/section slides. A legacy master with
+/// `{{< include >}}` lines still filters those lines.
 fn render_master_text(site: &Path, master: &str, enabled: &[String]) -> AppResult<String> {
     let (frontmatter, body) = split_frontmatter(master)
         .ok_or_else(|| AppError::new("badPresent", "the master has no frontmatter"))?;
-    let body = filter_body_includes(body, enabled)?;
+    let body = if body.lines().any(|line| include_file(line).is_some()) {
+        filter_body_includes(body, enabled)?
+    } else {
+        let manifest = read_manifest(site)?;
+        filter_master_sections(body, manifest.as_ref(), enabled)
+    };
     Ok(format!(
         "---\n{}\n---\n\n{}",
         localise_theme_paths(site, &embed_false(frontmatter)),
@@ -1211,20 +1373,394 @@ fn render_master_text(site: &Path, master: &str, enabled: &[String]) -> AppResul
     ))
 }
 
+/// One heading-delimited section of the presentation qmd.
+#[derive(Debug, Clone)]
+struct Section {
+    level: usize,
+    title: String,
+    /// Heading line plus the body up to the next heading.
+    text: String,
+}
+
+fn parse_heading_line(line: &str) -> Option<(usize, String)> {
+    let trimmed = line.trim_start();
+    let hashes = trimmed.chars().take_while(|c| *c == '#').count();
+    if !(1..=6).contains(&hashes) {
+        return None;
+    }
+    let rest = trimmed[hashes..].strip_prefix(' ')?;
+    let title = strip_heading_attrs(rest.trim());
+    Some((hashes, title))
+}
+
+fn strip_heading_attrs(title: &str) -> String {
+    let trimmed = title.trim();
+    if let Some(open) = trimmed.rfind('{') {
+        if trimmed.ends_with('}') {
+            return trimmed[..open].trim().to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
+fn push_section(sections: &mut Vec<Section>, level: usize, title: String, lines: &mut Vec<&str>) {
+    if lines.is_empty() {
+        return;
+    }
+    let text = lines.join("\n").trim().to_string();
+    if !text.is_empty() {
+        sections.push(Section {
+            level,
+            title,
+            text,
+        });
+    }
+    lines.clear();
+}
+
+/// Splits the master body at top-level markdown headings (outside fenced
+/// code). The preamble, if any, is a section with an empty title.
+fn parse_sections(body: &str) -> Vec<Section> {
+    let mut sections: Vec<Section> = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+    let mut current_level = 0usize;
+    let mut current_title = String::new();
+    let mut fence: Option<&str> = None;
+    for line in body.lines() {
+        let trimmed = line.trim_start();
+        if let Some(marker) = fence {
+            current.push(line);
+            if trimmed.starts_with(marker) {
+                fence = None;
+            }
+            continue;
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fence = Some(if trimmed.starts_with("```") { "```" } else { "~~~" });
+            current.push(line);
+            continue;
+        }
+        if let Some((level, title)) = parse_heading_line(line) {
+            push_section(
+                &mut sections,
+                current_level,
+                current_title.clone(),
+                &mut current,
+            );
+            current_level = level;
+            current_title = title;
+            current.push(line);
+        } else {
+            current.push(line);
+        }
+    }
+    push_section(&mut sections, current_level, current_title, &mut current);
+    sections
+}
+
+fn normalise_title(value: &str) -> String {
+    value
+        .trim()
+        .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ')')
+        .trim()
+        .replace(char::is_whitespace, " ")
+        .to_ascii_lowercase()
+}
+
+fn slide_number_from_file(file: &str) -> Option<usize> {
+    file.strip_prefix(SLIDE_PREFIX)?
+        .strip_suffix(".qmd")?
+        .parse::<usize>()
+        .ok()
+}
+
+/// Extracts the slide's section from the single presentation qmd by title,
+/// falling back to its position among `##` slides for a renamed heading.
+fn extract_slide_section(master: &str, title: &str, file: &str) -> Option<String> {
+    let body = split_frontmatter(master)
+        .map(|(_, body)| body)
+        .unwrap_or(master);
+    let sections = parse_sections(body);
+    let wanted = normalise_title(title);
+    if let Some(section) = sections
+        .iter()
+        .find(|section| normalise_title(&section.title) == wanted)
+    {
+        return Some(section.text.clone());
+    }
+    let number = slide_number_from_file(file)?;
+    let content: Vec<&Section> = sections
+        .iter()
+        .filter(|section| section.level == 2)
+        .collect();
+    content
+        .get(number.saturating_sub(1))
+        .map(|section| section.text.clone())
+}
+
+/// Keeps every non-slide section and only the enabled content slides.
+fn filter_master_sections(body: &str, manifest: Option<&Manifest>, enabled: &[String]) -> String {
+    let sections = parse_sections(body);
+    let Some(manifest) = manifest else {
+        return sections
+            .iter()
+            .map(|section| section.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+    };
+    let mut used = vec![false; manifest.slides.len()];
+    let mut kept = Vec::new();
+    for section in &sections {
+        let wanted = normalise_title(&section.title);
+        let matched = manifest
+            .slides
+            .iter()
+            .enumerate()
+            .find(|(index, slide)| {
+                !used[*index] && !wanted.is_empty() && normalise_title(&slide.title) == wanted
+            })
+            .map(|(index, slide)| {
+                used[index] = true;
+                slide
+            });
+        match matched {
+            Some(slide) => {
+                if enabled.iter().any(|file| file == &slide.file) {
+                    kept.push(section.text.as_str());
+                }
+            }
+            None => kept.push(section.text.as_str()),
+        }
+    }
+    kept.join("\n\n")
+}
+
+/// Rewrites the manifest from the sections of a single master, keeping the
+/// render toggle of every slide that survives (matched by title).
+pub(crate) fn sync_manifest_from_master(
+    site: &Path,
+    master: &str,
+    title: &str,
+) -> AppResult<()> {
+    let previous = read_manifest(site).ok().flatten();
+    let body = split_frontmatter(master)
+        .map(|(_, body)| body)
+        .unwrap_or(master);
+    let sections = parse_sections(body);
+    let existing = previous
+        .as_ref()
+        .map(|manifest| manifest.slides.clone())
+        .unwrap_or_default();
+    let mut used = vec![false; existing.len()];
+    let mut slides: Vec<ManifestSlide> = Vec::new();
+    let mut next_number = existing
+        .iter()
+        .filter_map(|slide| slide_number_from_file(&slide.file))
+        .max()
+        .unwrap_or(0)
+        + 1;
+    for section in &sections {
+        let wanted = normalise_title(&section.title);
+        if wanted.is_empty() {
+            continue;
+        }
+        if let Some((index, old)) = existing.iter().enumerate().find(|(index, slide)| {
+            !used[*index] && normalise_title(&slide.title) == wanted
+        }) {
+            used[index] = true;
+            slides.push(ManifestSlide {
+                file: old.file.clone(),
+                title: section.title.clone(),
+                render: old.render,
+            });
+            continue;
+        }
+        // A new `##` section becomes a new slide; `#` sections stay deck
+        // title/section slides.
+        if section.level == 2 {
+            let file = format!("{SLIDE_PREFIX}{next_number}.qmd");
+            next_number += 1;
+            slides.push(ManifestSlide {
+                file,
+                title: section.title.clone(),
+                render: true,
+            });
+        }
+    }
+    let manifest = Manifest {
+        version: 1,
+        title: title.to_string(),
+        master: MASTER_FILE.to_string(),
+        slides,
+        built_at_ms: now_ms(),
+    };
+    let json = serde_json::to_vec_pretty(&manifest)
+        .map_err(|err| AppError::new("io", format!("cannot encode the present manifest: {err}")))?;
+    atomic_write(&site.join(MANIFEST_FILE), &json)?;
+    Ok(())
+}
+
+/// Extracts the top-level block (key line + indented continuation lines) for
+/// one YAML frontmatter key.
+fn top_level_block(frontmatter: &str, key: &str) -> Option<Vec<String>> {
+    let key_lower = key.to_ascii_lowercase();
+    let mut block: Vec<String> = Vec::new();
+    let mut active = false;
+    for line in frontmatter.lines() {
+        let trimmed = line.trim_start();
+        let top_level = !trimmed.is_empty() && trimmed.len() == line.len();
+        if top_level {
+            if active {
+                break;
+            }
+            let name = trimmed
+                .split(':')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if name == key_lower {
+                active = true;
+                block.push(line.to_string());
+            }
+        } else if active {
+            block.push(line.to_string());
+        }
+    }
+    if active {
+        Some(block)
+    } else {
+        None
+    }
+}
+
+fn block_value_is_empty(block: &[String]) -> bool {
+    let first = block.first().map(String::as_str).unwrap_or("");
+    let rest = first.split_once(':').map(|(_, value)| value).unwrap_or("");
+    let value = rest.trim().trim_matches(|c| c == '"' || c == '\'');
+    if !value.is_empty() && value != "|" && value != ">" {
+        return false;
+    }
+    let continuation = block[1..].join(" ").trim().to_string();
+    continuation.is_empty()
+}
+
+/// Replaces (or removes, when `replacement` is None) one top-level block.
+fn replace_top_level_block(frontmatter: &str, key: &str, replacement: Option<&[String]>) -> String {
+    let key_lower = key.to_ascii_lowercase();
+    let mut out: Vec<String> = Vec::new();
+    let mut skipping = false;
+    for line in frontmatter.lines() {
+        let trimmed = line.trim_start();
+        let top_level = !trimmed.is_empty() && trimmed.len() == line.len();
+        if top_level {
+            skipping = false;
+            let name = trimmed
+                .split(':')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if name == key_lower {
+                if let Some(block) = replacement {
+                    out.extend(block.iter().cloned());
+                }
+                skipping = true;
+                continue;
+            }
+        }
+        if !skipping {
+            out.push(line.to_string());
+        }
+    }
+    out.join("\n")
+}
+
+/// The title-slide keys whose values the master check must never blank.
+const TITLE_SLIDE_KEYS: [&str; 5] = ["title", "subtitle", "author", "institute", "date"];
+
+/// Validates the master returned by the model's check. It is a single qmd (no
+/// `{{< include >}}`), the frontmatter values the scientist/build set are
+/// preserved verbatim (a blanked subtitle or author is restored), and the path
+/// localisation is applied again.
+pub(crate) fn normalise_checked_master(answer: &str, previous: &str, site: &Path) -> AppResult<String> {
+    let cleaned = answer.trim();
+    let Some((frontmatter, body)) = split_frontmatter(cleaned) else {
+        return Err(AppError::new(
+            "badPresent",
+            "the checked master has no frontmatter",
+        ));
+    };
+    if !frontmatter.to_ascii_lowercase().contains("revealjs") {
+        return Err(AppError::new(
+            "badPresent",
+            "the checked master is not revealjs",
+        ));
+    }
+    if body.trim().is_empty() {
+        return Err(AppError::new("badPresent", "the checked master is empty"));
+    }
+    if has_executable_chunk(body) {
+        return Err(AppError::new(
+            "badPresent",
+            "the checked master contains an executable code chunk",
+        ));
+    }
+    if body.lines().any(|line| include_file(line).is_some()) {
+        return Err(AppError::new(
+            "badPresent",
+            "the checked master still uses include shortcodes",
+        ));
+    }
+    let previous_frontmatter = split_frontmatter(previous.trim())
+        .map(|(frontmatter, _)| frontmatter)
+        .unwrap_or("");
+    let mut frontmatter = embed_false(frontmatter);
+    for key in TITLE_SLIDE_KEYS {
+        let Some(prev_block) = top_level_block(previous_frontmatter, key) else {
+            continue;
+        };
+        if block_value_is_empty(&prev_block) {
+            continue;
+        }
+        let new_block = top_level_block(&frontmatter, key);
+        let lost = match &new_block {
+            None => true,
+            Some(block) => block_value_is_empty(block),
+        };
+        if lost {
+            frontmatter = replace_top_level_block(&frontmatter, key, Some(&prev_block));
+        }
+    }
+    let frontmatter = localise_theme_paths(site, &frontmatter);
+    Ok(format!(
+        "---\n{}\n---\n\n{}\n",
+        frontmatter.trim_end(),
+        body.trim()
+    ))
+}
+
 /// Quarto's revealjs resolves an absolute `theme:` path as a theme *name* under
 /// `theme/` (it emits `theme/default/Users/.../x.scss.css`), so the deck loses
-/// its theme. The preview server also only serves files inside
-/// `_site/<chapter>/`, so a `css:` file that escapes the site 404s in the app.
-/// Point `theme:` and `css:` entries at site-local symlinks for every file that
-/// is absolute or resolves outside the site; entries already inside are left
-/// untouched.
+/// its theme. The preview server also only serves files whose real path is
+/// inside `_site/<chapter>/`, so a `css:`/header file that escapes the site
+/// 404s or is refused, and a symlink outside is refused too because it
+/// canonicalises outside. Copy every external entry into the site as a REAL
+/// file, copy the template assets it needs, and rewrite the entry to its local
+/// relative name. `@import`s of a copied CSS are copied alongside it.
 fn localise_theme_paths(site: &Path, frontmatter: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     for line in frontmatter.lines() {
         let trimmed = line.trim_start();
         let indent = &line[..line.len() - trimmed.len()];
         let mut handled = false;
-        for key in ["theme", "css"] {
+        for key in [
+            "theme",
+            "css",
+            "include-in-header",
+            "include-after-body",
+            "include-before-body",
+        ] {
             let prefix = format!("{key}:");
             if let Some(rest) = trimmed.strip_prefix(&prefix) {
                 let value = rest.trim();
@@ -1232,14 +1768,15 @@ fn localise_theme_paths(site: &Path, frontmatter: &str) -> String {
                     let inner = &value[1..value.len() - 1];
                     let parts: Vec<String> = inner
                         .split(',')
-                        .map(|part| localise_asset_entry(site, part.trim()))
+                        .filter_map(|part| localise_asset_entry(site, key, part.trim()))
                         .collect();
-                    out.push(format!("{indent}{key}: [{}]", parts.join(", ")));
-                } else {
-                    out.push(format!(
-                        "{indent}{key}: {}",
-                        localise_asset_entry(site, value)
-                    ));
+                    if key == "theme" && parts.len() == 1 {
+                        out.push(format!("{indent}{key}: {}", parts[0]));
+                    } else {
+                        out.push(format!("{indent}{key}: [{}]", parts.join(", ")));
+                    }
+                } else if let Some(localised) = localise_asset_entry(site, key, value) {
+                    out.push(format!("{indent}{key}: {localised}"));
                 }
                 handled = true;
                 break;
@@ -1252,26 +1789,40 @@ fn localise_theme_paths(site: &Path, frontmatter: &str) -> String {
     out.join("\n")
 }
 
-fn localise_asset_entry(site: &Path, entry: &str) -> String {
+fn localise_asset_entry(site: &Path, key: &str, entry: &str) -> Option<String> {
     let unquoted = entry.trim_matches(|c| c == '"' || c == '\'');
     if unquoted.is_empty() {
-        return entry.to_string();
+        return Some(entry.to_string());
     }
     let raw = Path::new(unquoted);
+    // Files the app already staged into the site under their template name.
+    if let Some(base) = raw.file_name().and_then(|name| name.to_str()) {
+        if CERFACS_ASSETS.contains(&base) && site.join(base).is_file() {
+            return Some(base.to_string());
+        }
+        if key == "theme" && base == "cerfacs.scss" && site.join("cerfacs_theme.css").is_file() {
+            // The CERFACS look comes from the local deck CSS importing the
+            // compiled cerfacs_theme.css; an absolute .scss theme path breaks.
+            return None;
+        }
+        if base == DECK_LOCAL_PATHS_FILE && site.join(base).is_file() {
+            return Some(base.to_string());
+        }
+    }
     let target = if raw.is_absolute() {
         raw.to_path_buf()
     } else {
         site.join(raw)
     };
     let Ok(resolved) = target.canonicalize() else {
-        return entry.to_string();
+        return Some(entry.to_string());
     };
     if !resolved.is_file() {
-        return entry.to_string();
+        return Some(entry.to_string());
     }
     let site_canon = site.canonicalize().unwrap_or_else(|_| site.to_path_buf());
     if resolved.starts_with(&site_canon) {
-        return entry.to_string();
+        return Some(entry.to_string());
     }
     let ext = resolved
         .extension()
@@ -1282,13 +1833,295 @@ fn localise_asset_entry(site: &Path, entry: &str) -> String {
     let digest = hasher.finalize();
     let hash: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
     let name = format!("numtac-asset-{hash}.{ext}");
-    let link = site.join(&name);
-    if !link.exists() {
-        if std::os::unix::fs::symlink(&resolved, &link).is_err() {
-            let _ = fs::copy(&resolved, &link);
+    let dest = site.join(&name);
+    let bytes = fs::read(&resolved).ok()?;
+    let same = fs::read(&dest).map(|old| old == bytes).unwrap_or(false);
+    if !same {
+        let _ = atomic_write(&dest, &bytes);
+    }
+    if ext.eq_ignore_ascii_case("css") {
+        copy_css_references(&resolved, site, "", 0);
+    }
+    Some(name)
+}
+
+/// Copies a CSS file's relative `@import`s, `url(...)` assets and nested CSS
+/// into the site so the local copy can resolve them from its site URL.
+fn copy_css_references(source: &Path, site: &Path, dest_dir: &str, depth: usize) {
+    if depth > 4 {
+        return;
+    }
+    let Ok(text) = fs::read_to_string(source) else {
+        return;
+    };
+    let mut refs: Vec<String> = Vec::new();
+    let rest = text.as_str();
+    // Collect @import "x" and url("x").
+    let mut index = 0;
+    while let Some(pos) = rest[index..].find("url(") {
+        let start = index + pos + 4;
+        let after = &rest[start..];
+        let Some(end) = after.find(')') else {
+            break;
+        };
+        refs.push(after[..end].trim().trim_matches(|c| c == '"' || c == '\'').to_string());
+        index = start + end + 1;
+    }
+    let mut index = 0;
+    while let Some(pos) = rest[index..].find("@import") {
+        let start = index + pos + 7;
+        let after = rest[start..].trim_start();
+        if let Some(quote) = after.chars().next().filter(|c| *c == '"' || *c == '\'') {
+            let after_quote = &after[1..];
+            if let Some(end) = after_quote.find(quote) {
+                refs.push(after_quote[..end].trim().to_string());
+            }
+        }
+        index = start;
+    }
+    for reference in refs {
+        if reference.is_empty()
+            || reference.starts_with("data:")
+            || reference.starts_with("http:")
+            || reference.starts_with("https:")
+            || reference.starts_with("//")
+            || reference.starts_with('/')
+            || reference.starts_with('#')
+        {
+            continue;
+        }
+        let reference = reference.split(['?', '#']).next().unwrap_or("").to_string();
+        if reference.is_empty() {
+            continue;
+        }
+        let source_dir = source.parent().unwrap_or_else(|| Path::new("."));
+        let dep_source = source_dir.join(&reference);
+        let Ok(dep_resolved) = dep_source.canonicalize() else {
+            continue;
+        };
+        if !dep_resolved.is_file() {
+            continue;
+        }
+        let rel = normalize_relative(&reference);
+        if rel.is_empty() {
+            continue;
+        }
+        let base = if dest_dir.is_empty() {
+            PathBuf::new()
+        } else {
+            PathBuf::from(dest_dir)
+        };
+        let dep_dest = site.join(&base).join(&rel);
+        if let Some(parent) = dep_dest.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(bytes) = fs::read(&dep_resolved) {
+            let same = fs::read(&dep_dest).map(|old| old == bytes).unwrap_or(false);
+            if !same {
+                let _ = atomic_write(&dep_dest, &bytes);
+            }
+        }
+        let dep_rel_str = base.join(&rel).to_string_lossy().into_owned();
+        if dep_resolved
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.eq_ignore_ascii_case("css"))
+            .unwrap_or(false)
+        {
+            let dir = Path::new(&dep_rel_str)
+                .parent()
+                .map(|parent| parent.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            copy_css_references(&dep_resolved, site, &dir, depth + 1);
         }
     }
-    name
+}
+
+/// Collapses `a/../b` and drops a leading `./` so a copied asset cannot escape
+/// the site directory.
+fn normalize_relative(value: &str) -> String {
+    let normalised = value.replace('\\', "/");
+    let mut parts: Vec<&str> = Vec::new();
+    for part in normalised.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
+}
+
+/// Copies the CERFACS template assets into the site as real files and writes
+/// the file:// shim. The template source is resolved from
+/// `NUMTAC_CERFACS_TEMPLATE`, then the study's sibling
+/// `Presentations/src/templates/quarto-cerfacs/_common`, then the user's
+/// COLIBRI checkout. Without a template source the existing site files are
+/// left untouched.
+fn cerfacs_template_dir(chapter: &Path) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(dir) = std::env::var("NUMTAC_CERFACS_TEMPLATE") {
+        let dir = PathBuf::from(dir);
+        candidates.push(dir.join("_common"));
+        candidates.push(dir);
+    }
+    if let Ok(canon) = chapter.canonicalize() {
+        if let Some(study) = canon.parent() {
+            if let Some(root) = study.parent() {
+                candidates.push(
+                    root.join("Presentations/src/templates/quarto-cerfacs/_common"),
+                );
+            }
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        candidates.push(
+            Path::new(&home)
+                .join("Workspace/COLIBRI/Presentations/src/templates/quarto-cerfacs/_common"),
+        );
+    }
+    candidates.into_iter().find(|dir| {
+        CERFACS_ASSETS
+            .iter()
+            .any(|name| dir.join(name).is_file())
+    })
+}
+
+fn ensure_cerfacs_assets_with(_chapter: &Path, site: &Path, template: Option<&Path>) -> AppResult<()> {
+    fs::create_dir_all(site)
+        .map_err(|err| AppError::new("io", format!("cannot create {}: {err}", site.display())))?;
+    if let Some(template) = template {
+        for name in CERFACS_ASSETS {
+            let source = template.join(name);
+            let Ok(bytes) = fs::read(&source) else {
+                continue;
+            };
+            let dest = site.join(name);
+            let same = fs::read(&dest).map(|old| old == bytes).unwrap_or(false);
+            if !same {
+                // Real file, never a symlink: the preview server refuses paths
+                // that canonicalise outside the site.
+                let _ = fs::remove_file(&dest);
+                atomic_write(&dest, &bytes)?;
+            }
+        }
+    }
+    let shim = site.join(DECK_LOCAL_PATHS_FILE);
+    let current = fs::read_to_string(&shim).unwrap_or_default();
+    if current != DECK_LOCAL_PATHS_SHIM {
+        atomic_write(&shim, DECK_LOCAL_PATHS_SHIM.as_bytes())?;
+    }
+    Ok(())
+}
+
+fn ensure_cerfacs_assets(chapter: &Path, site: &Path) -> AppResult<()> {
+    let template = cerfacs_template_dir(chapter);
+    ensure_cerfacs_assets_with(chapter, site, template.as_deref())
+}
+
+/// After a Quarto render, copies the compiled theme CSS to the `default.css`
+/// name the HTML links and the theme fonts into `site/fonts` (the local
+/// cerfacs_theme.css imports `./fonts/...` from the site root).
+fn sync_render_assets(site: &Path, input_stem: &str) {
+    let support = site.join(format!("{input_stem}_files"));
+    let theme_dir = support.join("libs/revealjs/dist/theme");
+    if theme_dir.is_dir() {
+        if !theme_dir.join("default.css").is_file() {
+            if let Ok(entries) = fs::read_dir(&theme_dir) {
+                let mut hashed: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| {
+                        path.file_name()
+                            .and_then(|name| name.to_str())
+                            .map(|name| name.starts_with("quarto-") && name.ends_with(".css"))
+                            .unwrap_or(false)
+                    })
+                    .collect();
+                hashed.sort();
+                if let Some(first) = hashed.first() {
+                    let _ = fs::copy(first, theme_dir.join("default.css"));
+                }
+            }
+        }
+        let fonts = theme_dir.join("fonts");
+        if fonts.is_dir() {
+            let dest = site.join("fonts");
+            if !font_trees_equal(&fonts, &dest) {
+                let _ = fs::remove_dir_all(&dest);
+                let _ = copy_dir_tree(&fonts, &dest);
+            }
+        }
+    }
+    // Also cover whichever support folder Quarto wrote for the output.
+    let _ = sync_nested_theme_defaults(site);
+}
+
+fn sync_nested_theme_defaults(site: &Path) -> Option<()> {
+    let entries = fs::read_dir(site).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let theme_dir = path.join("libs/revealjs/dist/theme");
+        if !theme_dir.is_dir() {
+            continue;
+        }
+        if !theme_dir.join("default.css").is_file() {
+            let mut hashed: Vec<PathBuf> = fs::read_dir(&theme_dir)
+                .ok()?
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .map(|name| name.starts_with("quarto-") && name.ends_with(".css"))
+                        .unwrap_or(false)
+                })
+                .collect();
+            hashed.sort();
+            if let Some(first) = hashed.first() {
+                let _ = fs::copy(first, theme_dir.join("default.css"));
+            }
+        }
+    }
+    Some(())
+}
+
+fn font_trees_equal(a: &Path, b: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(a) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let left = entry.path();
+        let right = b.join(&name);
+        if left.is_dir() {
+            if !font_trees_equal(&left, &right) {
+                return false;
+            }
+        } else if fs::read(&left).ok() != fs::read(&right).ok() {
+            return false;
+        }
+    }
+    true
+}
+
+fn copy_dir_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_tree(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 fn filter_body_includes(body: &str, enabled: &[String]) -> AppResult<String> {
@@ -1459,6 +2292,11 @@ fn run_quarto_file(
         rewritten
     };
     atomic_write(&html_path, rewritten.as_bytes())?;
+    let input_stem = Path::new(input)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("present");
+    sync_render_assets(site, input_stem);
     progress(&format!("Rendered {output}"));
 
     Ok(())
@@ -1718,8 +2556,8 @@ fn chapter_title(chapter: &Path) -> Option<String> {
 
 fn heading_title(qmd: &str) -> Option<String> {
     qmd.lines()
-        .find_map(|line| line.trim().strip_prefix("## "))
-        .map(|value| value.trim().to_string())
+        .find_map(|line| parse_heading_line(line))
+        .map(|(_, title)| title)
         .filter(|value| !value.is_empty())
 }
 
@@ -1777,6 +2615,225 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Builds the Source-tab file list from the single presentation qmd: the full
+/// master, the title slide, and every heading section (content slides carry
+/// the deck template; title/divider sections are editable the same way).
+pub fn load_source(chapter: &Path) -> AppResult<Option<PresentSource>> {
+    let Some(deck) = load(chapter)? else {
+        return Ok(None);
+    };
+    let site = site_dir(chapter)?;
+    ensure_cerfacs_assets(chapter, &site)?;
+    let template = localise_theme_paths(&site, &slide_template(&deck.master));
+    let (frontmatter, body) = split_frontmatter(&deck.master)
+        .map(|(f, b)| (f, b))
+        .unwrap_or(("", deck.master.as_str()));
+    let mut files = Vec::new();
+    files.push(PresentSourceFile {
+        id: "master".to_string(),
+        title: MASTER_FILE.to_string(),
+        kind: "master".to_string(),
+        slide: None,
+        qmd: deck.master.clone(),
+    });
+    let title_fm: Vec<String> = TITLE_SLIDE_KEYS
+        .iter()
+        .filter_map(|key| top_level_block(frontmatter, key))
+        .flatten()
+        .collect();
+    files.push(PresentSourceFile {
+        id: "title".to_string(),
+        title: "Title slide".to_string(),
+        kind: "title".to_string(),
+        slide: None,
+        qmd: format!("---\n{}\n---\n", title_fm.join("\n")),
+    });
+    let sections = parse_sections(body);
+    let mut used_slides = vec![false; deck.slides.len()];
+    for (index, section) in sections.iter().enumerate() {
+        let wanted = normalise_title(&section.title);
+        let slide = deck
+            .slides
+            .iter()
+            .enumerate()
+            .find(|(slide_index, item)| {
+                !used_slides[*slide_index] && normalise_title(&item.title) == wanted
+            })
+            .map(|(slide_index, item)| {
+                used_slides[slide_index] = true;
+                item
+            });
+        match slide {
+            Some(item) => files.push(PresentSourceFile {
+                id: format!("slide:{}", item.file),
+                title: item.title.clone(),
+                kind: "slide".to_string(),
+                slide: Some(item.file.clone()),
+                qmd: slide_document(&template, &section.text),
+            }),
+            None => files.push(PresentSourceFile {
+                id: format!("section:{index}"),
+                title: if section.title.is_empty() {
+                    "Preamble".to_string()
+                } else {
+                    section.title.clone()
+                },
+                kind: "section".to_string(),
+                slide: None,
+                qmd: slide_document(&template, &section.text),
+            }),
+        }
+    }
+    Ok(Some(PresentSource {
+        master: deck.master,
+        template,
+        files,
+    }))
+}
+
+/// Saves one Source-tab view back into the single presentation qmd. A slide or
+/// section view writes only its body back into that section; the title view
+/// updates the title-slide keys; the master view replaces the whole qmd.
+pub fn save_source(chapter: &Path, id: &str, text: &str) -> AppResult<PresentDeck> {
+    let deck = load(chapter)?
+        .ok_or_else(|| AppError::new("noPresent", "build the Present deck first"))?;
+    let site = site_dir(chapter)?;
+    ensure_cerfacs_assets(chapter, &site)?;
+    let original = deck.master.clone();
+    let (frontmatter, body) = split_frontmatter(&original)
+        .ok_or_else(|| AppError::new("badPresent", "the presentation qmd has no frontmatter"))?;
+
+    let next_master = match id {
+        "master" => {
+            let cleaned = text.trim();
+            let Some((fm, body)) = split_frontmatter(cleaned) else {
+                return Err(AppError::new(
+                    "badMaster",
+                    "the presentation qmd needs YAML frontmatter",
+                ));
+            };
+            if !fm.to_ascii_lowercase().contains("revealjs") {
+                return Err(AppError::new(
+                    "badMaster",
+                    "the presentation qmd frontmatter must contain format: revealjs",
+                ));
+            }
+            if has_executable_chunk(body) {
+                return Err(AppError::new(
+                    "badMaster",
+                    "the presentation qmd cannot contain executable code chunks",
+                ));
+            }
+            if body.lines().any(|line| include_file(line).is_some()) {
+                return Err(AppError::new(
+                    "badMaster",
+                    "the presentation qmd is one file; remove the include shortcodes",
+                ));
+            }
+            let fm = localise_theme_paths(&site, &embed_false(fm));
+            format!("---\n{}\n---\n\n{}\n", fm.trim_end(), body.trim())
+        }
+        "title" => {
+            let title_fm = {
+                let cleaned = text.trim();
+                let fm = split_frontmatter(cleaned)
+                    .map(|(fm, _)| fm)
+                    .unwrap_or(cleaned);
+                fm.to_string()
+            };
+            let mut fm = frontmatter.to_string();
+            for key in TITLE_SLIDE_KEYS {
+                let block = top_level_block(&title_fm, key);
+                fm = replace_top_level_block(&fm, key, block.as_deref());
+            }
+            format!("---\n{}\n---\n\n{}\n", fm.trim_end(), body.trim())
+        }
+        other => {
+            let sections = parse_sections(body);
+            let index = if let Some(file) = other.strip_prefix("slide:") {
+                let file = safe_slide_file(file)?;
+                let title = deck
+                    .slides
+                    .iter()
+                    .find(|slide| slide.file == file)
+                    .map(|slide| slide.title.clone())
+                    .unwrap_or_default();
+                let wanted = normalise_title(&title);
+                sections
+                    .iter()
+                    .position(|section| normalise_title(&section.title) == wanted)
+                    .or_else(|| {
+                        slide_number_from_file(&file)
+                            .and_then(|number| number.checked_sub(1))
+                            .and_then(|index| {
+                                sections
+                                    .iter()
+                                    .enumerate()
+                                    .filter(|(_, section)| section.level == 2)
+                                    .nth(index)
+                                    .map(|(index, _)| index)
+                            })
+                    })
+                    .ok_or_else(|| {
+                        AppError::new(
+                            "badSlide",
+                            format!("the slide {file} is not in {MASTER_FILE}"),
+                        )
+                    })?
+            } else if let Some(rest) = other.strip_prefix("section:") {
+                rest.parse::<usize>().map_err(|_| {
+                    AppError::new("badSource", format!("invalid source view {other}"))
+                })?
+            } else {
+                return Err(AppError::new(
+                    "badSource",
+                    format!("unknown source view {other}"),
+                ));
+            };
+            let target = sections.get(index).ok_or_else(|| {
+                AppError::new("badSource", format!("source section {index} no longer exists"))
+            })?;
+            let mut new_text = strip_frontmatter(text.trim()).trim().to_string();
+            if parse_heading_line(new_text.lines().next().unwrap_or("")).is_none() {
+                // Keep the section's heading if the user edited only the body.
+                if (target.level == 1 || target.level == 2)
+                    && !target.title.is_empty()
+                {
+                    let hashes = "#".repeat(target.level);
+                    new_text = format!("{hashes} {}\n\n{}", target.title, new_text);
+                }
+            }
+            if new_text.is_empty() {
+                return Err(AppError::new("badSource", "a slide cannot be empty"));
+            }
+            if has_executable_chunk(&new_text) {
+                return Err(AppError::new(
+                    "badSource",
+                    "the slide cannot contain executable code chunks",
+                ));
+            }
+            let mut rebuilt: Vec<String> = Vec::with_capacity(sections.len());
+            for (section_index, section) in sections.iter().enumerate() {
+                if section_index == index {
+                    rebuilt.push(new_text.trim().to_string());
+                } else {
+                    rebuilt.push(section.text.clone());
+                }
+            }
+            format!(
+                "---\n{}\n---\n\n{}\n",
+                frontmatter.trim_end(),
+                rebuilt.join("\n\n")
+            )
+        }
+    };
+
+    atomic_write(&site.join(MASTER_FILE), next_master.as_bytes())?;
+    sync_manifest_from_master(&site, &next_master, &deck.title)?;
+    load(chapter)?
+        .ok_or_else(|| AppError::new("badPresent", "the presentation qmd cannot be loaded back"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1828,7 +2885,12 @@ mod tests {
         assert_eq!(slides.len(), 2);
         assert_eq!(slides[0].file, "present-slides-1.qmd");
         assert_eq!(slides[1].file, "present-slides-2.qmd");
-        assert!(master.contains("present-slides-2.qmd"));
+        assert!(
+            !master.contains("{{< include"),
+            "the single master must inline slides, not include them: {master}"
+        );
+        assert!(master.contains("## One"));
+        assert!(master.contains("## Two"));
         assert!(slides[0].qmd.starts_with("---\n"));
         assert!(slides[0].qmd.contains("format: revealjs"));
         assert!(slides[0].qmd.contains("## One"));
@@ -1841,7 +2903,9 @@ mod tests {
         let master = "---\ntitle: My deck\nformat: revealjs\n---\n\n{{< include present-slides-1.qmd >}}\n";
         let (_, master, slides) = parse_deck(&deck_json(master), &chapter).unwrap();
         assert_eq!(slides.len(), 2);
-        assert!(master.contains("present-slides-2.qmd"));
+        assert!(!master.contains("{{< include"));
+        assert!(master.contains("## One"));
+        assert!(master.contains("## Two"));
         assert!(master.contains("embed-resources: false"));
     }
 
@@ -1852,7 +2916,16 @@ mod tests {
         let master = "---\ntitle: My deck\nformat: revealjs\nembed-resources: true\n---\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
         let deck = write_deck(&chapter, &deck_json(master)).unwrap();
         assert_eq!(deck.slides.len(), 2);
-        assert!(chapter.join("../_site/chapter-01/present-master.qmd").is_file());
+        let site = site_dir(&chapter).unwrap();
+        assert!(site.join("present-master.qmd").is_file());
+        assert!(
+            !site.join("present-slides-1.qmd").exists(),
+            "single-qmd builds must not write slide source files"
+        );
+        let master_text = fs::read_to_string(site.join(MASTER_FILE)).unwrap();
+        assert!(!master_text.contains("{{< include"));
+        assert!(master_text.contains("## One"));
+        assert!(master_text.contains("## Two"));
 
         let loaded = load(&chapter).unwrap().unwrap();
         assert_eq!(loaded.title, "My deck");
@@ -1884,10 +2957,10 @@ mod tests {
         let site = site_dir(&chapter).unwrap();
         let master_text = fs::read_to_string(site.join(MASTER_FILE)).unwrap();
         let template = slide_template(&master_text);
-        let qmd = fs::read_to_string(site.join("present-slides-1.qmd")).unwrap();
+        let qmd = slide_document(&template, "## One\n\nHello **world**.");
         let fingerprint = preview_fingerprint(&template, &qmd);
         let (html_name, manifest_name) = preview_names("present-slides-1.qmd").unwrap();
-        fs::create_dir_all(site.join("present-slides-1_files")).unwrap();
+        fs::create_dir_all(site.join("present-render-slide-1_files")).unwrap();
         fs::write(site.join(&html_name), "<html></html>").unwrap();
         fs::write(
             site.join(&manifest_name),
@@ -1905,11 +2978,10 @@ mod tests {
         assert!(!fresh.slides[0].preview.as_ref().unwrap().embedded);
         assert!(fresh.slides[1].preview.is_none());
 
-        fs::write(
-            site.join("present-slides-1.qmd"),
-            slide_document(&template, "## One\n\nChanged after the render."),
-        )
-        .unwrap();
+        // Editing the single master changes the extracted slide and its
+        // fingerprint, so the cached preview becomes stale.
+        let updated = master_text.replace("Hello **world**.", "Changed after the render.");
+        fs::write(site.join(MASTER_FILE), updated).unwrap();
         let stale = load(&chapter).unwrap().unwrap();
         assert!(stale.slides[0].preview.as_ref().unwrap().stale);
     }
@@ -2137,10 +3209,13 @@ mod tests {
         let tmp = chapter();
         let chapter = tmp.path().join("chapter-01");
         let master = "---\ntitle: My deck\nsubtitle: A talk\nauthor: CERFACS\nformat:\n  revealjs:\n    theme: dark\n    css: custom.css\nembed-resources: true\nslide-number: true\n---\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
-        write_deck(&chapter, &deck_json(master)).unwrap();
+        let deck = write_deck(&chapter, &deck_json(master)).unwrap();
         let site = site_dir(&chapter).unwrap();
-        for file in ["present-slides-1.qmd", "present-slides-2.qmd"] {
-            let qmd = fs::read_to_string(site.join(file)).unwrap();
+        for (index, file) in ["present-slides-1.qmd", "present-slides-2.qmd"]
+            .iter()
+            .enumerate()
+        {
+            let qmd = &deck.slides[index].qmd;
             assert!(qmd.starts_with("---\n"), "{file} has no frontmatter");
             assert!(qmd.contains("theme: dark"), "{file} lost the theme");
             assert!(qmd.contains("css: custom.css"), "{file} lost the CSS");
@@ -2160,31 +3235,145 @@ mod tests {
                 qmd.contains("## One") || qmd.contains("## Two"),
                 "{file} lost its body"
             );
+            assert!(!site.join(file).exists(), "{file} must not be a source file");
         }
     }
 
     #[test]
-    fn sync_slide_templates_keeps_the_body_and_updates_the_template() {
+    fn editing_the_master_updates_every_extracted_slide_template() {
         let tmp = chapter();
         let chapter = tmp.path().join("chapter-01");
         let master = "---\ntitle: My deck\nformat: revealjs\nembed-resources: true\n---\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
         write_deck(&chapter, &deck_json(master)).unwrap();
         let site = site_dir(&chapter).unwrap();
-        let files = vec![
-            "present-slides-1.qmd".to_string(),
-            "present-slides-2.qmd".to_string(),
-        ];
-
-        let updated = "---\ntitle: My deck\nformat: revealjs\nembed-resources: true\ntheme: dark\n---\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
-        sync_slide_templates(&site, &slide_template(updated), &files).unwrap();
-        for file in files {
-            let qmd = fs::read_to_string(site.join(&file)).unwrap();
-            assert!(qmd.contains("theme: dark"), "{file} did not get the theme");
+        let current = fs::read_to_string(site.join(MASTER_FILE)).unwrap();
+        let updated = current.replace("embed-resources: false", "theme: dark\nembed-resources: false");
+        fs::write(site.join(MASTER_FILE), updated).unwrap();
+        let loaded = load(&chapter).unwrap().unwrap();
+        for (index, slide) in loaded.slides.iter().enumerate() {
+            assert!(slide.qmd.contains("theme: dark"), "slide {index} did not get the theme");
             assert!(
-                qmd.contains("Hello **world**.") || qmd.contains("- a\n- b"),
-                "{file} lost its body"
+                slide.qmd.contains("Hello **world**.") || slide.qmd.contains("- a\n- b"),
+                "slide {index} lost its body"
             );
         }
+    }
+
+    #[test]
+    fn source_views_edit_the_single_master_and_title_slide() {
+        let tmp = chapter();
+        let chapter = tmp.path().join("chapter-01");
+        let master = "---\ntitle: My deck\nsubtitle: A talk\nauthor: CERFACS\nformat: revealjs\nembed-resources: true\n---\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
+        write_deck(&chapter, &deck_json(master)).unwrap();
+        let source = load_source(&chapter).unwrap().unwrap();
+        assert_eq!(source.files[0].id, "master");
+        assert_eq!(source.files[1].id, "title");
+        assert!(source.files.iter().any(|file| file.kind == "slide"));
+        let slide_file = source
+            .files
+            .iter()
+            .find(|file| file.kind == "slide")
+            .unwrap();
+        let edited = slide_file.qmd.replace("Hello **world**.", "Edited from Source.");
+        let deck = save_source(&chapter, &slide_file.id, &edited).unwrap();
+        assert!(deck.master.contains("Edited from Source."));
+        assert!(!deck.master.contains("Hello **world**."));
+
+        let title_qmd = "---\ntitle: New title\nsubtitle: New subtitle\nauthor: CERFACS\n---\n";
+        let deck = save_source(&chapter, "title", title_qmd).unwrap();
+        assert!(deck.master.contains("title: New title"));
+        assert!(deck.master.contains("subtitle: New subtitle"));
+        assert!(deck.master.contains("author: CERFACS"));
+    }
+
+    #[test]
+    fn the_master_check_preserves_title_slide_values_and_restores_a_blanked_subtitle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let site = tmp.path().join("_site/chapter-01");
+        fs::create_dir_all(&site).unwrap();
+        let previous = "---\ntitle: Talk\nsubtitle: Chapter 3 — the fine case\nauthor: Amal, Paul\ndate: today\nformat: revealjs\n---\n\n## One\n\nBody\n";
+        let answer = "---\ntitle: Talk\nsubtitle: \"\"\nauthor: Amal, Paul\ndate: today\nformat: revealjs\nembed-resources: true\n---\n\n## One\n\nBody\n";
+        let checked = normalise_checked_master(answer, previous, &site).unwrap();
+        assert!(checked.contains("subtitle: Chapter 3 — the fine case"), "{checked}");
+        assert!(!checked.contains("subtitle: \"\""), "{checked}");
+        assert!(checked.contains("embed-resources: false"));
+    }
+
+    #[test]
+    fn legacy_master_with_includes_is_migrated_to_one_qmd() {
+        let tmp = chapter();
+        let chapter = tmp.path().join("chapter-01");
+        let master = "---\ntitle: My deck\nformat: revealjs\nembed-resources: true\n---\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
+        write_deck(&chapter, &deck_json(master)).unwrap();
+        let site = site_dir(&chapter).unwrap();
+        let single = fs::read_to_string(site.join(MASTER_FILE)).unwrap();
+        // Simulate an old deck: master with includes + slide source files.
+        let legacy = "---\ntitle: My deck\nformat: revealjs\nembed-resources: false\n---\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
+        fs::write(site.join(MASTER_FILE), legacy).unwrap();
+        fs::write(site.join("present-slides-1.qmd"), "---\nformat: revealjs\n---\n\n## One\n\nOld body.\n").unwrap();
+        fs::write(site.join("present-slides-2.qmd"), "---\nformat: revealjs\n---\n\n## Two\n\nOld two.\n").unwrap();
+        let loaded = load(&chapter).unwrap().unwrap();
+        assert!(!loaded.master.contains("{{< include"));
+        assert!(loaded.master.contains("## One"));
+        assert!(loaded.master.contains("## Two"));
+        assert!(!site.join("present-slides-1.qmd").exists());
+        let _ = single;
+    }
+
+    #[test]
+    fn template_assets_are_copied_as_real_files_and_css_imports_resolve() {
+        let tmp = tempfile::tempdir().unwrap();
+        let site = tmp.path().join("_site/chapter-01");
+        fs::create_dir_all(&site).unwrap();
+        let template = tmp.path().join("template/_common");
+        fs::create_dir_all(template.join("fonts")).unwrap();
+        for name in CERFACS_ASSETS {
+            fs::write(template.join(name), format!("/* {name} */")).unwrap();
+        }
+        fs::write(
+            template.join("deck_res2560x1440.css"),
+            "@import url(\"cerfacs_theme.css\");\n/* 2560 */",
+        )
+        .unwrap();
+        fs::write(
+            template.join("cerfacs_theme.css"),
+            "@import url(\"./fonts/source-sans-pro/source-sans-pro.css\");",
+        )
+        .unwrap();
+        fs::write(template.join("fonts/source-sans-pro.css"), "/* font */").unwrap();
+        let chapter = tmp.path().join("chapter-01");
+        fs::create_dir_all(&chapter).unwrap();
+        ensure_cerfacs_assets_with(&chapter, &site, Some(&template)).unwrap();
+        for name in CERFACS_ASSETS {
+            let path = site.join(name);
+            assert!(path.is_file(), "{name} was not copied");
+            let meta = fs::symlink_metadata(&path).unwrap();
+            assert!(!meta.file_type().is_symlink(), "{name} must be a real file, not a symlink");
+        }
+        assert!(site.join(DECK_LOCAL_PATHS_FILE).is_file());
+        // An escaping external CSS is copied (not symlinked) with its import.
+        let external = tmp.path().join("external");
+        fs::create_dir_all(&external).unwrap();
+        let css = external.join("deck.css");
+        fs::write(&css, "@import url(\"extra.css\");\n/* deck */").unwrap();
+        fs::write(external.join("extra.css"), "/* extra */").unwrap();
+        let frontmatter = format!(
+            "format: revealjs\ntheme: [default, {}]\ncss: [{}]\n",
+            external.join("cerfacs.scss").display(),
+            css.display()
+        );
+        let localised = localise_theme_paths(&site, &frontmatter);
+        assert!(localised.contains("numtac-asset-"), "{localised}");
+        let css_name = localised
+            .lines()
+            .find(|line| line.starts_with("css:"))
+            .and_then(|line| line.split("numtac-asset-").nth(1))
+            .map(|rest| rest.split([']', ',', ' ']).next().unwrap().to_string())
+            .unwrap();
+        let copied = site.join(format!("numtac-asset-{css_name}"));
+        assert!(copied.is_file(), "the external CSS was not copied into the site");
+        assert!(!fs::symlink_metadata(&copied).unwrap().file_type().is_symlink());
+        assert!(site.join("extra.css").is_file(), "the CSS @import was not copied locally");
     }
 
     #[test]
@@ -2222,8 +3411,12 @@ mod tests {
             .collect();
         assert_eq!(names.len(), 2);
         for name in names {
-            let link = site.join(format!("numtac-asset-{name}"));
-            assert!(link.exists(), "the site-local asset symlink is missing: {name}");
+            let copy = site.join(format!("numtac-asset-{name}"));
+            assert!(copy.is_file(), "the site-local asset copy is missing: {name}");
+            assert!(
+                !fs::symlink_metadata(&copy).unwrap().file_type().is_symlink(),
+                "the site-local asset must be a real file, not a symlink: {name}"
+            );
         }
 
         let master = format!("---\ntitle: Talk\n{frontmatter}---\n\n## A\n");
