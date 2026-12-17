@@ -2204,6 +2204,11 @@ function demoStamp(): string {
         return { decision, run, deck }
       }
 
+      case 'present_export_pdf': {
+        if (!demoPresent) fail('noPresent', 'build the Present deck first')
+        return '/tmp/untitled.pdf'
+      }
+
       case 'render_present_full': {
         if (!demoPresent) fail('noPresent', 'build the Present deck first')
         const chapterPath = String(args.chapterPath)

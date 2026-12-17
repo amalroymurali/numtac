@@ -364,6 +364,13 @@ the slide list as its left pane and the rendered deck beside it.
   app's bridge; the preview server injects `numtac-reveal-bridge` on the way out
   when it is missing, so the deck still accepts slide navigation. **Full screen**
   presents it full screen; Esc leaves it.
+- **PDF slide / PDF full** export the already-rendered slide or deck to
+  `_site/<chapter>/present-preview-N.pdf` / `present-master.pdf` and open it.
+  The export runs Playwright against the loopback preview server (so the theme
+  CSS and `/plots/…` resolve), waits for `Reveal.isReady()`, every iframe and a
+  settle delay, then prints with the deck's own CSS page size. The buttons are
+  enabled only once the matching HTML render exists and is current. The Python
+  is `NUMTAC_PDF_PYTHON`, else `~/src/madhavam39/bin/python`, else `python3`.
 
 `present.qmd` is **not rendered directly**. Saving it (⌘S or the Save button)
 bumps the document's save epoch; the panel then asks the local model to turn
@@ -400,7 +407,10 @@ choice: a single-slide preview is the slide exactly as it appears in the deck.
 
 The model returns slide bodies; the app writes the template. When the Render-Full
 master check changes the template, the app rewrites every slide's frontmatter
-before rendering, preserving the body. **Render slide** renders the slide file
+before rendering, preserving the body. An absolute `theme:` path in the master
+would make Quarto emit a broken `theme/default/Users/…css` link; the app points
+every absolute theme at a symlink inside `_site/<chapter>/` before rendering,
+so Render-Full compiles the same theme as a slide preview. **Render slide** renders the slide file
 itself, so it also picks up a manually edited master. Deck-level body content
 (title, section and divider slides) stays in the master; per-slide content
 stays in the slide file. The isolated preview hides only Reveal's navigation

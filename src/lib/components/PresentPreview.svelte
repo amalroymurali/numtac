@@ -23,10 +23,13 @@
     slidePreviewUrl,
     renderingSlide,
     slideRenderError,
+    exportingPdf,
+    pdfError,
     canRenderFull,
     onrebuild,
     onrenderfull,
     onsliderender,
+    onexportpdf,
     onopenconsole,
     oncancel,
   }: {
@@ -46,10 +49,13 @@
     slidePreviewUrl: string | null
     renderingSlide: boolean
     slideRenderError: string | null
+    exportingPdf: string | null
+    pdfError: string | null
     canRenderFull: boolean
     onrebuild: () => void
     onrenderfull: () => void
     onsliderender: () => void
+    onexportpdf: (which: 'full' | number) => void
     onopenconsole: () => void
     oncancel: () => void
   } = $props()
@@ -198,6 +204,23 @@
         : 'Enable at least one slide in the list first'}
       onclick={onrenderfull}
     >{fullBuilding ? 'Rendering…' : 'Render-Full'}</button>
+    {#if selected === 'full'}
+      <button
+        type="button"
+        class="ghost"
+        disabled={!fullUrl || fullStale || fullBuilding || building || running || exportingPdf !== null}
+        title="Render the full deck to PDF and open it"
+        onclick={() => onexportpdf('full')}
+      >{exportingPdf === 'full' ? 'PDF…' : 'PDF full'}</button>
+    {:else}
+      <button
+        type="button"
+        class="ghost"
+        disabled={!slidePreviewUrl || (slidePreview?.stale ?? false) || renderingSlide || building || fullBuilding || running || exportingPdf !== null}
+        title="Render this slide to PDF and open it"
+        onclick={() => typeof selected === 'number' && onexportpdf(selected)}
+      >{exportingPdf === slide?.file ? 'PDF…' : 'PDF slide'}</button>
+    {/if}
   </header>
 
   {#if run?.status === 'running'}
@@ -221,6 +244,9 @@
   {/if}
   {#if fullError}
     <div class="banner error" role="alert">{fullError}</div>
+  {/if}
+  {#if pdfError}
+    <div class="banner error" role="alert">{pdfError}</div>
   {/if}
 
   <div class="body">

@@ -935,6 +935,16 @@ fn find_decision(chapter: &Path, decision_id: &str) -> AppResult<Decision> {
         })
 }
 
+/// Exports the rendered Present deck (or one slide) to PDF and opens it.
+#[tauri::command]
+pub fn present_export_pdf(
+    chapter_path: String,
+    slide: Option<String>,
+    base_url: String,
+) -> AppResult<String> {
+    present::export_pdf(Path::new(&chapter_path), slide.as_deref(), &base_url)
+}
+
 /// Starts the loopback plot server for a study root. Idempotent per root.
 #[tauri::command]
 pub async fn start_preview_server(

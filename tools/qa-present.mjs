@@ -328,6 +328,15 @@ assert.deepEqual(
   `individual slides still show stale after Render-Full: ${JSON.stringify(slideMarkers)}`,
 )
 
+// PDF full: the export runs against the rendered deck and reports its file.
+await evaluate(clickButton('PDF full'))
+await waitFor(
+  `(document.querySelector('.banner.ok')?.innerText ?? '').includes('PDF written')`,
+  5_000,
+  'the full PDF notice',
+)
+console.log('PDF full: exports the rendered deck')
+
 // Selecting a slide opens its isolated preview and keeps Render slide
 // available; the full deck is only the Full deck row.
 await evaluate(`(() => {

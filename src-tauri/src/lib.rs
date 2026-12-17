@@ -152,6 +152,7 @@ pub fn run() {
             commands::save_stage_file,
             commands::read_stage_file,
             commands::audit_web_edit,
+            commands::present_export_pdf,
             commands::start_preview_server,
             commands::stop_preview_server,
             commands::list_plots,

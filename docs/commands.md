@@ -764,6 +764,20 @@ verifies; the panel treats the record like `### Agent` / `### Job` and drops
 the decision from the EXECUTE queue. Idempotent. Errors: `unknownDecision`,
 `notSigned`.
 
+## `present_export_pdf`
+
+Exports a rendered Present page to PDF and opens it.
+
+```ts
+exportPresentPdf(chapterPath, slide, baseUrl): Promise<string>
+```
+
+`slide` is `null` for `present-master.html` or a slide file such as
+`present-slides-1.qmd` for its `present-preview-N.html`. `baseUrl` must be the
+loopback preview server (`http://127.0.0.1:…`). Writes
+`present-master.pdf` / `present-preview-N.pdf` under `_site/<chapter>/`.
+Errors: `badBaseUrl`, `notRendered`, `presentPdf`.
+
 ## `start_preview_server`
 
 Starts (or reuses) the loopback plot server for a study root. Idempotent per

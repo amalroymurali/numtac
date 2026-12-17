@@ -3,6 +3,7 @@
   import {
     buildPresent,
     cancelPresentRun,
+    exportPresentPdf,
     loadPresent,
     presentChat,
     presentRun,
@@ -42,6 +43,8 @@
   let sending = $state(false)
   let renderingSlide = $state(false)
   let slideRenderError = $state<string | null>(null)
+  let exportingPdf = $state<string | null>(null)
+  let pdfError = $state<string | null>(null)
   let buildSeq = 0
   let loadSeq = 0
   let lastSaveEpoch = -1
@@ -225,6 +228,30 @@
           void buildDeck(false)
         }
       }
+    }
+  }
+
+  async function exportPdf(which: 'full' | number): Promise<void> {
+    if (!deck || exportingPdf !== null) return
+    const base = study.previewBaseUrl ?? ''
+    const target = chapter
+    const item = which === 'full' ? null : (deck.slides[which] ?? null)
+    if (which !== 'full' && !item) return
+    exportingPdf = which === 'full' ? 'full' : (item?.file ?? 'slide')
+    pdfError = null
+    notice = null
+    try {
+      const path = await exportPresentPdf(
+        target.path,
+        item?.file ?? null,
+        base,
+      )
+      if (chapter.path !== target.path) return
+      notice = `PDF written: ${path}`
+    } catch (cause) {
+      if (chapter.path === target.path) pdfError = describeError(cause)
+    } finally {
+      exportingPdf = null
     }
   }
 
@@ -599,10 +626,13 @@
           {slidePreviewUrl}
           {renderingSlide}
           {slideRenderError}
+          {exportingPdf}
+          {pdfError}
           {canRenderFull}
           onrebuild={() => void buildDeck()}
           onrenderfull={() => void renderFull()}
           onsliderender={() => void renderSlide()}
+          onexportpdf={(which) => void exportPdf(which)}
           onopenconsole={openConsole}
           oncancel={() => void cancelRun()}
         />

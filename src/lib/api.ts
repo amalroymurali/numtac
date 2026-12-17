@@ -610,6 +610,18 @@ export async function renderPresentSlide(
 }
 
 /** Includes or excludes one slide from Render-Full. */
+/**
+ * Exports the rendered full deck (slide = null) or one slide to PDF and opens
+ * it. Uses the loopback preview server so plots and the theme resolve.
+ */
+export async function exportPresentPdf(
+  chapterPath: string,
+  slide: string | null,
+  baseUrl: string,
+): Promise<string> {
+  return invoke<string>('present_export_pdf', { chapterPath, slide, baseUrl })
+}
+
 export async function setPresentSlideRender(
   chapterPath: string,
   slideFile: string,

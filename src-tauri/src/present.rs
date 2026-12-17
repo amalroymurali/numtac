@@ -216,7 +216,7 @@ pub fn load(chapter: &Path) -> AppResult<Option<PresentDeck>> {
     let master = fs::read_to_string(site.join(MASTER_FILE)).map_err(|err| {
         AppError::new("badPresent", format!("cannot read {MASTER_FILE}: {err}"))
     })?;
-    let template = slide_template(&master);
+    let template = localise_theme_paths(&site, &slide_template(&master));
 
     let mut slides = Vec::with_capacity(manifest.slides.len());
     for entry in &manifest.slides {
@@ -490,7 +490,7 @@ pub fn render_slide_preview(
 
     // Keep the standalone slide in step with a master that was edited since the
     // build, then render that very file.
-    let template = slide_template(&master);
+    let template = localise_theme_paths(&site, &slide_template(&master));
     let qmd = sync_slide_document(&slide.qmd, &template);
     let fingerprint = preview_fingerprint(&template, &qmd);
     let (html_name, manifest_name) = preview_names(&slide.file)?;
@@ -773,7 +773,9 @@ fn parse_deck(raw: &str, chapter: &Path) -> AppResult<(String, String, Vec<Prese
         .collect();
     let (master, order) =
         normalise_master(deck.master.as_deref().unwrap_or_default(), &title, &files)?;
-    let template = slide_template(&master);
+    let site = site_dir(chapter)?;
+    let _ = fs::create_dir_all(&site);
+    let template = localise_theme_paths(&site, &slide_template(&master));
 
     // Every slide is written as a complete document with the master's template.
     // The master includes the same files; Quarto merges the identical
@@ -1179,9 +1181,10 @@ pub(crate) fn run_quarto_with(
         .iter()
         .map(|entry| safe_slide_file(&entry.file))
         .collect::<AppResult<Vec<_>>>()?;
-    sync_slide_templates(site, &slide_template(&master), &files)?;
+    let template = localise_theme_paths(site, &slide_template(&master));
+    sync_slide_templates(site, &template, &files)?;
 
-    let render = render_master_text(&master, enabled)?;
+    let render = render_master_text(site, &master, enabled)?;
     atomic_write(&site.join(RENDER_MASTER_FILE), render.as_bytes())?;
     run_quarto_file(
         site,
@@ -1197,15 +1200,95 @@ pub(crate) fn run_quarto_with(
 /// asks for a self-contained deck. Inlining plots produced 98 MB HTML files
 /// that WebKit re-parsed on every load; the loopback server serves the plot
 /// files and the generated support folder instead.
-fn render_master_text(master: &str, enabled: &[String]) -> AppResult<String> {
+fn render_master_text(site: &Path, master: &str, enabled: &[String]) -> AppResult<String> {
     let (frontmatter, body) = split_frontmatter(master)
         .ok_or_else(|| AppError::new("badPresent", "the master has no frontmatter"))?;
     let body = filter_body_includes(body, enabled)?;
     Ok(format!(
         "---\n{}\n---\n\n{}",
-        embed_false(frontmatter),
+        localise_theme_paths(site, &embed_false(frontmatter)),
         body.trim_end()
     ))
+}
+
+/// Quarto's revealjs resolves an absolute `theme:` path as a theme *name* under
+/// `theme/` (it emits `theme/default/Users/.../x.scss.css`), so the deck loses
+/// its theme. The preview server also only serves files inside
+/// `_site/<chapter>/`, so a `css:` file that escapes the site 404s in the app.
+/// Point `theme:` and `css:` entries at site-local symlinks for every file that
+/// is absolute or resolves outside the site; entries already inside are left
+/// untouched.
+fn localise_theme_paths(site: &Path, frontmatter: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in frontmatter.lines() {
+        let trimmed = line.trim_start();
+        let indent = &line[..line.len() - trimmed.len()];
+        let mut handled = false;
+        for key in ["theme", "css"] {
+            let prefix = format!("{key}:");
+            if let Some(rest) = trimmed.strip_prefix(&prefix) {
+                let value = rest.trim();
+                if value.starts_with('[') && value.ends_with(']') {
+                    let inner = &value[1..value.len() - 1];
+                    let parts: Vec<String> = inner
+                        .split(',')
+                        .map(|part| localise_asset_entry(site, part.trim()))
+                        .collect();
+                    out.push(format!("{indent}{key}: [{}]", parts.join(", ")));
+                } else {
+                    out.push(format!(
+                        "{indent}{key}: {}",
+                        localise_asset_entry(site, value)
+                    ));
+                }
+                handled = true;
+                break;
+            }
+        }
+        if !handled {
+            out.push(line.to_string());
+        }
+    }
+    out.join("\n")
+}
+
+fn localise_asset_entry(site: &Path, entry: &str) -> String {
+    let unquoted = entry.trim_matches(|c| c == '"' || c == '\'');
+    if unquoted.is_empty() {
+        return entry.to_string();
+    }
+    let raw = Path::new(unquoted);
+    let target = if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        site.join(raw)
+    };
+    let Ok(resolved) = target.canonicalize() else {
+        return entry.to_string();
+    };
+    if !resolved.is_file() {
+        return entry.to_string();
+    }
+    let site_canon = site.canonicalize().unwrap_or_else(|_| site.to_path_buf());
+    if resolved.starts_with(&site_canon) {
+        return entry.to_string();
+    }
+    let ext = resolved
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("css");
+    let mut hasher = Sha256::new();
+    hasher.update(resolved.to_string_lossy().as_bytes());
+    let digest = hasher.finalize();
+    let hash: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let name = format!("numtac-asset-{hash}.{ext}");
+    let link = site.join(&name);
+    if !link.exists() {
+        if std::os::unix::fs::symlink(&resolved, &link).is_err() {
+            let _ = fs::copy(&resolved, &link);
+        }
+    }
+    name
 }
 
 fn filter_body_includes(body: &str, enabled: &[String]) -> AppResult<String> {
@@ -1509,6 +1592,99 @@ pub(crate) fn site_dir(chapter: &Path) -> AppResult<PathBuf> {
     Ok(study.join("_site").join(name))
 }
 
+/// The Playwright print script, bundled into the binary and written to a temp
+/// file for one export.
+const PRINT_PDF_SCRIPT: &str = include_str!("../../scripts/print_pdf.py");
+
+/// Exports an already-rendered Present HTML to PDF and opens it.
+///
+/// `slide` is `None` for the full deck (`present-master.html`) or a manifest
+/// slide file (`present-slides-N.qmd`) for its single-slide render. The page is
+/// loaded from the loopback preview server so `/plots/...` and the theme CSS
+/// resolve exactly as they do in the app.
+pub fn export_pdf(chapter: &Path, slide: Option<&str>, base_url: &str) -> AppResult<String> {
+    let base = base_url.trim_end_matches('/');
+    if !(base.starts_with("http://127.0.0.1:") || base.starts_with("http://localhost:")) {
+        return Err(AppError::new(
+            "badBaseUrl",
+            "the PDF export needs the local preview server URL",
+        ));
+    }
+    let site = site_dir(chapter)?;
+    let (html, pdf_name) = match slide {
+        Some(file) => {
+            let file = safe_slide_file(file)?;
+            let (html_name, _) = preview_names(&file)?;
+            let stem = preview_stem(&file)?;
+            (html_name, format!("{PREVIEW_PREFIX}{stem}.pdf"))
+        }
+        None => (MASTER_HTML.to_string(), "present-master.pdf".to_string()),
+    };
+    if !site.join(&html).is_file() {
+        return Err(AppError::new(
+            "notRendered",
+            if slide.is_some() {
+                "Render the slide first, then export its PDF."
+            } else {
+                "Render the full deck first, then export its PDF."
+            },
+        ));
+    }
+    let url = format!("{base}{}", present_url(chapter, &html));
+    let pdf_path = site.join(&pdf_name);
+    let script = std::env::temp_dir().join(format!("numtac-print-pdf-{}.py", std::process::id()));
+    fs::write(&script, PRINT_PDF_SCRIPT).map_err(|err| {
+        AppError::new("presentPdf", format!("cannot write the PDF script: {err}"))
+    })?;
+    let python = pdf_python();
+    let output = Command::new(&python)
+        .arg(&script)
+        .arg(&url)
+        .arg(&pdf_path)
+        .current_dir(&site)
+        .env("PATH", tool_path())
+        .env("HOME", std::env::var("HOME").unwrap_or_default())
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|err| AppError::new("presentPdf", format!("cannot start {python}: {err}")))?;
+    let _ = fs::remove_file(&script);
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim().lines().last().unwrap_or("no output");
+        return Err(AppError::new(
+            "presentPdf",
+            format!("the PDF render failed: {detail}"),
+        ));
+    }
+    if !pdf_path.is_file() {
+        return Err(AppError::new(
+            "presentPdf",
+            "the PDF render finished but wrote no file",
+        ));
+    }
+    if cfg!(target_os = "macos") {
+        let _ = Command::new("open").arg(&pdf_path).spawn();
+    }
+    Ok(pdf_path.to_string_lossy().into_owned())
+}
+
+/// The Python that has Playwright. `NUMTAC_PDF_PYTHON` overrides it; the
+/// project's plotting venv is the default; `python3` is the fallback.
+fn pdf_python() -> String {
+    if let Ok(custom) = std::env::var("NUMTAC_PDF_PYTHON") {
+        let custom = custom.trim();
+        if !custom.is_empty() {
+            return custom.to_string();
+        }
+    }
+    let home = std::env::var("HOME").unwrap_or_default();
+    let known = Path::new(&home).join("src/madhavam39/bin/python");
+    if known.is_file() {
+        return known.to_string_lossy().into_owned();
+    }
+    "python3".to_string()
+}
+
 pub(crate) fn present_url(chapter: &Path, file: &str) -> String {
     let name = chapter
         .file_name()
@@ -1768,7 +1944,7 @@ mod tests {
     #[test]
     fn filtering_the_master_keeps_the_title_slides() {
         let master = "---\nformat: revealjs\nembed-resources: true\n---\n\n# Welcome\n\n{{< include present-slides-1.qmd >}}\n\n{{< include present-slides-2.qmd >}}\n";
-        let out = render_master_text(master, &["present-slides-2.qmd".to_string()]).unwrap();
+        let out = render_master_text(Path::new("."), master, &["present-slides-2.qmd".to_string()]).unwrap();
         assert!(out.contains("# Welcome"));
         assert!(!out.contains("present-slides-1.qmd"));
         assert!(out.contains("present-slides-2.qmd"));
@@ -2009,6 +2185,56 @@ mod tests {
                 "{file} lost its body"
             );
         }
+    }
+
+    #[test]
+    fn an_absolute_theme_and_an_escaping_css_are_pointed_at_site_local_symlinks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let site = tmp.path().join("_site").join("chapter-01");
+        fs::create_dir_all(&site).unwrap();
+        let themes = tmp.path().join("templates");
+        fs::create_dir_all(&themes).unwrap();
+        let theme = themes.join("cerfacs.scss");
+        fs::write(&theme, "/* theme */").unwrap();
+        let css = themes.join("deck.css");
+        fs::write(&css, "/* deck */").unwrap();
+
+        let frontmatter = format!(
+            "format: revealjs\ntheme: [default, {}]\ncss: [../../templates/deck.css]\n",
+            theme.display()
+        );
+        let localised = localise_theme_paths(&site, &frontmatter);
+        assert!(
+            !localised.contains(&theme.display().to_string()),
+            "the absolute theme path survived: {localised}"
+        );
+        assert!(
+            !localised.contains("../../templates/deck.css"),
+            "the escaping css path survived: {localised}"
+        );
+        assert!(localised.contains("theme: [default, numtac-asset-"), "{localised}");
+        assert!(localised.contains("css: [numtac-asset-"), "{localised}");
+        let names: Vec<&str> = localised
+            .lines()
+            .filter(|line| line.starts_with("theme:") || line.starts_with("css:"))
+            .map(|line| line.split("numtac-asset-").nth(1).unwrap())
+            .map(|rest| rest.split(|c| c == ']' || c == ',' || c == ' ').next().unwrap())
+            .collect();
+        assert_eq!(names.len(), 2);
+        for name in names {
+            let link = site.join(format!("numtac-asset-{name}"));
+            assert!(link.exists(), "the site-local asset symlink is missing: {name}");
+        }
+
+        let master = format!("---\ntitle: Talk\n{frontmatter}---\n\n## A\n");
+        let render = render_master_text(&site, &master, &[]).unwrap();
+        assert!(render.contains("numtac-asset-"), "{render}");
+    }
+
+    #[test]
+    fn the_pdf_export_refuses_a_non_loopback_url() {
+        let err = export_pdf(Path::new("/tmp"), None, "http://example.com").unwrap_err();
+        assert_eq!(err.code, "badBaseUrl");
     }
 
     #[test]
