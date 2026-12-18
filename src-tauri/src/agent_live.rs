@@ -1370,6 +1370,7 @@ mod tests {
             what: None,
             why: None,
             details: None,
+            outcome: None,
             values: Vec::new(),
             signature: None,
             signed_by: None,

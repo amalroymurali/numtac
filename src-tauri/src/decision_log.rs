@@ -63,6 +63,10 @@ pub struct Decision {
     pub why: Option<String>,
     /// The optional `### Details` section: numbers, paths, exact settings.
     pub details: Option<String>,
+    /// The optional `### Outcome` section / latest `### Outcome` record: what
+    /// the LLM wrote when it completed (or had something to record for) this
+    /// decision. `None` until something is written.
+    pub outcome: Option<String>,
     /// The optional `### Values` section: the quantities this decision set.
     pub values: Vec<ValuePair>,
     pub signature: Option<String>,
@@ -229,6 +233,7 @@ pub fn parse_decisions(text: &str) -> Vec<Decision> {
             what: None,
             why: None,
             details: None,
+            outcome: None,
             values: Vec::new(),
             signature: None,
             signed_by: None,
@@ -279,6 +284,7 @@ pub fn parse_decisions(text: &str) -> Vec<Decision> {
         decision.what = section_of(&body, "What");
         decision.why = section_of(&body, "Why");
         decision.details = section_of(&body, "Details");
+        decision.outcome = section_of(&body, "Outcome");
         decision.values = parse_values(&section_of(&body, "Values").unwrap_or_default());
 
         decision.raw = lines[index..cursor].join("\n").trim_end().to_string();
@@ -291,9 +297,16 @@ pub fn parse_decisions(text: &str) -> Vec<Decision> {
 
 /// True for the post-execute headings that end a decision block.
 fn is_run_heading(line: &str) -> bool {
-    ["### Agent ", "### Run ", "### Chat ", "### Job "]
-        .iter()
-        .any(|prefix| line.starts_with(prefix))
+    [
+        "### Agent ",
+        "### Run ",
+        "### Chat ",
+        "### Job ",
+        "### Completed ",
+        "### Outcome ",
+    ]
+    .iter()
+    .any(|prefix| line.starts_with(prefix))
 }
 
 /// Reads one `### <name>` section of a block body.
@@ -432,7 +445,7 @@ fn split_status(rest: &str) -> (Option<String>, String) {
 /// blocks; the last one wins and `history_count` records how many exist.
 pub fn list_decisions(chapter: &Path) -> AppResult<Vec<Decision>> {
     let file = fs_guard::read_stage_file(chapter, "decisions")?;
-    Ok(summarise(parse_decisions(&file.text)))
+    Ok(summarise_text(&file.text))
 }
 
 /// Every block of the log, in file order, with no collapsing.
@@ -709,6 +722,64 @@ pub fn summarise(all: Vec<Decision>) -> Vec<Decision> {
     });
 
     rows.into_iter().map(|(_, decision)| decision).collect()
+}
+
+/// Parses the log and returns one row per id (latest block), attaching the
+/// latest `### Outcome ...` record for each decision. The `outcome` attribute
+/// is filled by the LLM when it completes a decision or has anything to write
+/// there; a `### Outcome` section inside a block also counts.
+pub fn summarise_text(text: &str) -> Vec<Decision> {
+    let mut rows = summarise(parse_decisions(text));
+    let mut outcomes: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for entry in parse_executions(text) {
+        if entry.kind != "outcome" {
+            continue;
+        }
+        let outcome = entry.output.trim().to_string();
+        if !outcome.is_empty() {
+            outcomes.insert(entry.decision_id, outcome);
+        }
+    }
+    for row in &mut rows {
+        if let Some(id) = row.id.as_deref() {
+            if let Some(outcome) = outcomes.get(id) {
+                row.outcome = Some(outcome.clone());
+            }
+        }
+    }
+    rows
+}
+
+/// Appends an `### Outcome <time> [ok]` record tied to a decision. This is how
+/// the LLM fills the decision's `outcome` attribute after completing the work
+/// (the decision block itself stays immutable). Empty outcomes are ignored.
+pub fn record_outcome(
+    chapter: &Path,
+    id: &str,
+    outcome: &str,
+    agent: &str,
+    model: Option<&str>,
+) -> AppResult<()> {
+    let outcome = outcome.trim();
+    if outcome.is_empty() {
+        return Ok(());
+    }
+    let file = fs_guard::read_stage_file(chapter, "decisions")?;
+    if !parse_decisions(&file.text)
+        .iter()
+        .any(|decision| decision.id.as_deref() == Some(id))
+    {
+        return Err(AppError::new(
+            "unknownDecision",
+            format!("no decision with id {id}"),
+        ));
+    }
+    let at = signing::now_iso8601();
+    let block = format!(
+        "### Outcome {at} [ok]\n- decision: {id}\n- agent: {agent}\n- model: {}\n\n~~~text\n{outcome}\n~~~\n",
+        model.unwrap_or("default")
+    );
+    append(chapter, &block).map(|_| ())
 }
 
 /// Reads every post-execute record out of `decisions.qmd`.
@@ -1052,6 +1123,7 @@ pub fn sign_unlogged_with(
         what: (!what.is_empty()).then_some(what),
         why: (!why.is_empty()).then_some(why),
         details: None,
+        outcome: None,
         values: Vec::new(),
         signature: Some(signature),
         signed_by: Some(signed_by),
@@ -1150,6 +1222,7 @@ pub fn propose_full(
         what: (!what.is_empty()).then_some(what),
         why: (!why.is_empty()).then_some(why),
         details: (!details.is_empty()).then_some(details),
+        outcome: None,
         values: values.clone(),
         signature: None,
         signed_by: None,
@@ -1228,6 +1301,7 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
         what: (!what.is_empty()).then_some(what),
         why: (!why.is_empty()).then_some(why),
         details: (!details.is_empty()).then_some(details),
+        outcome: None,
         values: values.clone(),
         signature: Some(signature),
         signed_by: Some(signed_by),
@@ -1280,7 +1354,7 @@ pub fn complete(chapter: &Path, id: &str, note: &str) -> AppResult<Decision> {
     }
 
     let text = fs_guard::read_stage_file(chapter, "decisions")?.text;
-    summarise(parse_decisions(&text))
+    summarise_text(&text)
         .into_iter()
         .find(|decision| decision.id.as_deref() == Some(id))
         .ok_or_else(|| AppError::new("unknownDecision", format!("no decision with id {id}")))
@@ -1543,6 +1617,7 @@ pub fn edit_decision_full(
         what: (!what.is_empty()).then_some(what),
         why: (!why.is_empty()).then_some(why),
         details: (!details.is_empty()).then_some(details),
+        outcome: None,
         values: values.clone(),
         signature: None,
         signed_by: None,
@@ -2805,4 +2880,52 @@ stderr line
             "the signed decision must carry the signing time"
         );
     }
+    #[test]
+    fn an_outcome_record_fills_the_decision_outcome_attribute() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = chapter(tmp.path());
+        fs::write(chapter.join(DECISIONS_FILE), "# Workbench\n").unwrap();
+        let decision = sign_new(&chapter, "decision", "Run the task", "{}").unwrap();
+        let id = decision.id.clone().unwrap();
+        assert!(decision.outcome.is_none());
+
+        record_outcome(
+            &chapter,
+            &id,
+            "FWH post-processing finished: 3 chunks written.\nStill open: the final plot.",
+            "opencode",
+            Some("demo"),
+        )
+        .unwrap();
+        let listed = list_decisions(&chapter).unwrap();
+        let row = listed
+            .iter()
+            .find(|item| item.id.as_deref() == Some(id.as_str()))
+            .unwrap();
+        assert_eq!(
+            row.outcome.as_deref(),
+            Some("FWH post-processing finished: 3 chunks written.\nStill open: the final plot.")
+        );
+
+        // The latest outcome record wins; an empty one is ignored.
+        record_outcome(&chapter, &id, "Revised outcome.", "opencode", None).unwrap();
+        record_outcome(&chapter, &id, "   ", "opencode", None).unwrap();
+        let listed = list_decisions(&chapter).unwrap();
+        let row = listed
+            .iter()
+            .find(|item| item.id.as_deref() == Some(id.as_str()))
+            .unwrap();
+        assert_eq!(row.outcome.as_deref(), Some("Revised outcome."));
+    }
+
+    #[test]
+    fn an_outcome_section_in_a_block_is_parsed() {
+        let log = "## Decision 2026-12-18T10:00:00Z [SIGNED]\n- kind: decision\n- id: x1\n- action: A\n### What\nDo it\n### Outcome\nDone: value = 42\n";
+        let blocks = parse_decisions(log);
+        assert_eq!(blocks[0].outcome.as_deref(), Some("Done: value = 42"));
+        let listed = summarise_text(log);
+        assert_eq!(listed[0].outcome.as_deref(), Some("Done: value = 42"));
+    }
+
 }

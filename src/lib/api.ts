@@ -299,6 +299,8 @@ export interface Decision {
   why: string | null
   /** The optional `### Details` section: numbers, paths, exact settings. */
   details: string | null
+  /** Filled by the LLM when it completes the decision (or has something to record). */
+  outcome: string | null
   /** The quantities this decision chose a value for. */
   values: ValuePair[]
   signature: string | null

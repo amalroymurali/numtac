@@ -1170,6 +1170,8 @@
             <h3>Details</h3>
             <p class="why">{viewed.details}</p>
           {/if}
+          <h3>Outcome</h3>
+          <p class="why">{viewed.outcome ?? '—'}</p>
           <h3>Runs</h3>
           <p class="mono">{viewed.action ?? '—'}</p>
           <p class="mono muted">parameters: {viewed.parameters ?? '{}'}</p>

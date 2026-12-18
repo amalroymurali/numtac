@@ -748,16 +748,19 @@ Parses the `## Decision …` blocks of a chapter's `decisions.qmd`.
 listDecisions(chapterPath): Promise<Decision[]>
 ```
 
-`Decision`: `{ id, heading, timestamp, status, action, parameters, signature,
-signedBy, signedAt, line, raw }`. `status` comes from the heading brackets and
+`Decision`: `{ id, heading, timestamp, status, action, parameters, what, why,
+details, outcome, values, signature, signedBy, signedAt, line, raw,
+verified, historyCount }`. `status` comes from the heading brackets and
 defaults to `UNMARKED`; unknown keys are ignored, so a malformed block never
-hides its neighbours.
+hides its neighbours. `outcome` is the LLM-written result: the latest
+`### Outcome <time> [ok]` record tied to the decision (recorded by the build
+agent from its final `Outcome:` reply, or a `### Outcome` section in a block).
 
 ## `list_executions`
 
 Parses the post-execute blocks of `decisions.qmd`: any `### …` block that
 carries a `- decision: <id>` line (`### Agent`, `### Run`, `### Chat`,
-`### Job`, …).
+`### Job`, `### Completed`, `### Outcome`, …).
 
 ```ts
 listExecutions(chapterPath): Promise<ExecutionEntry[]>

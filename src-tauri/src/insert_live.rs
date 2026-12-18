@@ -674,6 +674,7 @@ mod tests {
             what: None,
             why: None,
             details: None,
+            outcome: None,
             values: Vec::new(),
             signature: Some("sig".to_string()),
             signed_by: Some("test".to_string()),

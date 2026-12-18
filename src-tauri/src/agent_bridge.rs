@@ -140,6 +140,17 @@ pub fn run(
         &label,
         &spawned,
     )?;
+    if !spawned.cancelled {
+        if let Some(outcome) = extract_outcome(&spawned.parsed.text) {
+            let _ = decision_log::record_outcome(
+                &chapter,
+                &id,
+                &outcome,
+                &agent,
+                parameters.model.as_deref(),
+            );
+        }
+    }
 
     Ok(agent_run_from(
         id,
@@ -209,6 +220,17 @@ pub fn run_live(
         &label,
         &spawned,
     )?;
+    if !spawned.cancelled {
+        if let Some(outcome) = extract_outcome(&spawned.parsed.text) {
+            let _ = decision_log::record_outcome(
+                &chapter,
+                &id,
+                &outcome,
+                &agent,
+                parameters.model.as_deref(),
+            );
+        }
+    }
 
     if spawned.cancelled && !stopped_for_job {
         return Err(AppError::new(
@@ -886,6 +908,67 @@ fn canonical(chapter: &Path) -> AppResult<std::path::PathBuf> {
     })
 }
 
+/// Reads the LLM's `Outcome:` line / `Outcome` section out of its final reply.
+/// If the model omitted the marker, its whole (trimmed) reply is the outcome so
+/// the decision still gets the LLM's result; empty text yields `None`.
+pub(crate) fn extract_outcome(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lines: Vec<&str> = trimmed.lines().collect();
+    let mut found: Option<(usize, usize, usize)> = None; // (line, heading level, offset after marker)
+    for (index, line) in lines.iter().enumerate() {
+        let raw = line.trim();
+        if raw.is_empty() {
+            continue;
+        }
+        let cleaned = raw.trim_start_matches(['#', '*', '-', ' ', '\t']);
+        let lower = cleaned.to_ascii_lowercase();
+        let level = raw.chars().take_while(|c| *c == '#').count();
+        if let Some(rest) = lower.strip_prefix("outcome:") {
+            let cut = cleaned.len() - rest.len();
+            let after = cleaned[cut..].trim();
+            found = Some((index, 0, if after.is_empty() { usize::MAX } else { cut }));
+            break;
+        }
+        if lower == "outcome" || lower == "outcome:" {
+            found = Some((index, level.max(1), usize::MAX));
+            break;
+        }
+    }
+    let outcome = if let Some((index, level, cut)) = found {
+        let mut collected: Vec<String> = Vec::new();
+        let first = lines[index];
+        if cut != usize::MAX {
+            // `Outcome: text` — keep the rest of this line and any following
+            // lines that are not a new markdown heading.
+            let mut first_text = first.trim().to_string();
+            if let Some(colon) = first_text.find(':') {
+                first_text = first_text[colon + 1..].trim().to_string();
+            }
+            if !first_text.is_empty() {
+                collected.push(first_text);
+            }
+        }
+        for line in lines.iter().skip(index + 1) {
+            let trim = line.trim_start();
+            let hashes = trim.chars().take_while(|c| *c == '#').count();
+            if hashes > 0 && hashes <= level.max(1) && trim[hashes..].starts_with(' ') {
+                break;
+            }
+            collected.push((*line).to_string());
+        }
+        collected.join("\n").trim().to_string()
+    } else {
+        trimmed.to_string()
+    };
+    if outcome.is_empty() {
+        return None;
+    }
+    Some(truncate_chars(&outcome, 8_000))
+}
+
 fn outcome_label(spawned: &Spawned) -> String {
     if spawned.cancelled {
         return "cancelled".to_string();
@@ -1341,7 +1424,7 @@ fn brief_text(file: &str, path: &Path) -> Option<String> {
 /// `### Agent`/`### Run` execution records are left out; the raw log remains on
 /// disk for reading.
 pub(crate) fn decision_brief(raw: &str) -> String {
-    let blocks = crate::decision_log::summarise(crate::decision_log::parse_decisions(raw));
+    let blocks = crate::decision_log::summarise_text(raw);
     if blocks.is_empty() {
         if raw.trim().is_empty() {
             return "(no decisions recorded yet)".to_string();
@@ -1356,7 +1439,7 @@ pub(crate) fn decision_brief(raw: &str) -> String {
         "# Current decisions (condensed from decisions.qmd; latest block per id; {} entries)\n",
         blocks.len()
     ));
-    out.push_str("Superseded history and agent/run records are omitted; read decisions.qmd on disk for the raw log.\n\n");
+    out.push_str("Superseded history and agent/run records are omitted; each decision's latest Outcome is included. Read decisions.qmd on disk for the raw log.\n\n");
     for block in &blocks {
         let kind = if block.kind == "surprise" {
             "Surprise"
@@ -1387,6 +1470,14 @@ pub(crate) fn decision_brief(raw: &str) -> String {
             .filter(|v| !v.is_empty())
         {
             out.push_str(&format!("Details: {details}\n"));
+        }
+        if let Some(outcome) = block
+            .outcome
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            out.push_str(&format!("Outcome: {outcome}\n"));
         }
         if !block.values.is_empty() {
             let values: Vec<String> = block
@@ -1464,7 +1555,7 @@ fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
     }
 
     prompt.push_str(
-        "`### decisions.qmd` is the current decision table condensed from the append-only log (latest block per id: status, What, Why, Details, Values, Action); all signed decisions are included in full, while superseded transitions and agent/run records are omitted. The raw log is on disk as `decisions.qmd` if you need the history.\n\n",
+        "`### decisions.qmd` is the current decision table condensed from the append-only log (latest block per id: status, What, Why, Details, Outcome, Values, Action); all signed decisions are included in full, while superseded transitions and agent/run records are omitted. The raw log is on disk as `decisions.qmd` if you need the history.\n\n",
     );
 
     append_plot_inventory(&mut prompt, chapter);
@@ -1478,7 +1569,7 @@ fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
          - The scratchpad is an append-only log. The brief carries it in full when it fits; if the panel says it was capped, read the rest of `scratchpad.qmd` from the chapter in chunks.\n\
          - Never edit `decisions.qmd`, `instruct.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` or `present.qmd`: the scientist owns them and `decisions.qmd` is append-only. The brief's `decisions.qmd` section is the current decision table; read the raw `decisions.qmd` on disk only if you need superseded history or run logs.\n\
          - Do not modify anything outside the chapter directory.\n\
-         - When you are finished, reply with a short summary of what you changed and why.\n",
+         - When you are finished, reply with a short summary of what you changed and why. Begin the final reply with `Outcome: <one paragraph>` stating what was actually achieved (results/numbers, files written, and anything still open or failed); the app records that Outcome on the decision and future briefs carry it as context. If you have anything to record before finishing, write it there.\n",
     );
 
     Ok(prompt)
@@ -2753,6 +2844,7 @@ mod tests {
             what: None,
             why: None,
             details: None,
+            outcome: None,
             values: Vec::new(),
             signature: Some("sig".into()),
             signed_by: Some("test".into()),
@@ -3109,6 +3201,14 @@ mod tests {
         }
         let decisions = "## Decision 2026-12-17T10:00:00Z [PROPOSED]\n- kind: decision\n- id: block-1\n### What\nOLD-PROPOSAL-MARKER\n\n## Decision 2026-12-17T16:00:00Z [SIGNED]\n- kind: decision\n- id: block-1\n- action: Run FWH post processing\n### What\nSIGNED-DECISION-MARKER\n### Why\nCritical context for validation\n### Details\nchunk 0, mesh 3\n\n### Agent 2026-12-17T16:01:00Z [ok]\n- decision: block-1\nRAW-AGENT-MARKER\n";
         std::fs::write(chapter.join("decisions.qmd"), decisions.repeat(40)).unwrap();
+        crate::decision_log::record_outcome(
+            &chapter,
+            "block-1",
+            "BRIEF-OUTCOME-MARKER",
+            "opencode",
+            None,
+        )
+        .unwrap();
         std::fs::write(
             chapter.join("scratchpad.qmd"),
             "SCRATCH-MARKER ".repeat(40_000),
@@ -3122,6 +3222,10 @@ mod tests {
         );
         assert!(prompt.contains("Critical context for validation"));
         assert!(prompt.contains("chunk 0, mesh 3"));
+        assert!(
+            prompt.contains("Outcome: BRIEF-OUTCOME-MARKER"),
+            "the LLM outcome is missing from the decision digest"
+        );
         assert!(
             !prompt.contains("OLD-PROPOSAL-MARKER"),
             "a superseded proposal entered the digest"
@@ -3153,4 +3257,21 @@ mod tests {
         assert!(prompt.contains("#### Progress"));
         assert!(prompt.contains("Never edit `decisions.qmd`, `instruct.qmd`"));
     }
+    #[test]
+    fn extract_outcome_reads_the_llm_marker_or_falls_back_to_the_reply() {
+        assert_eq!(
+            extract_outcome("Some preface\nOutcome: Wrote 3 chunks; 2 plots still open."),
+            Some("Wrote 3 chunks; 2 plots still open.".to_string())
+        );
+        assert_eq!(
+            extract_outcome("## Outcome\nFinished the mesh check.\n\n## Notes\nignored"),
+            Some("Finished the mesh check.".to_string())
+        );
+        assert_eq!(
+            extract_outcome("I updated the case and ran it."),
+            Some("I updated the case and ran it.".to_string())
+        );
+        assert_eq!(extract_outcome("   "), None);
+    }
+
 }

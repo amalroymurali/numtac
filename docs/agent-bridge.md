@@ -19,7 +19,7 @@ One brief, built by `agent_bridge::build_prompt`, containing:
    `draft.qmd`, `publish.qmd`, `present.qmd`, and a **condensed
    `decisions.qmd`**: the current decision table (latest block per id) with
    every current decision, all **signed decisions included in full** (status,
-   What, Why, Details, Values, Action). Only superseded transitions and
+   What, Why, Details, Outcome, Values, Action). Only superseded transitions and
    `### Agent`/`### Run` execution records are left out; the raw append-only
    log stays on disk. `dashboard.html` is HTML and is left out of the prose
    brief;
@@ -59,7 +59,13 @@ line) into:
 - `toolCalls`: `{tool, status, input, output}` for every tool event;
 - `output`: the final assistant text;
 - `cost`: the summed `step_finish` cost when the provider reports one;
-- `exitCode`, `timedOut`, `durationMs`, `truncated`.
+- `exitCode`, `timedOut`, `durationMs`, `truncated`;
+- **outcome** — the LLM's `Outcome:` line/section from its final reply (or
+  the whole reply when no marker is present), recorded on the decision as
+  `### Outcome <time> [ok]` and exposed as the decision's `outcome` attribute.
+  The build prompt asks the agent to begin its final reply with
+  `Outcome: <one paragraph>` stating what was actually achieved; the outcome
+  also enters the condensed decision table in later briefs.
 
 The dialog shows all of it. The same data is appended to `decisions.qmd` as:
 

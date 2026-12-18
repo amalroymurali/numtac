@@ -250,7 +250,9 @@ append-only `decisions.qmd`:
   items stay queued. A decision that sets `parameters.timeout_seconds` still
   gets that explicit deadline.
 - **Exec** on each row shows the post-execute entries (`agent`, `run`, `chat`,
-  `job`, `completed`). Click it to expand the update, its tool calls and its
+  `job`, `completed`, `outcome`). The decision viewer also shows the LLM-filled
+  **Outcome** attribute; it is recorded from the agent's `Outcome:` reply line
+  when the run finishes (and carried into future build-brief decision digests). Click it to expand the update, its tool calls and its
   output.
 - **Complete** on a signed decision records that its work is done **without
   changing its status**: a `### Completed … [ok]` block is appended, the row
