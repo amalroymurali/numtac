@@ -6,6 +6,10 @@
 
   let html = $state('')
   let failure = $state<string | null>(null)
+  let bodyEl = $state<HTMLElement>()
+  let activeWrap: HTMLElement | null = null
+  let isFullscreen = $state(false)
+  let maximized = $state(false)
 
   // Debounced: the preview is a pure function of the buffer.
   $effect(() => {
@@ -30,13 +34,99 @@
     }, 120)
     return () => clearTimeout(timer)
   })
+
+  function setButtonState(button: HTMLButtonElement, full: boolean): void {
+    button.title = full ? 'Exit full screen (Esc)' : 'Full screen plot'
+    button.setAttribute('aria-label', full ? 'Exit full screen plot' : 'Full screen plot')
+    button.textContent = full ? '✕' : '⛶'
+  }
+
+  function resetWrap(wrap: HTMLElement): void {
+    wrap.classList.remove('maximized')
+    const button = wrap.querySelector<HTMLButtonElement>('.plot-fullscreen')
+    if (button) setButtonState(button, false)
+  }
+
+  async function exitPlotFullscreen(): Promise<void> {
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {})
+    }
+    if (activeWrap) resetWrap(activeWrap)
+    activeWrap = null
+    maximized = false
+    isFullscreen = false
+  }
+
+  async function togglePlotFullscreen(wrap: HTMLElement): Promise<void> {
+    const button = wrap.querySelector<HTMLButtonElement>('.plot-fullscreen')
+    if (activeWrap === wrap && (maximized || isFullscreen)) {
+      await exitPlotFullscreen()
+      return
+    }
+    if (activeWrap && activeWrap !== wrap) await exitPlotFullscreen()
+    activeWrap = wrap
+    try {
+      await wrap.requestFullscreen()
+      isFullscreen = document.fullscreenElement === wrap
+      if (button) setButtonState(button, true)
+    } catch {
+      // Some webviews refuse element fullscreen; fill the window instead.
+      maximized = true
+      wrap.classList.add('maximized')
+      if (button) setButtonState(button, true)
+    }
+  }
+
+  $effect(() => {
+    const sync = () => {
+      isFullscreen = Boolean(activeWrap && document.fullscreenElement === activeWrap)
+      if (!document.fullscreenElement && activeWrap && !maximized) {
+        resetWrap(activeWrap)
+        activeWrap = null
+      }
+    }
+    document.addEventListener('fullscreenchange', sync)
+    return () => document.removeEventListener('fullscreenchange', sync)
+  })
+
+  // Wrap every rendered HTML plot with a full-screen button.
+  $effect(() => {
+    void html
+    const root = bodyEl
+    if (!root) return
+    for (const frame of root.querySelectorAll<HTMLIFrameElement>('iframe.plot-embed')) {
+      if (frame.dataset.numtacWrapped === '1') continue
+      frame.dataset.numtacWrapped = '1'
+      const wrap = document.createElement('div')
+      wrap.className = 'plot-frame'
+      frame.replaceWith(wrap)
+      wrap.appendChild(frame)
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'plot-fullscreen'
+      button.textContent = '⛶'
+      setButtonState(button, false)
+      button.addEventListener('click', (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        void togglePlotFullscreen(wrap)
+      })
+      wrap.appendChild(button)
+    }
+  })
 </script>
+
+<svelte:window
+  onkeydown={(event) => {
+    if (event.key === 'Escape' && maximized) void exitPlotFullscreen()
+  }}
+/>
 
 <div class="preview-scroll">
   {#if failure}
     <p class="failure">Preview failed: {failure}</p>
   {/if}
-  <article class="qmd-body">{@html html}</article>
+  <article class="qmd-body" bind:this={bodyEl}>{@html html}</article>
 </div>
 
 <style>
@@ -170,14 +260,67 @@
     font-weight: 600;
   }
 
-  .qmd-body :global(.plot-embed) {
-    display: block;
+  .qmd-body :global(.plot-frame) {
+    position: relative;
     width: 100%;
     height: 380px;
     margin: 1em 0;
     border: 1px solid var(--border);
     border-radius: 8px;
     background: #fff;
+    overflow: hidden;
+  }
+
+  .qmd-body :global(.plot-frame:fullscreen),
+  .qmd-body :global(.plot-frame.maximized) {
+    width: 100vw;
+    height: 100vh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: #fff;
+  }
+
+  .qmd-body :global(.plot-frame.maximized) {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+  }
+
+  .qmd-body :global(.plot-embed) {
+    display: block;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: #fff;
+  }
+
+  .qmd-body :global(.plot-fullscreen) {
+    position: absolute;
+    top: 0.45rem;
+    right: 0.45rem;
+    z-index: 2;
+    width: 1.9rem;
+    height: 1.9rem;
+    display: grid;
+    place-items: center;
+    font-size: 0.95rem;
+    line-height: 1;
+    color: var(--text);
+    background: color-mix(in srgb, var(--panel) 88%, transparent);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 18%);
+    cursor: pointer;
+    opacity: 0.35;
+  }
+
+  .qmd-body :global(.plot-frame:hover .plot-fullscreen),
+  .qmd-body :global(.plot-fullscreen:hover),
+  .qmd-body :global(.plot-fullscreen:focus-visible) {
+    opacity: 1;
   }
 
   .qmd-body :global(img) {

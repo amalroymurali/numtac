@@ -93,42 +93,12 @@ const raw = [
 await send('Input.insertText', { text: raw })
 await sleep(400)
 
-const buttonFound = await evaluate(`(() => {
-  const button = document.querySelector(
-    'button[aria-label="Align Markdown tables"]',
+const aligned = (lines) => {
+  const positions = lines.map((line) =>
+    Array.from(line).flatMap((char, index) => (char === '|' ? [index] : [])).join(','),
   )
-  if (!button) return false
-  button.click()
-  return true
-})()`)
-assert.equal(buttonFound, true, 'the Align Markdown tables button is missing')
-
-await waitFor(
-  `document.querySelector('.docbar .dirty') !== null`,
-  3_000,
-  'the buffer to become unsaved',
-)
-
-const allLines = JSON.parse(
-  await evaluate(
-    `JSON.stringify([...document.querySelectorAll('.cm-line')].map((line) => line.textContent))`,
-  ),
-)
-const lines = allLines.filter(
-  (text) => text.includes('|') && !text.includes('editor'),
-)
-const tableLines = lines.filter((line) =>
-  ['| Name', '| ---', '| alpha', '| b '].some((prefix) => line.startsWith(prefix)),
-)
-assert.equal(tableLines.length, 4, `expected four raw table lines, got ${JSON.stringify(lines)}`)
-const pipePositions = tableLines.map((line) =>
-  Array.from(line).flatMap((char, index) => (char === '|' ? [index] : [])).join(','),
-)
-assert.equal(
-  new Set(pipePositions).size,
-  1,
-  `pipes are not aligned: ${JSON.stringify(tableLines)}`,
-)
+  return new Set(positions).size === 1
+}
 
 const readTableLines = async () => {
   const all = JSON.parse(
@@ -161,12 +131,60 @@ const insertTableText = async (text) => {
   await sleep(300)
 }
 
-const aligned = (lines) => {
-  const positions = lines.map((line) =>
-    Array.from(line).flatMap((char, index) => (char === '|' ? [index] : [])).join(','),
+// Clicking inside a raw table in edit mode aligns it automatically.
+const tablePoint = await evaluate(`(() => {
+  const line = [...document.querySelectorAll('.cm-line')]
+    .find((candidate) => candidate.textContent.startsWith('| alpha'))
+  if (!line) return null
+  const rect = line.getBoundingClientRect()
+  return { x: rect.left + 40, y: rect.top + rect.height / 2 }
+})()`)
+assert.ok(tablePoint, 'the inserted table line is missing')
+await send('Input.dispatchMouseEvent', {
+  type: 'mousePressed',
+  x: tablePoint.x,
+  y: tablePoint.y,
+  button: 'left',
+  clickCount: 1,
+})
+await send('Input.dispatchMouseEvent', {
+  type: 'mouseReleased',
+  x: tablePoint.x,
+  y: tablePoint.y,
+  button: 'left',
+  clickCount: 1,
+})
+await sleep(400)
+await waitFor(
+  `document.querySelector('.docbar .dirty') !== null`,
+  3_000,
+  'the auto-aligned table to become unsaved',
+)
+const autoLines = await readTableLines()
+assert.equal(autoLines.length, 4, `auto table lines: ${JSON.stringify(autoLines)}`)
+assert.equal(aligned(autoLines), true, `click did not align: ${JSON.stringify(autoLines)}`)
+
+// Now put the raw table back and test the button.
+await insertTableText(raw)
+const buttonFound = await evaluate(`(() => {
+  const button = document.querySelector(
+    'button[aria-label="Align Markdown tables"]',
   )
-  return new Set(positions).size === 1
-}
+  if (!button) return false
+  button.click()
+  return true
+})()`)
+assert.equal(buttonFound, true, 'the Align Markdown tables button is missing')
+
+await waitFor(
+  `document.querySelector('.docbar .dirty') !== null`,
+  3_000,
+  'the buffer to become unsaved',
+)
+
+const tableLines = await readTableLines()
+assert.equal(tableLines.length, 4, `expected four raw table lines, got ${JSON.stringify(tableLines)}`)
+assert.equal(aligned(tableLines), true, `button did not align: ${JSON.stringify(tableLines)}`)
 
 const secondTable = [
   '| X | Y |',

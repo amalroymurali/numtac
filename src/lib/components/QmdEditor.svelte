@@ -20,6 +20,7 @@
     livePreviewTheme,
   } from '../editor/livePreview'
   import { quartoDecorations, studioTheme } from '../editor/quarto'
+  import { formatTableAt } from '../editor/tableFormat'
   import { ui } from '../ui.svelte'
 
   let {
@@ -62,6 +63,57 @@
   $effect(() => {
     editorBridge.setHandler(onChange)
   })
+
+  /** Keeps the caret on the same line/cell while a table gains padding. */
+  function mapTableCursor(oldText: string, newText: string, offset: number): number {
+    const before = oldText.slice(0, offset)
+    const lineIndex = before.split('\n').length - 1
+    const oldLineStart = before.lastIndexOf('\n') + 1
+    const oldCol = offset - oldLineStart
+    const oldLine = oldText.split('\n')[lineIndex] ?? ''
+    const newLine = newText.split('\n')[lineIndex] ?? ''
+    let cellIndex = 0
+    let segStartOld = 0
+    for (let index = 0; index < oldCol && index < oldLine.length; index += 1) {
+      if (oldLine[index] === '|') {
+        cellIndex += 1
+        segStartOld = index + 1
+      }
+    }
+    let segStartNew = 0
+    for (let count = 0; count < cellIndex; count += 1) {
+      const next = newLine.indexOf('|', segStartNew)
+      segStartNew = next < 0 ? newLine.length : next + 1
+    }
+    const oldSegEnd = oldLine.indexOf('|', oldCol)
+    const newSegEnd = newLine.indexOf('|', segStartNew)
+    const oldSeg = oldLine.slice(segStartOld, oldSegEnd < 0 ? oldLine.length : oldSegEnd)
+    const newSeg = newLine.slice(segStartNew, newSegEnd < 0 ? newLine.length : newSegEnd)
+    const oldLead = oldSeg.length - oldSeg.trimStart().length
+    const newLead = newSeg.length - newSeg.trimStart().length
+    const offsetInSeg = Math.max(0, oldCol - segStartOld)
+    const mappedInSeg =
+      offsetInSeg <= oldLead
+        ? Math.min(offsetInSeg, newLead)
+        : Math.min(newSeg.length, newLead + (offsetInSeg - oldLead))
+    const newCol = Math.min(newLine.length, segStartNew + mappedInSeg)
+    const prior = newText.split('\n').slice(0, lineIndex)
+    return prior.reduce((sum, line) => sum + line.length + 1, 0) + newCol
+  }
+
+  function alignTableAtCursor(view: EditorView): void {
+    const range = view.state.selection.main
+    if (!range.empty) return
+    const doc = view.state.doc.toString()
+    const edit = formatTableAt(doc, range.head)
+    if (!edit) return
+    const oldBlock = doc.slice(edit.from, edit.to)
+    const cursor = edit.from + mapTableCursor(oldBlock, edit.insert, range.head - edit.from)
+    view.dispatch({
+      changes: { from: edit.from, to: edit.to, insert: edit.insert },
+      selection: { anchor: cursor },
+    })
+  }
 
   function extensions() {
     return [
@@ -132,6 +184,12 @@
         if (update.docChanged) editorBridge.notify(update.state.doc.toString())
         if (update.docChanged || update.selectionSet) {
           onSelection?.(update.state.selection.main.head)
+        }
+        if (update.selectionSet && !update.docChanged) {
+          const target = update.view
+          queueMicrotask(() => {
+            if (view === target && target.dom.isConnected) alignTableAtCursor(target)
+          })
         }
       }),
     ]

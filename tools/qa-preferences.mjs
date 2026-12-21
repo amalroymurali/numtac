@@ -181,6 +181,21 @@ assert.equal(
   true,
   'the bundled paper grain asset is missing',
 )
+assert.equal(
+  await evaluate(`document.documentElement.style.getPropertyValue('--cm-text')`),
+  '#3b3226',
+  'Paper with the Dark palette did not switch to dark ink text',
+)
+await evaluate(`(() => {
+  const input = ${row('Text colour')}.querySelector('input[type="color"]')
+  input.value = '#112233'
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+})()`)
+await waitFor(
+  `document.documentElement.style.getPropertyValue('--cm-text') === '#112233'`,
+  3_000,
+  'the custom text colour',
+)
 
 // Close, reload, and check that the preferences survived.
 await evaluate(closePreferences)
@@ -232,6 +247,16 @@ assert.ok(
     .includes('paper-grain.png'),
   'the paper grain image was not restored after reload',
 )
+assert.equal(
+  await evaluate(`${row('Text colour')}.querySelector('input[type="color"]').value`),
+  '#112233',
+  'the text colour was not persisted',
+)
+assert.equal(
+  await evaluate(`document.documentElement.style.getPropertyValue('--cm-text')`),
+  '#112233',
+  'the custom text colour was not restored after reload',
+)
 
 // Reset editor returns the background to the palette surface.
 await evaluate(`[...document.querySelectorAll('.panel[role="dialog"] button')]
@@ -245,6 +270,11 @@ assert.equal(
   await evaluate(`${row('Background')}.querySelector('select').value`),
   'palette',
   'Reset editor did not return the background to Palette',
+)
+assert.notEqual(
+  await evaluate(`document.documentElement.style.getPropertyValue('--cm-text')`),
+  '#112233',
+  'Reset editor did not clear the custom text colour',
 )
 
 const shot = await send('Page.captureScreenshot', { format: 'png' })

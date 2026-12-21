@@ -111,6 +111,69 @@ function formatBlock(rows: string[]): string[] {
   })
 }
 
+export interface TableEdit {
+  from: number
+  to: number
+  insert: string
+}
+
+/** Formats only the table block that contains `offset`, if it needs changes. */
+export function formatTableAt(markdown: string, offset: number): TableEdit | null {
+  const lines = markdown.split('\n')
+  const starts: number[] = []
+  let cursor = 0
+  for (const line of lines) {
+    starts.push(cursor)
+    cursor += line.length + 1
+  }
+  let index = 0
+  let inFrontmatter = lines[0]?.trim() === '---'
+  let fence: string | null = null
+
+  if (inFrontmatter) index = 1
+
+  while (index < lines.length) {
+    const line = lines[index]
+    if (inFrontmatter) {
+      if (line.trim() === '---') inFrontmatter = false
+      index += 1
+      continue
+    }
+    const fenceMatch = line.match(/^\s*(```|~~~)/)
+    if (fenceMatch) {
+      if (fence === null) fence = fenceMatch[1]
+      else if (fence === fenceMatch[1]) fence = null
+      index += 1
+      continue
+    }
+    if (fence !== null) {
+      index += 1
+      continue
+    }
+    const next = lines[index + 1]
+    const looksLikeTable =
+      line.includes('|') && next !== undefined && next.includes('|') && TABLE_SEPARATOR.test(next)
+    if (!looksLikeTable) {
+      index += 1
+      continue
+    }
+    let end = index + 2
+    while (end < lines.length && lines[end].trim() !== '' && lines[end].includes('|')) {
+      end += 1
+    }
+    const from = starts[index]
+    const to = starts[end - 1] + lines[end - 1].length
+    if (offset >= from && offset <= to) {
+      const original = lines.slice(index, end)
+      const formatted = formatBlock(original)
+      if (formatted.join('\n') === original.join('\n')) return null
+      return { from, to, insert: formatted.join('\n') }
+    }
+    index = end
+  }
+  return null
+}
+
 export function formatTables(markdown: string): string {
   const lines = markdown.split('\n')
   const output: string[] = []

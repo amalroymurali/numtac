@@ -39,6 +39,65 @@ let figureHandler: ((from: number) => void) | null = null
 let tableHandler: ((from: number) => void) | null = null
 let plotResolver: ((relative: string) => string | null) | null = null
 
+let fullPlotRoot: HTMLElement | null = null
+let fullPlotButton: HTMLButtonElement | null = null
+let fullPlotMaximized = false
+
+function setPlotButton(button: HTMLButtonElement, full: boolean): void {
+  button.title = full ? 'Exit full screen (Esc)' : 'Full screen plot'
+  button.setAttribute('aria-label', full ? 'Exit full screen plot' : 'Full screen plot')
+  button.textContent = full ? '✕' : '⛶'
+}
+
+function restorePlotFullscreen(): void {
+  if (fullPlotRoot) fullPlotRoot.classList.remove('cm-lp-plot-maximized')
+  if (fullPlotButton) setPlotButton(fullPlotButton, false)
+  fullPlotRoot = null
+  fullPlotButton = null
+  fullPlotMaximized = false
+}
+
+async function exitPlotFullscreen(): Promise<void> {
+  if (document.fullscreenElement) {
+    await document.exitFullscreen().catch(() => {})
+  }
+  restorePlotFullscreen()
+}
+
+async function togglePlotFullscreen(root: HTMLElement, button: HTMLButtonElement): Promise<void> {
+  if (fullPlotRoot === root && (fullPlotMaximized || document.fullscreenElement === root)) {
+    await exitPlotFullscreen()
+    return
+  }
+  if (fullPlotRoot) await exitPlotFullscreen()
+  fullPlotRoot = root
+  fullPlotButton = button
+  try {
+    await root.requestFullscreen()
+    if (document.fullscreenElement !== root) throw new Error('fullscreen refused')
+    setPlotButton(button, true)
+  } catch {
+    // Some webviews refuse element fullscreen; fill the window instead.
+    fullPlotMaximized = true
+    root.classList.add('cm-lp-plot-maximized')
+    setPlotButton(button, true)
+  }
+}
+
+if (typeof window !== 'undefined') {
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && fullPlotRoot && !fullPlotMaximized) {
+      restorePlotFullscreen()
+    }
+  })
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && fullPlotMaximized && fullPlotRoot) {
+      event.preventDefault()
+      void exitPlotFullscreen()
+    }
+  })
+}
+
 /** The editor registers one handler; every math widget calls it on click. */
 export function setMathHandler(handler: ((target: MathTarget) => void) | null): void {
   mathHandler = handler
@@ -190,6 +249,16 @@ class FigureWidget extends WidgetType {
       frame.setAttribute('sandbox', 'allow-scripts allow-same-origin')
       frame.setAttribute('title', this.caption || this.source)
       root.append(frame)
+      const fullscreen = document.createElement('button')
+      fullscreen.type = 'button'
+      fullscreen.className = 'cm-lp-plot-fullscreen'
+      setPlotButton(fullscreen, false)
+      fullscreen.addEventListener('mousedown', (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        void togglePlotFullscreen(root, fullscreen)
+      })
+      root.append(fullscreen)
     } else {
       const image = document.createElement('img')
       image.className = 'cm-lp-image'
@@ -230,6 +299,13 @@ class FigureWidget extends WidgetType {
 
   ignoreEvent(): boolean {
     return true
+  }
+
+  destroy(dom: HTMLElement): void {
+    if (fullPlotRoot === dom) {
+      if (document.fullscreenElement === dom) void document.exitFullscreen().catch(() => {})
+      restorePlotFullscreen()
+    }
   }
 }
 
@@ -849,6 +925,48 @@ export const livePreviewTheme = EditorView.theme({
   },
   '.cm-lp-figure:hover .cm-lp-figure-edit': {
     opacity: '1',
+  },
+  '.cm-lp-plot-fullscreen': {
+    position: 'absolute',
+    top: '6px',
+    right: '34px',
+    width: '1.6rem',
+    height: '1.6rem',
+    padding: '0',
+    font: 'inherit',
+    fontSize: '0.8rem',
+    color: 'var(--text)',
+    background: 'var(--panel)',
+    border: '1px solid var(--border-strong)',
+    borderRadius: '5px',
+    cursor: 'pointer',
+    opacity: '0.55',
+    transition: 'opacity 120ms ease',
+  },
+  '.cm-lp-figure:hover .cm-lp-plot-fullscreen, .cm-lp-plot-fullscreen:hover': {
+    opacity: '1',
+  },
+  '.cm-lp-figure:fullscreen, .cm-lp-figure.cm-lp-plot-maximized': {
+    display: 'flex',
+    flexDirection: 'column',
+    width: '100vw',
+    height: '100vh',
+    margin: '0',
+    padding: '0',
+    borderRadius: '0',
+    background: '#fff',
+    cursor: 'default',
+  },
+  '.cm-lp-figure.cm-lp-plot-maximized': {
+    position: 'fixed',
+    inset: '0',
+    zIndex: '1000',
+  },
+  '.cm-lp-figure:fullscreen .cm-lp-plot, .cm-lp-figure.cm-lp-plot-maximized .cm-lp-plot': {
+    flex: '1',
+    height: 'auto',
+    border: 'none',
+    borderRadius: '0',
   },
   '.cm-lp-figure figcaption': {
     fontSize: '0.78em',

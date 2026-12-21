@@ -21,7 +21,9 @@ collapsed state is remembered across restarts, like the pane width.
 **Settings…** item (**⌘,**). Both show the same dialog: document text size,
 editor font and colours, and the panel layout. Under **Editor → Background**
 the source editor surface can follow the selected palette or use the CERFACS
-notebook **Paper** texture (`#f9f4e2` with the 80 px grain tile); **Reset
+notebook **Paper** texture (`#f9f4e2` with the 80 px grain tile). **Text
+colour** overrides the palette text (on Paper, dark/nord/studio palettes
+automatically switch to dark paper ink so the text stays readable); **Reset
 editor** returns it to Palette.
 
 ## Keyboard shortcuts
@@ -77,6 +79,9 @@ Instructions, Results and the ScratchPad share `ProseStage`.
 - Results adds a provenance report on the right: every figure, its plot file,
   the data dump named in the caption, and the problems found. The divider is
   the same editor/preview split used by Draft and Publish.
+- HTML plots rendered in the live editor (Results, and markdown previews in
+  Draft/Publish) carry a **⛶ Full screen plot** button at the top-right; it
+  fills the screen for inspection and returns with the same button or Esc.
 
 ## ScratchPad
 

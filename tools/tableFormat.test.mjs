@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { formatTables } from '../src/lib/editor/tableFormat.ts'
+import { formatTableAt, formatTables } from '../src/lib/editor/tableFormat.ts'
 
 test('pads a simple pipe table so every pipe lines up and is idempotent', () => {
   const input = [
@@ -87,6 +87,29 @@ test('keeps leading indentation on an indented table', () => {
     '  | x   | y   |',
   ].join('\n')
   assert.equal(formatTables(input), expected)
+})
+
+test('formatTableAt returns the edit for the table under the cursor only', () => {
+  const doc = [
+    'intro | text',
+    '',
+    '| Name | Value |',
+    '| --- | --- |',
+    '| alpha | 1 |',
+    '| b | 22 |',
+    '',
+    'outro',
+  ].join('\n')
+  const edit = formatTableAt(doc, doc.indexOf('alpha'))
+  assert.ok(edit, 'expected an edit for the table under the cursor')
+  assert.equal(edit.from, doc.indexOf('| Name | Value |'))
+  assert.equal(
+    edit.insert,
+    ['| Name  | Value |', '| ----- | ----- |', '| alpha | 1     |', '| b     | 22    |'].join('\n'),
+  )
+  assert.equal(formatTableAt(doc, 2), null, 'cursor outside a table must not edit')
+  const aligned = formatTables(doc)
+  assert.equal(formatTableAt(aligned, aligned.indexOf('alpha')), null, 'aligned table needs no edit')
 })
 
 test('keeps the blockquote prefix on a quoted table', () => {

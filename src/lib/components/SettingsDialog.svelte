@@ -200,6 +200,26 @@
               : EDITOR_PALETTES.find((p) => p.id === ui.editorPalette)?.bg}"></span>
           </label>
 
+          <div class="row">
+            <span class="label">Text colour</span>
+            <div class="colour">
+              <input
+                type="color"
+                aria-label="Text colour"
+                value={ui.editorTextColor || (ui.editorBackground === 'paper' ? '#3b3226' : '#1d1d1f')}
+                oninput={(event) => ui.setEditorTextColor(text(event))}
+              />
+              {#if ui.editorTextColor}
+                <button type="button" class="link" onclick={() => ui.setEditorTextColor('')}>
+                  Follow palette
+                </button>
+              {:else}
+                <span class="hint">from the palette or paper ink</span>
+              {/if}
+            </div>
+            <span class="value"></span>
+          </div>
+
           <label class="row">
             <span class="label">Background</span>
             <select

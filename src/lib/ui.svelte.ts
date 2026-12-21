@@ -18,6 +18,7 @@ const PREVIEW_FULL_KEY = 'numtac.previewFull'
 const EDITOR_FONT_KEY = 'numtac.editorFont'
 const EDITOR_LINE_HEIGHT_KEY = 'numtac.editorLineHeight'
 const CURSOR_STYLE_KEY = 'numtac.cursorStyle'
+const TEXT_COLOR_KEY = 'numtac.editorTextColor'
 const CURSOR_COLOR_KEY = 'numtac.cursorColor'
 const CURSOR_BLINK_KEY = 'numtac.cursorBlink'
 const SELECTION_COLOR_KEY = 'numtac.selectionColor'
@@ -74,6 +75,7 @@ export const EDITOR_FONT_DEFAULT = 'system'
 export const CURSOR_DEFAULT: CursorStyle = 'line'
 export const PALETTE_DEFAULT: EditorPaletteId = 'studio'
 export const PAPER_BG = '#f9f4e2'
+export const PAPER_INK = '#3b3226'
 export const PAPER_BG_IMAGE = 'url("/paper-grain.png")'
 
 export type CursorStyle = 'line' | 'block' | 'underline'
@@ -343,6 +345,8 @@ class UiStore {
   /** Source-editor line height, unitless. */
   editorLineHeight = $state(LINE_HEIGHT_DEFAULT)
   cursorStyle = $state<CursorStyle>(CURSOR_DEFAULT)
+  /** `''` follows the palette (and the paper ink on Paper). */
+  editorTextColor = $state('')
   /** `''` follows the palette. */
   cursorColor = $state('')
   cursorBlink = $state(true)
@@ -394,6 +398,7 @@ class UiStore {
       CURSOR_DEFAULT,
       CURSOR_STYLES.map((style) => style.id),
     )
+    this.editorTextColor = readColor(TEXT_COLOR_KEY)
     this.cursorColor = readColor(CURSOR_COLOR_KEY)
     this.cursorBlink = readFlag(CURSOR_BLINK_KEY, true)
     this.selectionColor = readColor(SELECTION_COLOR_KEY)
@@ -556,6 +561,12 @@ class UiStore {
     this.applyEditor()
   }
 
+  setEditorTextColor(value: string): void {
+    this.editorTextColor = /^#[0-9a-f]{6}$/i.test(value) ? value : ''
+    writeString(TEXT_COLOR_KEY, this.editorTextColor)
+    this.applyEditor()
+  }
+
   setCursorColor(value: string): void {
     this.cursorColor = /^#[0-9a-f]{6}$/i.test(value) ? value : ''
     writeString(CURSOR_COLOR_KEY, this.cursorColor)
@@ -610,6 +621,7 @@ class UiStore {
     this.setEditorFont(EDITOR_FONT_DEFAULT)
     this.setEditorLineHeight(LINE_HEIGHT_DEFAULT)
     this.setCursorStyle(CURSOR_DEFAULT)
+    this.setEditorTextColor('')
     this.setCursorColor('')
     this.setCursorBlink(true)
     this.setSelectionColor('')
@@ -671,24 +683,31 @@ class UiStore {
       EDITOR_PALETTES.find((entry) => entry.id === this.editorPalette) ??
       EDITOR_PALETTES[0]
     const paper = this.editorBackground === 'paper'
+    const inkOnPaper =
+      paper &&
+      (palette.id === 'dark' || palette.id === 'nord' || palette.id === 'studio')
+    const sepia =
+      EDITOR_PALETTES.find((entry) => entry.id === 'sepia') ?? EDITOR_PALETTES[0]
+    const source = inkOnPaper ? sepia : palette
+    const text = this.editorTextColor || (inkOnPaper ? PAPER_INK : palette.text)
     root.style.setProperty('--cm-bg', paper ? PAPER_BG : palette.bg)
     root.style.setProperty('--cm-bg-image', paper ? PAPER_BG_IMAGE : 'none')
-    root.style.setProperty('--cm-text', palette.text)
-    root.style.setProperty('--cm-muted', palette.muted)
-    root.style.setProperty('--cm-accent', palette.accent)
-    root.style.setProperty('--cm-accent-2', palette.accent2)
-    root.style.setProperty('--cm-warn', palette.warn)
+    root.style.setProperty('--cm-text', text)
+    root.style.setProperty('--cm-muted', source.muted)
+    root.style.setProperty('--cm-accent', source.accent)
+    root.style.setProperty('--cm-accent-2', source.accent2)
+    root.style.setProperty('--cm-warn', source.warn)
     root.style.setProperty(
       '--cm-selection',
-      this.selectionColor || palette.selection,
+      this.selectionColor || source.selection,
     )
-    root.style.setProperty('--cm-cursor', this.cursorColor || palette.cursor)
+    root.style.setProperty('--cm-cursor', this.cursorColor || (inkOnPaper ? text : palette.cursor))
     root.style.setProperty(
       '--cm-active-line',
-      this.activeLine ? palette.activeLine : 'transparent',
+      this.activeLine ? source.activeLine : 'transparent',
     )
-    root.style.setProperty('--cm-code-bg', palette.codeBg)
-    root.style.setProperty('--cm-border', palette.border)
+    root.style.setProperty('--cm-code-bg', source.codeBg)
+    root.style.setProperty('--cm-border', source.border)
     root.style.setProperty('--cm-font', editorFontStack(this.editorFont))
     root.style.setProperty('--cm-line-height', String(this.editorLineHeight))
   }
