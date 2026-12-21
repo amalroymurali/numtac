@@ -23,3 +23,4 @@ $$
 
 - `results.qmd` — one figure per `Re_tau`, each naming its data dump.
 - `draft.qmd` — the chapter text.
+$rrewre$ $\theta$

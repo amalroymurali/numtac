@@ -139,6 +139,31 @@ Say the word if you want a follow-up brief to address either.
 - signed-by: roymurali
 - signed-at: 2026-12-04T10:17:26Z
 
+## Decision 2026-12-04T11:05:06Z [SIGNED]
+- id: e7166ec8-44e2-444a-8fbe-d1e7ce3bf737
+- action: Insert into instruct: hello how are you
+- parameters: {"agent":"opencode","mode":"insert","model":null,"stage":"instruct","task":"hello how are you","timeout_seconds":300}
+- signature: 009b367a30936b0a91e1e49548c52dd1b8d3183fb00e17a368668390ece0772d
+- signed-by: roymurali
+- signed-at: 2026-12-04T11:05:06Z
+
+### Agent 2026-12-04T11:05:11Z [insert ok]
+- decision: e7166ec8-44e2-444a-8fbe-d1e7ce3bf737
+- agent: opencode
+- model: default
+- stage: instruct.qmd
+- instruction: hello how are you
+- exit-code: 0
+- duration-ms: 5914
+- chars: 137
+- cost: 0.0000
+
+#### Inserted at the cursor
+
+~~~markdown
+Hello — doing well, thanks. Nothing in this chapter has been changed; the problem, specification and deliverables above stand as written.
+~~~
+
 ## Surprise 2026-12-04T09:30:00Z [SIGNED]
 - kind: surprise
 - id: 9c4e2a11

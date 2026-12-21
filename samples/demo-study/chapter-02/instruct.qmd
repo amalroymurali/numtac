@@ -18,4 +18,71 @@ production run is attempted.
 - Convergence table and a log-log error plot in `results.qmd`.
 - The exact commands used, appended to `workbench.qmd` by the backend.
 
-Hello
+Hellofsdfsd 
+
+adasiuduyaustd[[a]a\
+
+asdasd
+asdjsan
+lkfjsa]
+
+One open item in this specification is the term *shakepsread*, which appears in the study notes but is not yet defined anywhere in this chapter. Before it can enter the convergence argument it needs a one-line definition, a statement of exactly what it reads and from which files, and a pointer to where its output is stored, so that a reader can reproduce the step without guessing. Until that definition is written it is carried here as a named dependency of the baseline solver rather than as a measured quantity, and nothing derived from it is reported in the convergence table or the log-log error plot in `results.qmd`.
+
+William Shakespeare (1564–1616) is the English playwright and poet whose tragedies, comedies, histories and sonnets did more than any other body of work to fix the vocabulary and dramatic grammar that later English prose, technical writing included, still draws on. His plays were written for performance — at the Globe, at court, and on tour — and their survival owes as much to the First Folio of 1623 as to the stage itself, which is why the text we read today is a printed artefact as much as a theatrical one. For this chapter the relevance is narrow: the term recorded in the study notes as *shakepsread* is a mis-transcription, and the intended reference is to Shakespeare rather than to any measured quantity or file. The name is carried here only to close the open item, so that no reader mistakes it for a solver input; nothing derived from it enters the convergence table or the log-log error plot in `results.qmd`.
+
+
+## Governing equations
+
+The baseline solver advances the incompressible Navier–Stokes equations for a Newtonian fluid of constant density ρ and kinematic viscosity ν. With velocity **u** and pressure p, the system is the divergence-free constraint together with the momentum balance:
+
+```latex
+\nabla\cdot\mathbf{u} = 0
+```
+
+```latex
+\frac{\partial \mathbf{u}}{\partial t}
++ \left(\mathbf{u}\cdot\nabla\right)\mathbf{u}
+= -\frac{1}{\rho}\nabla p
++ \nu\,\nabla^{2}\mathbf{u}
++ \mathbf{f}
+```
+
+where **f** collects body forces and is taken as zero in every run reported in this chapter. The convective term is the only nonlinearity in the set, and it is the term the refinement study actually probes: the mesh sequence varies the truncation error of (u·∇)u, while the time-step sequence varies the error of the unsteady term. The nominal order named in the acceptance criterion is the order of the scheme applied to those two operators, and the single dimensionless group of the system is the Reynolds number Re = UL/ν, formed from a characteristic length L and velocity U of the case. Well-posedness additionally requires an initial velocity field and a boundary condition on every boundary of the domain; both are fixed once per case and are not varied across the three meshes.
+
+### Full compressible system
+
+The full Navier–Stokes equations retain the density and the energy balance, and are written in conservation variables: density ρ, momentum ρ**u**, and total energy per unit mass E = e + |**u**|²/2, with e the internal energy.
+
+```latex
+\frac{\partial \rho}{\partial t} + \nabla\cdot(\rho\mathbf{u}) = 0
+```
+
+```latex
+\frac{\partial(\rho\mathbf{u})}{\partial t}
++ \nabla\cdot\left(\rho\,\mathbf{u}\otimes\mathbf{u}\right)
+= -\nabla p + \nabla\cdot\boldsymbol{\tau} + \rho\mathbf{g}
+```
+
+```latex
+\frac{\partial(\rho E)}{\partial t}
++ \nabla\cdot\left[(\rho E + p)\,\mathbf{u}\right]
+= \nabla\cdot(\boldsymbol{\tau}\cdot\mathbf{u})
+- \nabla\cdot\mathbf{q}
+```
+
+The system closes with a constitutive law for the viscous stress and a Fourier law for the heat flux,
+
+```latex
+\boldsymbol{\tau}
+= \mu\left(\nabla\mathbf{u} + (\nabla\mathbf{u})^{\mathsf{T}}\right)
+- \frac{2}{3}\mu\,(\nabla\cdot\mathbf{u})\,\mathbf{I},
+\qquad
+\mathbf{q} = -k\,\nabla T
+```
+
+together with an equation of state p = ρRT and a caloric relation e = e(T) for the fluid. In the limit of constant density and vanishing Mach number this system reduces to the incompressible set above, with the pressure no longer tied to an equation of state but acting as the multiplier that enforces ∇·u = 0.
+
+- The incompressible set is the one discretised by the baseline solver, and it is what the three meshes and the time-step sequence exercise.
+- The energy equation, the equation of state and the compressible stress terms are stated here for completeness; nothing in the convergence table or the log-log error plot in `results.qmd` depends on them.
+- The viscous stress above is the compressible form. The incompressible set uses the same Newtonian closure with ∇·**u** = 0, so the bulk-viscosity term drops out identically.
+
