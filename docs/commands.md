@@ -883,6 +883,27 @@ plotDimensions(chapterPath: string, name: string): Promise<{ width: number; heig
 
 Errors: `notFound`, `forbidden`, `io`.
 
+## `resolve_plot_artifact`
+
+Resolves one visual plot destination with the publication artifact
+(`plots/<name>.html` itself) as the terminal fallback. Screen tries
+`<name>.screen.html` → `<name>.slide.html` → publication; slide tries
+`<name>.slide.html` → publication; PDF tries `<name>.pdf` → publication.
+Variants must exist, be non-empty and not be older than publication.
+
+```ts
+resolvePlotArtifact(chapterPath, name, destination): Promise<{
+  name: string
+  requested: string
+  resolvedDestination: string
+  fallback: boolean
+  width: number | null
+  height: number | null
+}>
+```
+
+Errors: `badDestination`, `notFound`, `io`.
+
 ## `app_info`
 
 ```ts

@@ -86,6 +86,12 @@ Instructions, Results and the ScratchPad share `ProseStage`.
   HTML plot's fixed `body` width/height, then the displayed box), is centred
   with `translate(-50%, -50%)`, and is uniformly scaled to fit the screen,
   capped at 2× (`data-fs-max` can override per figure). Return with Esc.
+- Plot display resolves the screen artifact first, then slide, then the
+  publication-quality QMD path; a missing, empty or stale derivative falls
+  back to publication automatically.
+- Results no longer shows the Provenance side panel. Figures are nested in the
+  Outline tree at their document position with a plot (`▣`) or image (`▧`)
+  glyph; clicking one jumps to its source line.
 - Plot figures and the Plots pane (Results/Present) also carry **📁 Reveal in
   Finder**, which locates the file on disk in the OS file manager.
 - Fenced code blocks render as a code block while the cursor is outside them;

@@ -44,7 +44,6 @@
   import { ui } from '../ui.svelte'
   import MathEditor from './MathEditor.svelte'
   import OutlinePane from './OutlinePane.svelte'
-  import ProvenancePanel from './ProvenancePanel.svelte'
   import QmdEditor from './QmdEditor.svelte'
 
   let {
@@ -62,7 +61,6 @@
 
   let entry = $derived(docs.peek(chapter.id, stage))
   let handle = $state<EditorHandle | null>(null)
-  let splitEl = $state<HTMLDivElement>()
 
   // Publish the mounted editor so the shared OpenCode pane can insert a
   // promoted reply without owning the CodeMirror instance itself.
@@ -79,10 +77,6 @@
         activeEditor.clear(current)
       })
   })
-
-  // Results is the only prose panel with a second surface: the provenance
-  // report. It shares the editor/preview divider with Draft and Publish.
-  let showProvenance = $derived(stage === 'results')
 
   // The Agent-at-cursor popover stays available on the other prose panels but
   // never in the ScratchPad notes; the shared OpenCode pane is separate.
@@ -666,24 +660,6 @@
     }
   }
 
-  function startSplitDrag(event: PointerEvent): void {
-    const rect = splitEl?.getBoundingClientRect()
-    if (!rect) return
-    startColumnDrag(event, (clientX) => {
-      ui.setSplitRatio((clientX - rect.left) / rect.width)
-    })
-  }
-
-  function onSplitKey(event: KeyboardEvent): void {
-    if (event.key === 'ArrowLeft') {
-      event.preventDefault()
-      ui.setSplitRatio(ui.splitRatio - 0.02)
-    } else if (event.key === 'ArrowRight') {
-      event.preventDefault()
-      ui.setSplitRatio(ui.splitRatio + 0.02)
-    }
-  }
-
   function onWindowClick(event: MouseEvent): void {
     const target = event.target as Node
     if (target instanceof Element) {
@@ -960,34 +936,7 @@
   {:else if entry.status === 'error'}
     <div class="state error">{entry.error}</div>
   {:else if entry.file}
-    {#if showProvenance}
-      <div
-        class="split"
-        bind:this={splitEl}
-        style="grid-template-columns: {ui.splitRatio * 100}% 6px minmax(0, 1fr)"
-      >
-        <div class="pane editor">{@render editorSurface()}</div>
-        <!-- A splitter is an interactive separator; the ARIA pattern needs both. -->
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <div
-          class="gutter"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize the editor and provenance"
-          tabindex="0"
-          title="Drag to resize · double-click to reset"
-          onpointerdown={startSplitDrag}
-          ondblclick={() => ui.resetSplit()}
-          onkeydown={onSplitKey}
-        ></div>
-        <div class="pane report">
-          <ProvenancePanel {chapter} />
-        </div>
-      </div>
-    {:else}
-      {@render editorSurface()}
-    {/if}
+    {@render editorSurface()}
   {/if}
 </div>
 
@@ -1675,29 +1624,6 @@
     min-width: 0;
     overflow: hidden;
     background: var(--outline-bg, var(--panel));
-  }
-
-  .split {
-    flex: 1;
-    min-height: 0;
-    display: grid;
-  }
-
-  .pane {
-    min-height: 0;
-    min-width: 0;
-  }
-
-  .pane.editor {
-    display: flex;
-    flex-direction: column;
-    background: var(--panel-alt);
-    overflow: hidden;
-  }
-
-  .pane.report {
-    background: var(--panel);
-    overflow: hidden;
   }
 
   .gutter {

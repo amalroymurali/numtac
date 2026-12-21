@@ -2295,6 +2295,61 @@ function demoStamp(): string {
         return path
       }
 
+      case 'resolve_plot_artifact': {
+        const chapter = chapterIdOf(String(args.chapterPath ?? ''))
+        const name = String(args.name ?? '')
+        const destination = String(args.destination ?? 'screen')
+        const chains: Record<string, string[]> = {
+          publication: ['publication'],
+          slide: ['slide', 'publication'],
+          screen: ['screen', 'slide', 'publication'],
+          pdf: ['pdf', 'publication'],
+        }
+        const chain = chains[destination]
+        if (!chain) fail('badDestination', `unknown plot destination ${destination}`)
+        const plotUrl = (relative: string) =>
+          `/plots/${encodeURIComponent(chapter)}/${relative
+            .split('/')
+            .map(encodeURIComponent)
+            .join('/')}`
+        const baseResponse = await fetch(plotUrl(name))
+        if (!baseResponse.ok) fail('notFound', `publication-quality plot ${name} does not exist`)
+        const candidateName = (dest: string) => {
+          if (dest === 'publication') return name
+          const dot = name.lastIndexOf('.')
+          const stem = dot > 0 ? name.slice(0, dot) : name
+          const ext = dot > 0 ? name.slice(dot) : ''
+          if (dest === 'pdf') return `${stem}.pdf`
+          return ext ? `${stem}.${dest}${ext}` : `${stem}.${dest}`
+        }
+        let chosen = candidateName('publication')
+        let resolved = 'publication'
+        for (const dest of chain) {
+          const rel = candidateName(dest)
+          const response = await fetch(plotUrl(rel))
+          if (response.ok) {
+            chosen = rel
+            resolved = dest
+            break
+          }
+        }
+        const html = await (await fetch(plotUrl(chosen))).text()
+        const block = /body[^{}]*\{([^}]*)\}/i.exec(html)?.[1] ?? ''
+        const px = (property: string) => {
+          const match = new RegExp(`${property}\\s*:\\s*([0-9.]+)px`, 'i').exec(block)
+          const value = match ? Number(match[1]) : NaN
+          return Number.isFinite(value) && value > 0 ? Math.round(value) : null
+        }
+        return {
+          name: chosen,
+          requested: destination,
+          resolvedDestination: resolved,
+          fallback: resolved !== destination,
+          width: px('width'),
+          height: px('height'),
+        }
+      }
+
       case 'plot_dimensions': {
         const chapter = chapterIdOf(String(args.chapterPath ?? ''))
         const name = String(args.name ?? '')
@@ -2662,7 +2717,7 @@ study.selectedId =
 
 if (requestedStage) study.setStage(requestedStage as Stage)
 const pane = params.get('pane')
-if (pane === 'plots' || pane === 'provenance') study.setRightPane(pane)
+if (pane === 'plots') study.setRightPane(pane)
 
 // `?edit=1` simulates a keystroke so the dirty/save state can be inspected.
 if (params.get('edit') === '1') {

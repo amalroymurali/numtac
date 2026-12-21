@@ -24,6 +24,7 @@ import {
 } from '@codemirror/view'
 import { applyPlotFit, parseFigureSize, preparePlotFit, resetPlotFit } from '../plotFit'
 import { plotDimensions } from '../api'
+import { applyPlotDestination } from '../plotArtifact'
 
 const hidden = Decoration.replace({})
 
@@ -348,6 +349,16 @@ class FigureWidget extends WidgetType {
             if (!frame.dataset.plotHeight) frame.dataset.plotHeight = String(size.height)
           })
           .catch(() => {})
+      }
+      if (chapterPath) {
+        void applyPlotDestination({
+          frame,
+          chapterPath,
+          source: this.source,
+          destination: 'screen',
+          publicationUrl: url,
+          urlFor: (relative) => plotResolver?.(relative) ?? null,
+        })
       }
       root.append(frame)
       const fullscreen = document.createElement('button')

@@ -1,7 +1,8 @@
 <script lang="ts">
   import {
-    buildOutline,
+    buildOutlineWithFigures,
     parentKeys,
+    parseFigures,
     parseHeadings,
     type OutlineNode,
   } from '../outline'
@@ -19,7 +20,7 @@
     onclose?: () => void
   } = $props()
 
-  let nodes = $derived(buildOutline(parseHeadings(text)))
+  let nodes = $derived(buildOutlineWithFigures(parseHeadings(text), parseFigures(text)))
   let collapsed = $state<Set<string>>(new Set())
 
   function flatten(list: OutlineNode[]): OutlineNode[] {
@@ -75,11 +76,18 @@
         type="button"
         class="label"
         class:active={activeKey === node.key}
+        class:figure={node.kind !== 'heading'}
         aria-current={activeKey === node.key ? 'location' : undefined}
-        title={node.text}
+        title={node.kind === 'heading'
+          ? node.text
+          : `${node.kind === 'plot' ? 'Plot' : 'Image'} — ${node.text} (${node.source ?? ''})`}
         onclick={() => onpick(node.offset)}
       >
-        <span class="level">H{node.level}</span>
+        {#if node.kind === 'heading'}
+          <span class="level">H{node.level}</span>
+        {:else}
+          <span class="figure-glyph" aria-hidden="true">{node.kind === 'plot' ? '▣' : '▧'}</span>
+        {/if}
         <span class="text">{node.text}</span>
       </button>
     </div>
@@ -119,8 +127,8 @@
 
   {#if total === 0}
     <p class="empty">
-      No headings yet.<br />
-      Start a line with <code>#</code>.
+      No headings or figures yet.<br />
+      Start a line with <code>#</code> or insert a plot.
     </p>
   {:else}
     <nav class="outline-scroll" aria-label="Document outline">
@@ -279,6 +287,26 @@
     font-family: var(--mono);
     font-size: 0.58rem;
     color: var(--outline-muted, var(--muted));
+  }
+
+  .label.figure {
+    color: var(--outline-muted, var(--muted));
+    font-style: italic;
+  }
+
+  .label.figure.active {
+    color: var(--outline-text, var(--text));
+    font-style: normal;
+  }
+
+  .figure-glyph {
+    flex: none;
+    font-size: 0.7rem;
+    line-height: 1;
+    color: var(--outline-accent, var(--accent));
+    background: var(--outline-hover, var(--hover));
+    border-radius: 4px;
+    padding: 0.1rem 0.22rem;
   }
 
   .text {

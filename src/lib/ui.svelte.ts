@@ -749,6 +749,7 @@ class UiStore {
       root.style.setProperty('--outline-border-strong', 'rgba(78,64,43,0.28)')
       root.style.setProperty('--outline-hover', 'rgba(59,50,38,0.06)')
       root.style.setProperty('--outline-selected', 'rgba(138,90,43,0.17)')
+      root.style.setProperty('--outline-accent', '#8a5a2b')
       root.style.setProperty(
         '--outline-head-bg',
         'linear-gradient(180deg, rgba(255,255,255,0.22), rgba(255,255,255,0.02))',
@@ -768,6 +769,7 @@ class UiStore {
         '--outline-border-strong',
         '--outline-hover',
         '--outline-selected',
+        '--outline-accent',
         '--outline-head-bg',
         '--outline-shadow',
       ]) {

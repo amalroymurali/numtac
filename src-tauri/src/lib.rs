@@ -163,6 +163,7 @@ pub fn run() {
             commands::list_plots,
             commands::reveal_plot,
             commands::plot_dimensions,
+            commands::resolve_plot_artifact,
             commands::check_provenance,
             commands::list_decisions,
             commands::list_decision_blocks,

@@ -221,6 +221,29 @@ export async function plotDimensions(
   return invoke<PlotDimensions | null>('plot_dimensions', { chapterPath, name })
 }
 
+/** Chosen artifact for a visual plot destination (screen, slide, publication, pdf). */
+export interface PlotArtifact {
+  /** Path relative to `plots/`. */
+  name: string
+  requested: string
+  resolvedDestination: string
+  fallback: boolean
+  width: number | null
+  height: number | null
+}
+
+export async function resolvePlotArtifact(
+  chapterPath: string,
+  name: string,
+  destination: string,
+): Promise<PlotArtifact> {
+  return invoke<PlotArtifact>('resolve_plot_artifact', {
+    chapterPath,
+    name,
+    destination,
+  })
+}
+
 /** One `## Surprise …` or `## Decision …` block parsed out of `decisions.qmd`. */
 /** One `name = value` pair a decision chose: a parameter and its value. */
 export interface ValuePair {

@@ -20,7 +20,7 @@ use crate::present::{
 };
 use crate::insert_live::{InsertState, InsertView};
 use crate::present_live::{self, PresentChat, PresentLiveState, PresentRunView};
-use crate::preview_server::{self, PlotDimensions, PlotEntry, PreviewInfo, PreviewServer};
+use crate::preview_server::{self, PlotArtifact, PlotDimensions, PlotEntry, PreviewInfo, PreviewServer};
 use crate::provenance::{self, ProvenanceReport};
 use crate::ssh_bridge::{self, JobState, JobSubmission};
 use crate::decision_log::{self, Decision};
@@ -1010,6 +1010,20 @@ pub fn plot_dimensions(
     name: String,
 ) -> AppResult<Option<PlotDimensions>> {
     preview_server::plot_dimensions(Path::new(&chapter_path), &name)
+}
+
+/// Resolves one visual plot destination, falling back to publication.
+#[tauri::command]
+pub fn resolve_plot_artifact(
+    chapter_path: String,
+    name: String,
+    destination: String,
+) -> AppResult<PlotArtifact> {
+    preview_server::resolve_plot_artifact(
+        Path::new(&chapter_path),
+        &name,
+        &destination,
+    )
 }
 
 /// Study root passed on the command line (`NumTacStudio.app --args <root>`).

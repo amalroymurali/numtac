@@ -310,8 +310,8 @@ if (process.env.QA_PANELS === '1') {
   state.results = await evaluate(`JSON.stringify({
     file: document.querySelector('.docbar .file')?.innerText,
     live: Boolean(document.querySelector('.cm-editor')),
-    provenance: Boolean(document.querySelector('.pane.report .provenance')),
-    figures: document.querySelectorAll('.pane.report .figures > li').length,
+    provenance: Boolean(document.querySelector('.provenance')),
+    figures: document.querySelectorAll('.outline .label.figure').length,
   })`)
 
   await clickTab('Draft')

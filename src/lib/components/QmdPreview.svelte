@@ -1,5 +1,6 @@
 <script lang="ts">
   import { plotDimensions, revealPlot } from '../api'
+  import { applyPlotDestination } from '../plotArtifact'
   import { describeError } from '../errors'
   import { renderQmd } from '../markdown/render'
   import { applyPlotFit, preparePlotFit, resetPlotFit } from '../plotFit'
@@ -15,6 +16,14 @@
   let failure = $state<string | null>(null)
   let revealError = $state<string | null>(null)
   let bodyEl = $state<HTMLElement>()
+
+  function plotUrl(relative: string): string | null {
+    const base = study.previewBaseUrl
+    if (base === null || !relative.startsWith('plots/')) return null
+    const rest = relative.slice('plots/'.length)
+    const encoded = rest.split('/').map(encodeURIComponent).join('/')
+    return `${base}/plots/${encodeURIComponent(chapterId)}/${encoded}`
+  }
   let activeWrap: HTMLElement | null = null
   let isFullscreen = $state(false)
   let maximized = $state(false)
@@ -22,18 +31,13 @@
   // Debounced: the preview is a pure function of the buffer.
   $effect(() => {
     const source = text
-    const base = study.previewBaseUrl
-    const chapter = chapterId
+    void study.previewBaseUrl
+    void chapterId
 
     const timer = setTimeout(() => {
       try {
         html = renderQmd(source, {
-          resolvePlot: (relative) => {
-            if (base === null || !relative.startsWith('plots/')) return null
-            const rest = relative.slice('plots/'.length)
-            const encoded = rest.split('/').map(encodeURIComponent).join('/')
-            return `${base}/plots/${encodeURIComponent(chapter)}/${encoded}`
-          },
+          resolvePlot: (relative) => plotUrl(relative),
         })
         failure = null
       } catch (cause) {
@@ -162,6 +166,14 @@
             })
             .catch(() => {})
         }
+        void applyPlotDestination({
+          frame,
+          chapterPath,
+          source,
+          destination: 'screen',
+          publicationUrl: frame.getAttribute('src') ?? '',
+          urlFor: plotUrl,
+        })
         const reveal = document.createElement('button')
         reveal.type = 'button'
         reveal.className = 'plot-reveal'

@@ -66,6 +66,22 @@ pub struct PlotDimensions {
     pub height: u32,
 }
 
+/// The artifact chosen for one requested visual plot destination.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlotArtifact {
+    /// Path relative to `plots/` of the chosen file.
+    pub name: String,
+    /// Destination the caller asked for.
+    pub requested: String,
+    /// Destination actually served (may be a fallback).
+    pub resolved_destination: String,
+    /// True when the chosen artifact is not the requested destination.
+    pub fallback: bool,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
 fn base_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
 }
@@ -409,6 +425,10 @@ pub fn resolve_chapter_plot(chapter: &Path, relative: &str) -> AppResult<PathBuf
 /// (e.g. Plotly with `height: 100%`), which then rely on the Markdown size.
 pub fn plot_dimensions(chapter: &Path, relative: &str) -> AppResult<Option<PlotDimensions>> {
     let path = resolve_chapter_plot(chapter, relative)?;
+    plot_dimensions_file(&path)
+}
+
+fn plot_dimensions_file(path: &Path) -> AppResult<Option<PlotDimensions>> {
     if !path
         .extension()
         .and_then(|ext| ext.to_str())
@@ -417,7 +437,7 @@ pub fn plot_dimensions(chapter: &Path, relative: &str) -> AppResult<Option<PlotD
     {
         return Ok(None);
     }
-    let file = std::fs::File::open(&path)
+    let file = std::fs::File::open(path)
         .map_err(|err| AppError::new("io", format!("cannot read {}: {err}", path.display())))?;
     use std::io::Read;
     let mut buffer = Vec::new();
@@ -426,6 +446,110 @@ pub fn plot_dimensions(chapter: &Path, relative: &str) -> AppResult<Option<PlotD
         .map_err(|err| AppError::new("io", format!("cannot read {}: {err}", path.display())))?;
     let text = String::from_utf8_lossy(&buffer);
     Ok(parse_body_dimensions(&text))
+}
+
+pub fn positive_plot_destination(destination: &str) -> AppResult<&'static [&'static str]> {
+    match destination {
+        "publication" => Ok(&["publication"]),
+        "slide" => Ok(&["slide", "publication"]),
+        "screen" => Ok(&["screen", "slide", "publication"]),
+        "pdf" => Ok(&["pdf", "publication"]),
+        _ => Err(AppError::new(
+            "badDestination",
+            format!("unknown plot destination {destination}"),
+        )),
+    }
+}
+
+fn artifact_name(base: &str, destination: &str) -> String {
+    if destination == "publication" {
+        return base.to_string();
+    }
+    let path = Path::new(base);
+    let parent = path.parent().unwrap_or_else(|| Path::new(""));
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or(base);
+    let name = if destination == "pdf" {
+        format!("{stem}.pdf")
+    } else {
+        match path.extension().and_then(|value| value.to_str()) {
+            Some(ext) if !ext.is_empty() => format!("{stem}.{destination}.{ext}"),
+            _ => format!("{stem}.{destination}"),
+        }
+    };
+    if parent.as_os_str().is_empty() {
+        name
+    } else {
+        format!("{}/{}", parent.to_string_lossy().replace('\\', "/"), name)
+    }
+}
+
+/// Resolves a plot destination with publication as the terminal fallback.
+///
+/// The publication artifact (`name` itself) must exist and be non-empty.
+/// Screen tries screen, slide, publication; slide tries slide, publication;
+/// pdf tries pdf, publication. A derivative older than publication is stale
+/// and skipped.
+pub fn resolve_plot_artifact(
+    chapter: &Path,
+    name: &str,
+    destination: &str,
+) -> AppResult<PlotArtifact> {
+    let chain = positive_plot_destination(destination)?;
+    let base_path = resolve_chapter_plot(chapter, name).map_err(|_| {
+        AppError::new(
+            "notFound",
+            format!("publication-quality plot {name} does not exist"),
+        )
+    })?;
+    let base_meta = std::fs::metadata(&base_path)
+        .map_err(|err| AppError::new("io", format!("cannot stat {}: {err}", base_path.display())))?;
+    if !base_meta.is_file() || base_meta.len() == 0 {
+        return Err(AppError::new(
+            "notFound",
+            format!("publication-quality plot {name} is empty"),
+        ));
+    }
+    let base_modified = base_meta.modified().ok();
+
+    for candidate in chain {
+        let relative = artifact_name(name, candidate);
+        let path = if *candidate == "publication" {
+            base_path.clone()
+        } else {
+            match resolve_chapter_plot(chapter, &relative) {
+                Ok(path) => path,
+                Err(_) => continue,
+            }
+        };
+        let metadata = match std::fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() && metadata.len() > 0 => metadata,
+            _ => continue,
+        };
+        if *candidate != "publication" {
+            if let (Some(base), Some(modified)) = (base_modified, metadata.modified().ok()) {
+                if modified < base {
+                    continue;
+                }
+            }
+        }
+        let dimensions = if *candidate == "pdf" {
+            None
+        } else {
+            plot_dimensions_file(&path).ok().flatten()
+        };
+        return Ok(PlotArtifact {
+            name: relative,
+            requested: destination.to_string(),
+            resolved_destination: (*candidate).to_string(),
+            fallback: *candidate != destination,
+            width: dimensions.as_ref().map(|size| size.width),
+            height: dimensions.as_ref().map(|size| size.height),
+        });
+    }
+    unreachable!("publication is the last and guaranteed valid artifact")
 }
 
 fn css_px(block: &str, property: &str) -> Option<u32> {
@@ -817,6 +941,59 @@ mod tests {
         );
         std::fs::write(&plot, "<style>html, body {height: 100%;}</style>").unwrap();
         assert_eq!(plot_dimensions(&chapter, "fixed.html").unwrap(), None);
+    }
+
+    #[test]
+    fn resolves_plot_destinations_with_publication_fallback() {
+        let tmp = study_with_plot();
+        let chapter = tmp.path().join("chapter-01");
+        let plots = chapter.join("plots");
+        let base = plots.join("figure.html");
+        std::fs::write(&base, "<html>pub</html>").unwrap();
+
+        // no variants -> screen/slide/pdf all fall back to publication
+        let slide = resolve_plot_artifact(&chapter, "figure.html", "slide").unwrap();
+        assert_eq!(slide.name, "figure.html");
+        assert_eq!(slide.resolved_destination, "publication");
+        assert!(slide.fallback);
+
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(plots.join("figure.slide.html"), "<html>slide</html>").unwrap();
+        let screen = resolve_plot_artifact(&chapter, "figure.html", "screen").unwrap();
+        assert_eq!(screen.name, "figure.slide.html");
+        assert_eq!(screen.resolved_destination, "slide");
+        assert!(screen.fallback);
+
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(plots.join("figure.screen.html"), "<html>screen</html>").unwrap();
+        let screen = resolve_plot_artifact(&chapter, "figure.html", "screen").unwrap();
+        assert_eq!(screen.name, "figure.screen.html");
+        assert_eq!(screen.resolved_destination, "screen");
+        assert!(!screen.fallback);
+
+        // newer publication makes the older screen variant stale
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&base, "<html>pub v2</html>").unwrap();
+        let screen = resolve_plot_artifact(&chapter, "figure.html", "screen").unwrap();
+        assert_eq!(screen.name, "figure.html");
+        assert_eq!(screen.resolved_destination, "publication");
+        assert!(screen.fallback);
+
+        // missing publication errors even if a derivative exists
+        std::fs::remove_file(&base).unwrap();
+        assert_eq!(
+            resolve_plot_artifact(&chapter, "figure.html", "slide")
+                .unwrap_err()
+                .code,
+            "notFound"
+        );
+
+        assert_eq!(
+            resolve_plot_artifact(&chapter, "figure.html", "billboard")
+                .unwrap_err()
+                .code,
+            "badDestination"
+        );
     }
 
     #[test]
