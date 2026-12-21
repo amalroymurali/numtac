@@ -208,6 +208,19 @@ export async function revealPlot(chapterPath: string, name: string): Promise<str
   return invoke<string>('reveal_plot', { chapterPath, name })
 }
 
+/** Fixed page size declared by an HTML plot, when it has one. */
+export interface PlotDimensions {
+  width: number
+  height: number
+}
+
+export async function plotDimensions(
+  chapterPath: string,
+  name: string,
+): Promise<PlotDimensions | null> {
+  return invoke<PlotDimensions | null>('plot_dimensions', { chapterPath, name })
+}
+
 /** One `## Surprise …` or `## Decision …` block parsed out of `decisions.qmd`. */
 /** One `name = value` pair a decision chose: a parameter and its value. */
 export interface ValuePair {

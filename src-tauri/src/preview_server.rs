@@ -58,6 +58,14 @@ pub struct PlotEntry {
     pub modified_at_ms: u64,
 }
 
+/// Intrinsic page size declared by a standalone HTML plot's body CSS.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlotDimensions {
+    pub width: u32,
+    pub height: u32,
+}
+
 fn base_url(port: u16) -> String {
     format!("http://127.0.0.1:{port}")
 }
@@ -396,6 +404,99 @@ pub fn resolve_chapter_plot(chapter: &Path, relative: &str) -> AppResult<PathBuf
     Ok(candidate)
 }
 
+/// Reads the fixed `width`/`height` a Bokeh-style HTML plot declares on its
+/// `<body>` or `body { ... }` CSS rule. Returns `None` for responsive pages
+/// (e.g. Plotly with `height: 100%`), which then rely on the Markdown size.
+pub fn plot_dimensions(chapter: &Path, relative: &str) -> AppResult<Option<PlotDimensions>> {
+    let path = resolve_chapter_plot(chapter, relative)?;
+    if !path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
+        .unwrap_or(false)
+    {
+        return Ok(None);
+    }
+    let file = std::fs::File::open(&path)
+        .map_err(|err| AppError::new("io", format!("cannot read {}: {err}", path.display())))?;
+    use std::io::Read;
+    let mut buffer = Vec::new();
+    file.take(128 * 1024)
+        .read_to_end(&mut buffer)
+        .map_err(|err| AppError::new("io", format!("cannot read {}: {err}", path.display())))?;
+    let text = String::from_utf8_lossy(&buffer);
+    Ok(parse_body_dimensions(&text))
+}
+
+fn css_px(block: &str, property: &str) -> Option<u32> {
+    let lower = block.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find(property) {
+        let start = from + at;
+        let before = lower[..start].chars().next_back();
+        let after = lower[start + property.len()..].chars().next();
+        let boundary = |ch: Option<char>| {
+            ch.map(|value| !(value.is_ascii_alphanumeric() || value == '-' || value == '_'))
+                .unwrap_or(true)
+        };
+        from = start + property.len();
+        if !boundary(before) || !boundary(after) {
+            continue;
+        }
+        let rest = block[from..].trim_start();
+        let Some(rest) = rest.strip_prefix(':') else {
+            continue;
+        };
+        let value = rest.trim_start();
+        let digits: String = value
+            .chars()
+            .take_while(|ch| ch.is_ascii_digit() || *ch == '.')
+            .collect();
+        let number = digits.parse::<f64>().ok()?;
+        if number > 0.0 {
+            return Some(number.round() as u32);
+        }
+    }
+    None
+}
+
+fn parse_body_dimensions(html: &str) -> Option<PlotDimensions> {
+    let lower = html.to_ascii_lowercase();
+    // Walk every `{ ... }` block and keep the selector text just before it;
+    // only rules whose selector mentions `body` can carry the page size.
+    let bytes = lower.as_bytes();
+    let mut selector_start = 0usize;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'{' => {
+                let selector = &lower[selector_start..index];
+                if let Some(end_rel) = lower[index + 1..].find('}') {
+                    let end = index + 1 + end_rel;
+                    if selector.contains("body") {
+                        let block = &html[index + 1..end];
+                        if let (Some(width), Some(height)) =
+                            (css_px(block, "width"), css_px(block, "height"))
+                        {
+                            return Some(PlotDimensions { width, height });
+                        }
+                    }
+                    index = end + 1;
+                    selector_start = index;
+                    continue;
+                }
+                break;
+            }
+            b'}' => {
+                selector_start = index + 1;
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
 /// The platform command that selects `path` in the file manager.
 fn reveal_command(path: &Path) -> Command {
     #[cfg(target_os = "macos")]
@@ -695,6 +796,27 @@ mod tests {
                 .code,
             "notFound"
         );
+    }
+
+    #[test]
+    fn reads_fixed_body_dimensions_from_html_plots() {
+        let tmp = study_with_plot();
+        let chapter = tmp.path().join("chapter-01");
+        let plot = chapter.join("plots").join("fixed.html");
+        std::fs::write(
+            &plot,
+            "<style>body { margin: 0; width: 1100px; height: 1612px; overflow: auto; }</style>",
+        )
+        .unwrap();
+        assert_eq!(
+            plot_dimensions(&chapter, "fixed.html").unwrap(),
+            Some(PlotDimensions {
+                width: 1100,
+                height: 1612
+            })
+        );
+        std::fs::write(&plot, "<style>html, body {height: 100%;}</style>").unwrap();
+        assert_eq!(plot_dimensions(&chapter, "fixed.html").unwrap(), None);
     }
 
     #[test]

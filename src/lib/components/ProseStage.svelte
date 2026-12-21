@@ -32,6 +32,7 @@
   import {
     setFigureHandler,
     setMathHandler,
+    setPlotChapterPath,
     setPlotRevealer,
     setPlotResolver,
     setTableHandler,
@@ -151,6 +152,7 @@
   // The figure widget's folder button locates the plot on disk.
   $effect(() => {
     const path = chapter.path
+    setPlotChapterPath(path)
     setPlotRevealer((relative) => {
       const cleaned = relative.replace(/^\.?\/?plots\//, '')
       notice = null
@@ -163,7 +165,10 @@
           error = describeError(cause)
         })
     })
-    return () => setPlotRevealer(null)
+    return () => {
+      setPlotChapterPath(null)
+      setPlotRevealer(null)
+    }
   })
 
   // Figures are served by the loopback plot server, exactly like the preview.

@@ -10,6 +10,7 @@ import MarkdownIt from 'markdown-it'
 import type { RendererRule } from 'markdown-it'
 import { calloutPlugin } from './callout'
 import { fencedDivPlugin } from './fenced-div'
+import { parseFigureSize } from '../plotFit'
 import { mathPlugin } from './math'
 
 export interface RenderOptions {
@@ -48,9 +49,21 @@ md.core.ruler.push('heading_ids', (state: any) => {
   }
 })
 
-// Quarto figures: `![caption](plots/x.html){#fig-id}`. The attribute block is
-// Pandoc syntax, not Markdown, so it is removed before parsing.
-const FIGURE_ATTRIBUTES = /(!\[[^\]]*\]\([^)]*\))\{[^}]*\}/g
+// Quarto figures: `![caption](plots/x.html){width=1100px}`. Pandoc's attribute
+// block is not Markdown, so stash it in the image URL fragment for imageRule
+// to read and strip before the plot URL is resolved.
+const FIGURE_ATTRIBUTES = /(!\[[^\]]*\]\()([^)\n]+)(\))\{([^}]*)\}/g
+
+function encodeFigureAttributes(source: string): string {
+  return source.replace(
+    FIGURE_ATTRIBUTES,
+    (_full, head: string, url: string, tail: string, attributes: string) => {
+      const clean = attributes.trim()
+      if (!clean) return `${head}${url}${tail}`
+      return `${head}${url}#numtac-attrs=${encodeURIComponent(clean)}${tail}`
+    },
+  )
+}
 
 /**
  * Quarto hides the `#|` option lines at the top of a code chunk. Mirror that,
@@ -72,7 +85,15 @@ const defaultImage = md.renderer.rules.image!
 const imageRule: RendererRule = (tokens, index, options, env, self) => {
   const token = tokens[index]
   const raw = token.attrGet('src')
-  const source = typeof raw === 'string' ? raw : ''
+  let source = typeof raw === 'string' ? raw : ''
+  let attributes = ''
+  const marker = '#numtac-attrs='
+  const markerAt = source.indexOf(marker)
+  if (markerAt >= 0) {
+    attributes = decodeURIComponent(source.slice(markerAt + marker.length))
+    source = source.slice(0, markerAt)
+  }
+  const size = parseFigureSize(attributes)
   const resolve = (env as RenderEnv | undefined)?.resolvePlot
   const url = resolve?.(source)
 
@@ -84,9 +105,14 @@ const imageRule: RendererRule = (tokens, index, options, env, self) => {
   const escapedSource = md.utils.escapeHtml(source)
 
   if (/\.html?$/i.test(source)) {
+    const sizeAttrs = [
+      size.width ? ` data-plot-width="${size.width}"` : '',
+      size.height ? ` data-plot-height="${size.height}"` : '',
+      size.max ? ` data-fs-max="${size.max}"` : '',
+    ].join('')
     return (
       `<iframe class="plot-embed" src="${escapedUrl}" title="${escapedCaption}"` +
-      ` data-plot-source="${escapedSource}"` +
+      ` data-plot-source="${escapedSource}"${sizeAttrs}` +
       ` loading="lazy" sandbox="allow-scripts allow-popups allow-downloads"` +
       ` referrerpolicy="no-referrer"></iframe>`
     )
@@ -109,15 +135,20 @@ function slugify(text: string): string {
 
 /** Renders one stage document to sanitised HTML. */
 export function renderQmd(source: string, options: RenderOptions = {}): string {
-  const prepared = stripChunkOptions(stripFrontmatter(source)).replace(
-    FIGURE_ATTRIBUTES,
-    '$1',
-  )
+  const prepared = encodeFigureAttributes(stripChunkOptions(stripFrontmatter(source)))
   const raw = md.render(prepared, { resolvePlot: options.resolvePlot } satisfies RenderEnv)
 
   return DOMPurify.sanitize(raw, {
     USE_PROFILES: { html: true, mathMl: true },
     ADD_TAGS: ['iframe'],
-    ADD_ATTR: ['sandbox', 'referrerpolicy', 'loading', 'data-plot-source'],
+    ADD_ATTR: [
+      'sandbox',
+      'referrerpolicy',
+      'loading',
+      'data-plot-source',
+      'data-plot-width',
+      'data-plot-height',
+      'data-fs-max',
+    ],
   })
 }

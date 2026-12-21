@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { revealPlot } from '../api'
+  import { plotDimensions, revealPlot } from '../api'
   import { describeError } from '../errors'
   import { renderQmd } from '../markdown/render'
   import { applyPlotFit, preparePlotFit, resetPlotFit } from '../plotFit'
@@ -152,6 +152,16 @@
       wrap.appendChild(button)
       if (chapterPath) {
         const source = frame.dataset.plotSource ?? ''
+        if (!frame.dataset.plotWidth || !frame.dataset.plotHeight) {
+          const cleaned = source.replace(/^\.?\/?plots\//, '').split(/[?#]/)[0]
+          void plotDimensions(chapterPath, cleaned)
+            .then((size) => {
+              if (!size || !frame.isConnected) return
+              if (!frame.dataset.plotWidth) frame.dataset.plotWidth = String(size.width)
+              if (!frame.dataset.plotHeight) frame.dataset.plotHeight = String(size.height)
+            })
+            .catch(() => {})
+        }
         const reveal = document.createElement('button')
         reveal.type = 'button'
         reveal.className = 'plot-reveal'

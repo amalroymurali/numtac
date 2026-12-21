@@ -871,6 +871,18 @@ revealPlot(chapterPath: string, name: string): Promise<string>  // absolute path
 
 Errors: `notFound`, `forbidden`, `io`.
 
+## `plot_dimensions`
+
+Reads the fixed `width`/`height` declared by a standalone HTML plot (typically
+Bokeh's `body { width: Npx; height: Mpx; }`). Responsive pages such as Plotly
+return `null`.
+
+```ts
+plotDimensions(chapterPath: string, name: string): Promise<{ width: number; height: number } | null>
+```
+
+Errors: `notFound`, `forbidden`, `io`.
+
 ## `app_info`
 
 ```ts

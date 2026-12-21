@@ -22,7 +22,8 @@ import {
   keymap,
   type DecorationSet,
 } from '@codemirror/view'
-import { applyPlotFit, preparePlotFit, resetPlotFit } from '../plotFit'
+import { applyPlotFit, parseFigureSize, preparePlotFit, resetPlotFit } from '../plotFit'
+import { plotDimensions } from '../api'
 
 const hidden = Decoration.replace({})
 
@@ -40,6 +41,7 @@ let figureHandler: ((from: number) => void) | null = null
 let tableHandler: ((from: number) => void) | null = null
 let plotResolver: ((relative: string) => string | null) | null = null
 let plotRevealer: ((relative: string) => void) | null = null
+let plotChapterPath: string | null = null
 
 let fullPlotRoot: HTMLElement | null = null
 let fullPlotButton: HTMLButtonElement | null = null
@@ -149,6 +151,11 @@ export function setPlotRevealer(
   revealer: ((relative: string) => void) | null,
 ): void {
   plotRevealer = revealer
+}
+
+/** Chapter folder used to ask the backend for a plot's intrinsic page size. */
+export function setPlotChapterPath(path: string | null): void {
+  plotChapterPath = path
 }
 
 class BulletWidget extends WidgetType {
@@ -289,6 +296,9 @@ class FigureWidget extends WidgetType {
     readonly source: string,
     readonly caption: string,
     readonly block: boolean,
+    readonly width: number | undefined,
+    readonly height: number | undefined,
+    readonly maxScale: number | undefined,
   ) {
     super()
   }
@@ -300,7 +310,10 @@ class FigureWidget extends WidgetType {
       other.to === this.to &&
       other.source === this.source &&
       other.caption === this.caption &&
-      other.block === this.block
+      other.block === this.block &&
+      other.width === this.width &&
+      other.height === this.height &&
+      other.maxScale === this.maxScale
     )
   }
 
@@ -322,6 +335,20 @@ class FigureWidget extends WidgetType {
       frame.loading = 'lazy'
       frame.setAttribute('sandbox', 'allow-scripts allow-same-origin')
       frame.setAttribute('title', this.caption || this.source)
+      if (this.width) frame.dataset.plotWidth = String(this.width)
+      if (this.height) frame.dataset.plotHeight = String(this.height)
+      if (this.maxScale) frame.setAttribute('data-fs-max', String(this.maxScale))
+      const chapterPath = plotChapterPath
+      if (chapterPath && (!this.width || !this.height)) {
+        const cleaned = this.source.replace(/^\.?\/?plots\//, '').split(/[?#]/)[0]
+        void plotDimensions(chapterPath, cleaned)
+          .then((size) => {
+            if (!size || !frame.isConnected) return
+            if (!frame.dataset.plotWidth) frame.dataset.plotWidth = String(size.width)
+            if (!frame.dataset.plotHeight) frame.dataset.plotHeight = String(size.height)
+          })
+          .catch(() => {})
+      }
       root.append(frame)
       const fullscreen = document.createElement('button')
       fullscreen.type = 'button'
@@ -511,7 +538,7 @@ interface Built {
 
 const INLINE_MATH = /(?<!\\)\$(?!\$)([^\s$][^$\n]*?[^\s$]|[^\s$])\$(?!\$)/g
 const DISPLAY_MATH_LINE = /^\s*\$\$([^$\n]+)\$\$\s*$/g
-const FIGURE = /!\[([^\]]*)\]\(([^)\n]+)\)(?:\{[^}]*\})?/g
+const FIGURE = /!\[([^\]]*)\]\(([^)\n]+)\)(?:\{([^}]*)\})?/g
 const IMAGE_FILE = /\.(png|jpe?g|gif|svg|webp|avif)$/i
 const HTML_FILE = /\.html?$/i
 const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/
@@ -756,7 +783,17 @@ function build(state: EditorState): Built {
 
       const from = alone ? line.from : start
       const to = alone ? line.to : start + match[0].length
-      const figure = new FigureWidget(from, to, target, match[1], alone)
+      const size = parseFigureSize(match[3])
+      const figure = new FigureWidget(
+        from,
+        to,
+        target,
+        match[1],
+        alone,
+        size.width,
+        size.height,
+        size.max,
+      )
       ranges.push({ from, to, value: Decoration.replace({ widget: figure, block: alone }) })
     })
 

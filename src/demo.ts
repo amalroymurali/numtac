@@ -2295,6 +2295,24 @@ function demoStamp(): string {
         return path
       }
 
+      case 'plot_dimensions': {
+        const chapter = chapterIdOf(String(args.chapterPath ?? ''))
+        const name = String(args.name ?? '')
+        const encoded = name.split('/').map(encodeURIComponent).join('/')
+        const response = await fetch(`/plots/${encodeURIComponent(chapter)}/${encoded}`)
+        if (!response.ok) return null
+        const html = await response.text()
+        const block = /body[^{}]*\{([^}]*)\}/i.exec(html)?.[1] ?? ''
+        const px = (property: string) => {
+          const match = new RegExp(`${property}\\s*:\\s*([0-9.]+)px`, 'i').exec(block)
+          const value = match ? Number(match[1]) : NaN
+          return Number.isFinite(value) && value > 0 ? Math.round(value) : null
+        }
+        const width = px('width')
+        const height = px('height')
+        return width && height ? { width, height } : null
+      }
+
       case 'load_present':
         return demoPresent ? structuredClone(demoPresent) : null
 

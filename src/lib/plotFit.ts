@@ -8,6 +8,38 @@
 
 export const DEFAULT_PLOT_FIT_MAX = 2
 
+export interface FigureSize {
+  width?: number
+  height?: number
+  max?: number
+}
+
+function parsePx(value: string | undefined): number | undefined {
+  if (!value) return undefined
+  const match = /^\s*(\d+(?:\.\d+)?)(?:px)?\s*$/i.exec(value)
+  if (!match) return undefined
+  const number = Number(match[1])
+  return Number.isFinite(number) && number > 0 ? number : undefined
+}
+
+/** Reads Quarto figure attributes like `{width=1100px data-fs-max=1.5}`. */
+export function parseFigureSize(attributes: string | undefined): FigureSize {
+  const result: FigureSize = {}
+  if (!attributes) return result
+  const pattern = /([a-zA-Z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s}]+))/g
+  for (const match of attributes.matchAll(pattern)) {
+    const key = match[1].toLowerCase()
+    const raw = match[2] ?? match[3] ?? match[4] ?? ''
+    if (key === 'width') result.width = parsePx(raw)
+    else if (key === 'height') result.height = parsePx(raw)
+    else if (key === 'data-fs-max' || key === 'fs-max') {
+      const number = Number(raw)
+      if (Number.isFinite(number) && number > 0) result.max = number
+    }
+  }
+  return result
+}
+
 export interface PlotFit {
   width: number
   height: number
@@ -34,8 +66,10 @@ function attrSize(frame: HTMLIFrameElement, name: 'width' | 'height', fallback: 
 
 /** Captures the iframe's normal layout size before full-screen styles apply. */
 export function preparePlotFit(frame: HTMLIFrameElement): void {
-  const width = frame.offsetWidth || attrSize(frame, 'width', 605)
-  const height = frame.offsetHeight || attrSize(frame, 'height', 355)
+  const declaredWidth = Number(frame.dataset.plotWidth) || attrSize(frame, 'width', 0)
+  const declaredHeight = Number(frame.dataset.plotHeight) || attrSize(frame, 'height', 0)
+  const width = declaredWidth || frame.offsetWidth || 605
+  const height = declaredHeight || frame.offsetHeight || 355
   frame.dataset.numtacPlotW = String(width)
   frame.dataset.numtacPlotH = String(height)
 }

@@ -153,9 +153,17 @@ await send('Page.navigate', {
 })
 await sleep(2500)
 await evaluate(
-  `window.__NUMTAC_DEMO__.appSave('chapter-01', 'draft', '![Velocity profile](plots/velocity-profile.html){#fig-profile}\\n')`,
+  `window.__NUMTAC_DEMO__.appSave('chapter-01', 'draft', '![Velocity profile](plots/velocity-profile.html){#fig-profile width=900px height=500px}\\n')`,
 )
 await waitFor(`Boolean(document.querySelector('.plot-reveal'))`, 6_000, 'the preview reveal button')
+assert.equal(
+  await evaluate(`(() => {
+    const frame = document.querySelector('.plot-frame iframe.plot-embed')
+    return [frame?.dataset.plotWidth, frame?.dataset.plotHeight].join('x')
+  })()`),
+  '900x500',
+  'the preview did not carry the figure width/height attributes',
+)
 await sleep(300)
 await evaluate(`(() => {
   const button = document.querySelector('.plot-reveal')

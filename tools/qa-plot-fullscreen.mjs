@@ -77,7 +77,7 @@ await send('Input.dispatchKeyEvent', {
   modifiers: 4,
 })
 await send('Input.insertText', {
-  text: '![Velocity profile](plots/velocity-profile.html){#fig-profile}\n\nAfter the plot.',
+  text: '![Velocity profile](plots/velocity-profile.html){#fig-profile width=900px height=500px}\n\nAfter the plot.',
 })
 await sleep(400)
 const linePoint = await evaluate(`(() => {
@@ -146,6 +146,8 @@ const fit = await evaluate(`(() => {
   if (!root || !frame) return null
   const w = Number(frame.dataset.numtacPlotW)
   const h = Number(frame.dataset.numtacPlotH)
+  const declaredW = Number(frame.dataset.plotWidth)
+  const declaredH = Number(frame.dataset.plotHeight)
   const bw = root.clientWidth || window.innerWidth
   const bh = root.clientHeight || window.innerHeight
   const expected = Math.min(bw / w, bh / h, 2)
@@ -161,6 +163,8 @@ const fit = await evaluate(`(() => {
     actual: match ? Number(match[1]) : null,
     w,
     h,
+    declaredW,
+    declaredH,
     caption: getComputedStyle(root.querySelector('figcaption')).display,
   }
 })()`)
@@ -172,6 +176,10 @@ assert.ok(
   fit.transform.startsWith('translate(-50%, -50%) scale('),
   `unexpected full-screen transform: ${fit.transform}`,
 )
+assert.equal(fit.declaredW, 900, 'the figure width attribute was not applied')
+assert.equal(fit.declaredH, 500, 'the figure height attribute was not applied')
+assert.equal(fit.w, 900, 'the full-screen fit ignored the declared figure width')
+assert.equal(fit.h, 500, 'the full-screen fit ignored the declared figure height')
 assert.equal(fit.width, `${fit.w}px`, 'the plot width was stretched instead of kept natural')
 assert.equal(fit.height, `${fit.h}px`, 'the plot height was stretched instead of kept natural')
 assert.ok(fit.actual !== null && Math.abs(fit.actual - fit.expected) < 0.02,

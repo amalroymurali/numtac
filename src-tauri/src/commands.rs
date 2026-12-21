@@ -20,7 +20,7 @@ use crate::present::{
 };
 use crate::insert_live::{InsertState, InsertView};
 use crate::present_live::{self, PresentChat, PresentLiveState, PresentRunView};
-use crate::preview_server::{self, PlotEntry, PreviewInfo, PreviewServer};
+use crate::preview_server::{self, PlotDimensions, PlotEntry, PreviewInfo, PreviewServer};
 use crate::provenance::{self, ProvenanceReport};
 use crate::ssh_bridge::{self, JobState, JobSubmission};
 use crate::decision_log::{self, Decision};
@@ -1001,6 +1001,15 @@ pub fn list_plots(chapter_path: String) -> AppResult<Vec<PlotEntry>> {
 #[tauri::command]
 pub fn reveal_plot(chapter_path: String, name: String) -> AppResult<String> {
     preview_server::reveal_plot(Path::new(&chapter_path), &name)
+}
+
+/// Reads the fixed page size declared by an HTML plot, when it has one.
+#[tauri::command]
+pub fn plot_dimensions(
+    chapter_path: String,
+    name: String,
+) -> AppResult<Option<PlotDimensions>> {
+    preview_server::plot_dimensions(Path::new(&chapter_path), &name)
 }
 
 /// Study root passed on the command line (`NumTacStudio.app --args <root>`).

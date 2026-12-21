@@ -82,9 +82,10 @@ Instructions, Results and the ScratchPad share `ProseStage`.
 - HTML plots rendered in the live editor (Results, and markdown previews in
   Draft/Publish) carry a **⛶ Full screen plot** button at the top-right. The
   full-screen view follows the CERFACS notebook figure template: the plot keeps
-  its natural layout size, is centred with `translate(-50%, -50%)`, and is
-  uniformly scaled to fit the screen, capped at 2× (`data-fs-max` can override
-  per figure). Return with Esc.
+  its natural page size (from Quarto `{width=… height=…}` attributes, then the
+  HTML plot's fixed `body` width/height, then the displayed box), is centred
+  with `translate(-50%, -50%)`, and is uniformly scaled to fit the screen,
+  capped at 2× (`data-fs-max` can override per figure). Return with Esc.
 - Plot figures and the Plots pane (Results/Present) also carry **📁 Reveal in
   Finder**, which locates the file on disk in the OS file manager.
 - Fenced code blocks render as a code block while the cursor is outside them;
