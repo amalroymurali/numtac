@@ -139,8 +139,13 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    background: var(--panel);
-    color: var(--text);
+    background-color: var(--outline-bg, var(--panel));
+    background-image: var(--outline-bg-image, none);
+    background-repeat: repeat;
+    color: var(--outline-text, var(--text));
+    -webkit-backdrop-filter: var(--outline-backdrop, none);
+    backdrop-filter: var(--outline-backdrop, none);
+    box-shadow: var(--outline-shadow, none);
   }
 
   .outline-head {
@@ -148,8 +153,8 @@
     align-items: center;
     gap: 0.3rem;
     padding: 0.3rem 0.45rem;
-    border-bottom: 1px solid var(--border);
-    background: var(--panel-alt);
+    border-bottom: 1px solid var(--outline-border, var(--border));
+    background: var(--outline-head-bg, var(--panel-alt));
     flex: none;
   }
 
@@ -158,13 +163,13 @@
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: var(--muted);
+    color: var(--outline-muted, var(--muted));
   }
 
   .count {
     font-size: 0.6rem;
-    color: var(--muted);
-    border: 1px solid var(--border-strong);
+    color: var(--outline-muted, var(--muted));
+    border: 1px solid var(--outline-border-strong, var(--border-strong));
     border-radius: 999px;
     padding: 0 0.35rem;
     font-variant-numeric: tabular-nums;
@@ -178,9 +183,9 @@
   .close {
     font: inherit;
     font-size: 0.62rem;
-    color: var(--text);
+    color: var(--outline-text, var(--text));
     background: none;
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--outline-border-strong, var(--border-strong));
     border-radius: 4px;
     padding: 0.08rem 0.35rem;
     cursor: pointer;
@@ -188,7 +193,7 @@
 
   .collapse-all:hover,
   .close:hover {
-    background: var(--hover);
+    background: var(--outline-hover, var(--hover));
   }
 
   .close {
@@ -226,7 +231,7 @@
     padding: 0;
     font: inherit;
     font-size: 0.68rem;
-    color: var(--muted);
+    color: var(--outline-muted, var(--muted));
     background: none;
     border: none;
     border-radius: 3px;
@@ -234,8 +239,8 @@
   }
 
   .twisty:hover {
-    background: var(--hover);
-    color: var(--text);
+    background: var(--outline-hover, var(--hover));
+    color: var(--outline-text, var(--text));
   }
 
   .twisty.placeholder {
@@ -252,7 +257,7 @@
     padding: 0.12rem 0.25rem;
     font: inherit;
     font-size: 0.7rem;
-    color: var(--text);
+    color: var(--outline-text, var(--text));
     text-align: left;
     background: none;
     border: 1px solid transparent;
@@ -261,19 +266,19 @@
   }
 
   .label:hover {
-    background: var(--hover);
+    background: var(--outline-hover, var(--hover));
   }
 
   .label.active {
-    background: var(--selected);
-    border-color: var(--border-strong);
+    background: var(--outline-selected, var(--selected));
+    border-color: var(--outline-border-strong, var(--border-strong));
   }
 
   .level {
     flex: none;
     font-family: var(--mono);
     font-size: 0.58rem;
-    color: var(--muted);
+    color: var(--outline-muted, var(--muted));
   }
 
   .text {
@@ -289,7 +294,7 @@
     padding: 0.8rem 0.6rem;
     font-size: 0.7rem;
     line-height: 1.5;
-    color: var(--muted);
+    color: var(--outline-muted, var(--muted));
   }
 
   .empty code {

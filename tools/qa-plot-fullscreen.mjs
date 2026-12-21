@@ -140,6 +140,43 @@ assert.equal(
   'Exit full screen (Esc)',
   'the full-screen button did not switch to exit',
 )
+const fit = await evaluate(`(() => {
+  const root = document.querySelector('.cm-lp-figure')
+  const frame = root?.querySelector('iframe.cm-lp-plot')
+  if (!root || !frame) return null
+  const w = Number(frame.dataset.numtacPlotW)
+  const h = Number(frame.dataset.numtacPlotH)
+  const bw = root.clientWidth || window.innerWidth
+  const bh = root.clientHeight || window.innerHeight
+  const expected = Math.min(bw / w, bh / h, 2)
+  const match = /scale\\(([^)]+)\\)/.exec(frame.style.transform)
+  return {
+    position: frame.style.position,
+    left: frame.style.left,
+    top: frame.style.top,
+    width: frame.style.width,
+    height: frame.style.height,
+    transform: frame.style.transform,
+    expected,
+    actual: match ? Number(match[1]) : null,
+    w,
+    h,
+    caption: getComputedStyle(root.querySelector('figcaption')).display,
+  }
+})()`)
+assert.ok(fit, 'the full-screen figure was not found')
+assert.equal(fit.position, 'absolute', 'the full-screen plot is not positioned absolutely')
+assert.equal(fit.left, '50%', 'the full-screen plot is not horizontally centred')
+assert.equal(fit.top, '50%', 'the full-screen plot is not vertically centred')
+assert.ok(
+  fit.transform.startsWith('translate(-50%, -50%) scale('),
+  `unexpected full-screen transform: ${fit.transform}`,
+)
+assert.equal(fit.width, `${fit.w}px`, 'the plot width was stretched instead of kept natural')
+assert.equal(fit.height, `${fit.h}px`, 'the plot height was stretched instead of kept natural')
+assert.ok(fit.actual !== null && Math.abs(fit.actual - fit.expected) < 0.02,
+  `full-screen scale ${fit.actual} does not match fit ${fit.expected}`)
+assert.equal(fit.caption, 'none', 'the figure caption stayed visible in full screen')
 
 await send('Input.dispatchKeyEvent', {
   type: 'keyDown',
@@ -160,6 +197,14 @@ assert.equal(
   await evaluate(`document.querySelector('.cm-lp-plot-fullscreen')?.getAttribute('title')`),
   'Full screen plot',
   'the full-screen button did not return to its normal title',
+)
+assert.equal(
+  await evaluate(`(() => {
+    const frame = document.querySelector('iframe.cm-lp-plot')
+    return [frame.style.transform, frame.style.position, frame.style.width, frame.style.height].join('|')
+  })()`),
+  '|||',
+  'the full-screen fit styles were not cleared on exit',
 )
 
 const shot = await send('Page.captureScreenshot', { format: 'png' })

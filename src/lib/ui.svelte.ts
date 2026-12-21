@@ -707,7 +707,73 @@ class UiStore {
       this.activeLine ? source.activeLine : 'transparent',
     )
     root.style.setProperty('--cm-code-bg', source.codeBg)
+    root.style.setProperty(
+      '--cm-inline-code-bg',
+      paper
+        ? 'linear-gradient(180deg, rgba(255,252,235,0.94) 0%, rgba(246,231,183,0.68) 100%)'
+        : source.codeBg,
+    )
+    root.style.setProperty(
+      '--cm-codeblock-bg',
+      paper
+        ? 'linear-gradient(180deg, rgba(255,252,238,0.95) 0%, rgba(241,227,187,0.62) 100%)'
+        : source.codeBg,
+    )
+    root.style.setProperty(
+      '--cm-code-gloss',
+      paper
+        ? 'inset 0 1px 0 rgba(255,255,255,0.78), inset 0 0 0 1px rgba(126,99,52,0.14), 0 1px 2px rgba(80,60,30,0.08)'
+        : 'none',
+    )
+    root.style.setProperty(
+      '--cm-codeblock-border',
+      paper ? 'rgba(126,99,52,0.22)' : source.border,
+    )
+    root.style.setProperty(
+      '--cm-codeblock-shadow',
+      paper
+        ? 'inset 0 1px 0 rgba(255,255,255,0.75), 0 2px 6px rgba(82,62,32,0.08)'
+        : 'none',
+    )
     root.style.setProperty('--cm-border', source.border)
+    if (paper) {
+      root.style.setProperty('--outline-bg', '#f0ead9')
+      root.style.setProperty(
+        '--outline-bg-image',
+        'linear-gradient(180deg, rgba(255,255,255,0.26) 0%, rgba(255,255,255,0) 42%), var(--cm-bg-image)',
+      )
+      root.style.setProperty('--outline-backdrop', 'blur(12px) saturate(1.08)')
+      root.style.setProperty('--outline-text', PAPER_INK)
+      root.style.setProperty('--outline-muted', '#7a6a55')
+      root.style.setProperty('--outline-border', 'rgba(78,64,43,0.18)')
+      root.style.setProperty('--outline-border-strong', 'rgba(78,64,43,0.28)')
+      root.style.setProperty('--outline-hover', 'rgba(59,50,38,0.06)')
+      root.style.setProperty('--outline-selected', 'rgba(138,90,43,0.17)')
+      root.style.setProperty(
+        '--outline-head-bg',
+        'linear-gradient(180deg, rgba(255,255,255,0.22), rgba(255,255,255,0.02))',
+      )
+      root.style.setProperty(
+        '--outline-shadow',
+        'inset -1px 0 0 rgba(78,64,43,0.14), inset 0 1px 0 rgba(255,255,255,0.5), 2px 0 12px rgba(70,55,30,0.08)',
+      )
+    } else {
+      for (const name of [
+        '--outline-bg',
+        '--outline-bg-image',
+        '--outline-backdrop',
+        '--outline-text',
+        '--outline-muted',
+        '--outline-border',
+        '--outline-border-strong',
+        '--outline-hover',
+        '--outline-selected',
+        '--outline-head-bg',
+        '--outline-shadow',
+      ]) {
+        root.style.removeProperty(name)
+      }
+    }
     root.style.setProperty('--cm-font', editorFontStack(this.editorFont))
     root.style.setProperty('--cm-line-height', String(this.editorLineHeight))
   }

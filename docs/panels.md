@@ -80,10 +80,18 @@ Instructions, Results and the ScratchPad share `ProseStage`.
   the data dump named in the caption, and the problems found. The divider is
   the same editor/preview split used by Draft and Publish.
 - HTML plots rendered in the live editor (Results, and markdown previews in
-  Draft/Publish) carry a **⛶ Full screen plot** button at the top-right; it
-  fills the screen for inspection and returns with the same button or Esc.
+  Draft/Publish) carry a **⛶ Full screen plot** button at the top-right. The
+  full-screen view follows the CERFACS notebook figure template: the plot keeps
+  its natural layout size, is centred with `translate(-50%, -50%)`, and is
+  uniformly scaled to fit the screen, capped at 2× (`data-fs-max` can override
+  per figure). Return with Esc.
 - Plot figures and the Plots pane (Results/Present) also carry **📁 Reveal in
   Finder**, which locates the file on disk in the OS file manager.
+- Fenced code blocks render as a code block while the cursor is outside them;
+  moving the cursor into the block reveals its raw Markdown (fences included).
+  On the Paper background, inline code and code blocks get a warm highlighter
+  wash with a subtle glossy inset edge, and the outline pane uses the slightly
+  darkened paper surface with grain and a soft glass blur.
 
 ## ScratchPad
 

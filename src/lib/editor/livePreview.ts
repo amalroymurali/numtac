@@ -22,6 +22,7 @@ import {
   keymap,
   type DecorationSet,
 } from '@codemirror/view'
+import { applyPlotFit, preparePlotFit, resetPlotFit } from '../plotFit'
 
 const hidden = Decoration.replace({})
 
@@ -50,8 +51,19 @@ function setPlotButton(button: HTMLButtonElement, full: boolean): void {
   button.textContent = full ? '✕' : '⛶'
 }
 
+function fitFullPlot(): void {
+  const root = fullPlotRoot
+  if (!root) return
+  const frame = root.querySelector<HTMLIFrameElement>('iframe.cm-lp-plot')
+  if (frame) applyPlotFit(root, frame, true)
+}
+
 function restorePlotFullscreen(): void {
-  if (fullPlotRoot) fullPlotRoot.classList.remove('cm-lp-plot-maximized')
+  if (fullPlotRoot) {
+    fullPlotRoot.classList.remove('cm-lp-plot-maximized')
+    const frame = fullPlotRoot.querySelector<HTMLIFrameElement>('iframe.cm-lp-plot')
+    if (frame) resetPlotFit(frame)
+  }
   if (fullPlotButton) setPlotButton(fullPlotButton, false)
   fullPlotRoot = null
   fullPlotButton = null
@@ -71,25 +83,36 @@ async function togglePlotFullscreen(root: HTMLElement, button: HTMLButtonElement
     return
   }
   if (fullPlotRoot) await exitPlotFullscreen()
+  const frame = root.querySelector<HTMLIFrameElement>('iframe.cm-lp-plot')
+  if (frame) preparePlotFit(frame)
   fullPlotRoot = root
   fullPlotButton = button
   try {
     await root.requestFullscreen()
     if (document.fullscreenElement !== root) throw new Error('fullscreen refused')
+    fitFullPlot()
     setPlotButton(button, true)
   } catch {
     // Some webviews refuse element fullscreen; fill the window instead.
     fullPlotMaximized = true
     root.classList.add('cm-lp-plot-maximized')
+    fitFullPlot()
     setPlotButton(button, true)
   }
 }
 
 if (typeof window !== 'undefined') {
   document.addEventListener('fullscreenchange', () => {
-    if (!document.fullscreenElement && fullPlotRoot && !fullPlotMaximized) {
+    if (!fullPlotRoot) return
+    if (document.fullscreenElement === fullPlotRoot) {
+      fitFullPlot()
+    } else if (!fullPlotMaximized) {
       restorePlotFullscreen()
     }
+  })
+  window.addEventListener('resize', () => {
+    if (!fullPlotRoot) return
+    if (document.fullscreenElement === fullPlotRoot || fullPlotMaximized) fitFullPlot()
   })
   window.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && fullPlotMaximized && fullPlotRoot) {
@@ -209,6 +232,49 @@ class MathWidget extends WidgetType {
     })
 
     return node
+  }
+
+  ignoreEvent(): boolean {
+    return true
+  }
+}
+
+class CodeBlockWidget extends WidgetType {
+  constructor(
+    readonly from: number,
+    readonly to: number,
+    readonly code: string,
+    readonly language: string,
+  ) {
+    super()
+  }
+
+  eq(other: WidgetType): boolean {
+    return (
+      other instanceof CodeBlockWidget &&
+      other.from === this.from &&
+      other.to === this.to &&
+      other.code === this.code &&
+      other.language === this.language
+    )
+  }
+
+  toDOM(): HTMLElement {
+    const root = document.createElement('pre')
+    root.className = 'cm-lp-codeblock'
+    if (this.language) {
+      root.dataset.language = this.language
+      root.setAttribute('aria-label', `${this.language} code block`)
+    }
+    const code = document.createElement('code')
+    code.textContent = this.code
+    root.append(code)
+    root.addEventListener('mousedown', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      figureHandler?.(this.from)
+    })
+    return root
   }
 
   ignoreEvent(): boolean {
@@ -455,7 +521,6 @@ function build(state: EditorState): Built {
   const ranges: Range[] = []
   const mathRanges: Range[] = []
   let inFrontmatter = false
-  let inFence = false
   let orderedNext = 0
   let orderedIndent = ''
   let inOrdered = false
@@ -477,14 +542,36 @@ function build(state: EditorState): Built {
       index += 1
       continue
     }
-    if (/^\s*(```|~~~)/.test(text)) {
-      inFence = !inFence
-      index += 1
-      continue
-    }
-    if (inFence) {
-      index += 1
-      continue
+
+    // A fenced code block renders as a code block while the cursor is outside
+    // it; entering the block reveals the raw Markdown (fences included).
+    const fenceOpen = /^\s*(`{3,}|~{3,})[ \t]*([^\s`]*)[ \t]*$/.exec(text)
+    if (fenceOpen) {
+      const marker = fenceOpen[1]
+      const fenceChar = marker[0] === '`' ? '`' : '~'
+      const close = new RegExp(`^\\s*${fenceChar}{${marker.length},}\\s*$`)
+      let closing = index + 1
+      while (closing <= doc.lines && !close.test(doc.line(closing).text)) closing += 1
+      if (closing <= doc.lines) {
+        const from = line.from
+        const to = doc.line(closing).to
+        if (!isActive(state, from, to)) {
+          const codeLines: string[] = []
+          for (let cursor = index + 1; cursor < closing; cursor += 1) {
+            codeLines.push(doc.line(cursor).text)
+          }
+          ranges.push({
+            from,
+            to,
+            value: Decoration.replace({
+              widget: new CodeBlockWidget(from, to, codeLines.join('\n'), fenceOpen[2] || ''),
+              block: true,
+            }),
+          })
+        }
+        index = closing + 1
+        continue
+      }
     }
 
     // A `$$` block over several lines is one block widget, always rendered.
@@ -823,9 +910,36 @@ export const livePreviewTheme = EditorView.theme({
   '.cm-lp-code': {
     fontFamily: 'var(--cm-font)',
     fontSize: '0.9em',
-    background: 'var(--cm-code-bg)',
-    borderRadius: '3px',
-    padding: '0.05em 0.25em',
+    color: 'var(--cm-text)',
+    background: 'var(--cm-inline-code-bg, var(--cm-code-bg))',
+    borderRadius: '4px',
+    padding: '0.06em 0.3em',
+    boxShadow: 'var(--cm-code-gloss, none)',
+  },
+  '.cm-lp-codeblock': {
+    display: 'block',
+    margin: '0.55em 0',
+    padding: '0.6em 0.8em',
+    border: '1px solid var(--cm-codeblock-border, var(--cm-border))',
+    borderRadius: '7px',
+    background: 'var(--cm-codeblock-bg, var(--cm-code-bg))',
+    boxShadow: 'var(--cm-codeblock-shadow, none)',
+    color: 'var(--cm-text)',
+    fontFamily: 'var(--cm-font)',
+    fontSize: '0.86em',
+    lineHeight: '1.5',
+    whiteSpace: 'pre',
+    overflowX: 'auto',
+    cursor: 'pointer',
+    tabSize: '4',
+  },
+  '.cm-lp-codeblock code': {
+    fontFamily: 'inherit',
+    background: 'none',
+    padding: '0',
+    border: 'none',
+    boxShadow: 'none',
+    color: 'inherit',
   },
   '.cm-lp-link': {
     color: 'var(--cm-accent)',
@@ -992,14 +1106,16 @@ export const livePreviewTheme = EditorView.theme({
     opacity: '1',
   },
   '.cm-lp-figure:fullscreen, .cm-lp-figure.cm-lp-plot-maximized': {
-    display: 'flex',
-    flexDirection: 'column',
+    display: 'block',
+    position: 'relative',
     width: '100vw',
     height: '100vh',
     margin: '0',
     padding: '0',
+    border: 'none',
     borderRadius: '0',
     background: '#fff',
+    overflow: 'hidden',
     cursor: 'default',
   },
   '.cm-lp-figure.cm-lp-plot-maximized': {
@@ -1008,10 +1124,14 @@ export const livePreviewTheme = EditorView.theme({
     zIndex: '1000',
   },
   '.cm-lp-figure:fullscreen .cm-lp-plot, .cm-lp-figure.cm-lp-plot-maximized .cm-lp-plot': {
-    flex: '1',
-    height: 'auto',
-    border: 'none',
+    maxWidth: 'none !important',
+    maxHeight: 'none !important',
+    border: 'none !important',
     borderRadius: '0',
+    background: '#fff',
+  },
+  '.cm-lp-figure:fullscreen figcaption, .cm-lp-figure.cm-lp-plot-maximized figcaption, .cm-lp-figure:fullscreen .cm-lp-figure-edit, .cm-lp-figure.cm-lp-plot-maximized .cm-lp-figure-edit, .cm-lp-figure:fullscreen .cm-lp-plot-fullscreen, .cm-lp-figure.cm-lp-plot-maximized .cm-lp-plot-fullscreen, .cm-lp-figure:fullscreen .cm-lp-plot-reveal, .cm-lp-figure.cm-lp-plot-maximized .cm-lp-plot-reveal': {
+    display: 'none',
   },
   '.cm-lp-figure figcaption': {
     fontSize: '0.78em',

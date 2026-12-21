@@ -1669,7 +1669,7 @@
     min-height: 0;
     min-width: 0;
     overflow: hidden;
-    background: var(--panel);
+    background: var(--outline-bg, var(--panel));
   }
 
   .split {
@@ -1698,7 +1698,7 @@
   .gutter {
     position: relative;
     min-height: 0;
-    background: var(--panel);
+    background: var(--outline-bg, var(--panel));
     cursor: col-resize;
     touch-action: none;
   }

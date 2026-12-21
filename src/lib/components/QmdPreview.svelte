@@ -2,6 +2,7 @@
   import { revealPlot } from '../api'
   import { describeError } from '../errors'
   import { renderQmd } from '../markdown/render'
+  import { applyPlotFit, preparePlotFit, resetPlotFit } from '../plotFit'
   import { study } from '../study.svelte'
 
   let {
@@ -48,8 +49,15 @@
     button.textContent = full ? '✕' : '⛶'
   }
 
+  function fitWrap(wrap: HTMLElement): void {
+    const frame = wrap.querySelector<HTMLIFrameElement>('iframe.plot-embed')
+    if (frame) applyPlotFit(wrap, frame, true)
+  }
+
   function resetWrap(wrap: HTMLElement): void {
     wrap.classList.remove('maximized')
+    const frame = wrap.querySelector<HTMLIFrameElement>('iframe.plot-embed')
+    if (frame) resetPlotFit(frame)
     const button = wrap.querySelector<HTMLButtonElement>('.plot-fullscreen')
     if (button) setButtonState(button, false)
   }
@@ -71,15 +79,19 @@
       return
     }
     if (activeWrap && activeWrap !== wrap) await exitPlotFullscreen()
+    const frame = wrap.querySelector<HTMLIFrameElement>('iframe.plot-embed')
+    if (frame) preparePlotFit(frame)
     activeWrap = wrap
     try {
       await wrap.requestFullscreen()
       isFullscreen = document.fullscreenElement === wrap
+      fitWrap(wrap)
       if (button) setButtonState(button, true)
     } catch {
       // Some webviews refuse element fullscreen; fill the window instead.
       maximized = true
       wrap.classList.add('maximized')
+      fitWrap(wrap)
       if (button) setButtonState(button, true)
     }
   }
@@ -87,13 +99,22 @@
   $effect(() => {
     const sync = () => {
       isFullscreen = Boolean(activeWrap && document.fullscreenElement === activeWrap)
-      if (!document.fullscreenElement && activeWrap && !maximized) {
+      if (activeWrap && document.fullscreenElement === activeWrap) {
+        fitWrap(activeWrap)
+      } else if (!document.fullscreenElement && activeWrap && !maximized) {
         resetWrap(activeWrap)
         activeWrap = null
       }
     }
+    const resize = () => {
+      if (activeWrap && (document.fullscreenElement === activeWrap || maximized)) fitWrap(activeWrap)
+    }
     document.addEventListener('fullscreenchange', sync)
-    return () => document.removeEventListener('fullscreenchange', sync)
+    window.addEventListener('resize', resize)
+    return () => {
+      document.removeEventListener('fullscreenchange', sync)
+      window.removeEventListener('resize', resize)
+    }
   })
 
   async function revealSource(source: string): Promise<void> {
@@ -308,12 +329,15 @@
 
   .qmd-body :global(.plot-frame:fullscreen),
   .qmd-body :global(.plot-frame.maximized) {
+    position: relative;
     width: 100vw;
     height: 100vh;
     margin: 0;
+    padding: 0;
     border: 0;
     border-radius: 0;
     background: #fff;
+    overflow: hidden;
   }
 
   .qmd-body :global(.plot-frame.maximized) {
@@ -330,6 +354,22 @@
     border: 0;
     border-radius: 0;
     background: #fff;
+  }
+
+  .qmd-body :global(.plot-frame:fullscreen .plot-embed),
+  .qmd-body :global(.plot-frame.maximized .plot-embed) {
+    max-width: none !important;
+    max-height: none !important;
+    border: none !important;
+    border-radius: 0;
+    background: #fff;
+  }
+
+  .qmd-body :global(.plot-frame:fullscreen .plot-fullscreen),
+  .qmd-body :global(.plot-frame.maximized .plot-fullscreen),
+  .qmd-body :global(.plot-frame:fullscreen .plot-reveal),
+  .qmd-body :global(.plot-frame.maximized .plot-reveal) {
+    display: none;
   }
 
   .qmd-body :global(.plot-fullscreen),
