@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { initialStudy } from './lib/api'
+  import { activeEditor } from './lib/activeEditor.svelte'
   import ChapterList from './lib/components/ChapterList.svelte'
   import NewChapterDialog from './lib/components/NewChapterDialog.svelte'
   import StagePane from './lib/components/StagePane.svelte'
@@ -9,6 +10,7 @@
   import StageTabs from './lib/components/StageTabs.svelte'
   import { startColumnDrag } from './lib/drag'
   import { docs } from './lib/docs.svelte'
+  import { formatTables } from './lib/editor/tableFormat'
   import { isTextStage, type Stage } from './lib/stages'
   import { study } from './lib/study.svelte'
   import { FONT_DEFAULT, FONT_MAX, FONT_MIN, ui } from './lib/ui.svelte'
@@ -17,9 +19,22 @@
     await study.chooseRoot()
   }
 
+  /** Aligns the live editor's tables in place so save keeps cursor and undo. */
+  function formatActiveTables(): void {
+    const handle = activeEditor.handle
+    if (!handle) return
+    const doc = handle.text()
+    const next = formatTables(doc)
+    if (next === doc) return
+    const cursor = Math.min(handle.cursorOffset(), next.length)
+    handle.replaceRange(0, doc.length, next)
+    handle.selectRange(cursor, cursor)
+  }
+
   async function saveCurrent(): Promise<void> {
     const chapter = study.selected
     if (!chapter || !isTextStage(study.stage) || study.stage === 'decisions') return
+    formatActiveTables()
     await docs.save(chapter.id, study.stage)
   }
 

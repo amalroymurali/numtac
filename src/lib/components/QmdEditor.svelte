@@ -31,6 +31,7 @@
     mode = 'source',
     onAgentKey,
     onMathKey,
+    onTableKey,
     handle = $bindable(null),
   }: {
     text: string
@@ -46,6 +47,8 @@
     onAgentKey?: () => void
     /** ⇧⌘M inside the editor. */
     onMathKey?: () => void
+    /** ⌥⇧F inside the editor. */
+    onTableKey?: () => void
     handle?: EditorHandle | null
   } = $props()
 
@@ -114,6 +117,16 @@
           },
         },
       ]),
+      EditorView.domEventHandlers({
+        keydown(event) {
+          if (event.altKey && event.shiftKey && event.code === 'KeyF') {
+            event.preventDefault()
+            onTableKey?.()
+            return true
+          }
+          return false
+        },
+      }),
       wrap.of(ui.wordWrap ? EditorView.lineWrapping : []),
       EditorView.updateListener.of((update) => {
         if (update.docChanged) editorBridge.notify(update.state.doc.toString())

@@ -130,8 +130,118 @@ assert.equal(
   `pipes are not aligned: ${JSON.stringify(tableLines)}`,
 )
 
+const readTableLines = async () => {
+  const all = JSON.parse(
+    await evaluate(
+      `JSON.stringify([...document.querySelectorAll('.cm-line')].map((line) => line.textContent))`,
+    ),
+  )
+  return all.filter((text) =>
+    ['| Name', '| ---', '| alpha', '| b ', '| X', '| 1', '| Y', '| 2'].some((prefix) =>
+      text.startsWith(prefix),
+    ),
+  )
+}
+
+const insertTableText = async (text) => {
+  await evaluate(`document.querySelector('.cm-content').focus()`)
+  await send('Input.dispatchKeyEvent', {
+    type: 'keyDown',
+    key: 'a',
+    code: 'KeyA',
+    modifiers: 4,
+  })
+  await send('Input.dispatchKeyEvent', {
+    type: 'keyUp',
+    key: 'a',
+    code: 'KeyA',
+    modifiers: 4,
+  })
+  await send('Input.insertText', { text })
+  await sleep(300)
+}
+
+const aligned = (lines) => {
+  const positions = lines.map((line) =>
+    Array.from(line).flatMap((char, index) => (char === '|' ? [index] : [])).join(','),
+  )
+  return new Set(positions).size === 1
+}
+
+const secondTable = [
+  '| X | Y |',
+  '| --- | --- |',
+  '| 1 | 2 |',
+].join('\n')
+await insertTableText(secondTable)
+await send('Input.dispatchKeyEvent', {
+  type: 'keyDown',
+  key: 'Ï',
+  code: 'KeyF',
+  modifiers: 9,
+  windowsVirtualKeyCode: 70,
+  nativeVirtualKeyCode: 70,
+})
+await send('Input.dispatchKeyEvent', {
+  type: 'keyUp',
+  key: 'Ï',
+  code: 'KeyF',
+  modifiers: 9,
+  windowsVirtualKeyCode: 70,
+  nativeVirtualKeyCode: 70,
+})
+await sleep(300)
+assert.equal(await evaluate(`document.querySelector('.docbar .dirty') !== null`), true)
+const shortcutLines = await readTableLines()
+assert.equal(shortcutLines.length, 3, `shortcut table lines: ${JSON.stringify(shortcutLines)}`)
+assert.equal(aligned(shortcutLines), true, `shortcut did not align: ${JSON.stringify(shortcutLines)}`)
+
+const thirdTable = [
+  '| Name | Value |',
+  '| --- | --- |',
+  '| alpha | 1 |',
+  '| b | 22 |',
+].join('\n')
+await insertTableText(thirdTable)
+const saveClicked = await evaluate(`(() => {
+  const button = document.querySelector('.docbar button.save')
+  if (!button || button.disabled) return false
+  button.click()
+  return true
+})()`)
+assert.equal(saveClicked, true, 'the Save button was unavailable')
+await waitFor(
+  `document.querySelector('.docbar .dirty') === null`,
+  4_000,
+  'the table to be aligned and saved',
+)
+const savedLines = await readTableLines()
+assert.equal(savedLines.length, 4, `saved table lines: ${JSON.stringify(savedLines)}`)
+assert.equal(aligned(savedLines), true, `save did not align: ${JSON.stringify(savedLines)}`)
+
+// Save must keep the editor history: undo restores the unaligned source.
+await send('Input.dispatchKeyEvent', {
+  type: 'keyDown',
+  key: 'z',
+  code: 'KeyZ',
+  modifiers: 4,
+})
+await send('Input.dispatchKeyEvent', {
+  type: 'keyUp',
+  key: 'z',
+  code: 'KeyZ',
+  modifiers: 4,
+})
+await sleep(300)
+const undoneLines = await readTableLines()
+assert.equal(
+  aligned(undoneLines),
+  false,
+  `undo after save did not restore the source: ${JSON.stringify(undoneLines)}`,
+)
+
 const shot = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(shot.data, 'base64'))
-console.log('table-align: the Format tables button aligns every pipe')
+console.log('table-align: button, ⌥⇧F and save align every pipe; save keeps undo')
 console.log(`screenshot: ${out}`)
 socket.close()

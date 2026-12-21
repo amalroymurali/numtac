@@ -1,7 +1,8 @@
 // Pretty-print Markdown pipe tables so their columns line up in source mode.
 // The buffer stays plain Markdown: only whitespace inside table rows changes.
 
-const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/
+const TABLE_SEPARATOR =
+  /^\s*(?:>\s?)*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/
 
 interface ParsedRow {
   prefix: string

@@ -47,8 +47,10 @@
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
   }
 
-  function save() {
-    void docs.save(chapter.id, stage)
+  async function save() {
+    formatAllTables()
+    await docs.save(chapter.id, stage)
+    notice = null
   }
 
   function reload() {
@@ -75,12 +77,7 @@
     notice = 'Tables aligned — ⌘S to save.'
   }
 
-  function onKeydown(event: KeyboardEvent): void {
-    if (event.altKey && event.shiftKey && event.key.toLowerCase() === 'f') {
-      event.preventDefault()
-      formatAllTables()
-    }
-  }
+
 
   function startSplitDrag(event: PointerEvent): void {
     const rect = splitEl?.getBoundingClientRect()
@@ -130,8 +127,6 @@
     }
   }
 </script>
-
-<svelte:window onkeydown={onKeydown} />
 
 <div class="workspace">
   <div class="docbar">
@@ -235,6 +230,7 @@
               revision={entry.revision}
               onChange={onEdit}
               onSelection={setActiveOffset}
+              onTableKey={formatAllTables}
             />
           </div>
         </div>

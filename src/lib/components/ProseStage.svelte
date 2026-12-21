@@ -170,8 +170,10 @@
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
   }
 
-  function save(): void {
-    void docs.save(chapter.id, stage)
+  async function save(): Promise<void> {
+    formatAllTables()
+    await docs.save(chapter.id, stage)
+    notice = null
   }
 
   function reload(): void {
@@ -387,7 +389,7 @@
 
   /** Pads every Markdown pipe table in the document so its columns line up. */
   function formatAllTables(): void {
-    if (!handle || !entry?.file) return
+    if (!handle || !entry?.file || !canFormat) return
 
     const doc = handle.text()
     const next = formatTables(doc)
@@ -593,11 +595,6 @@
   }
 
   function onKeydown(event: KeyboardEvent): void {
-    if (event.altKey && event.shiftKey && event.key.toLowerCase() === 'f') {
-      event.preventDefault()
-      formatAllTables()
-      return
-    }
     if (event.key !== 'Escape') return
     if (tableOpen) {
       event.preventDefault()
@@ -737,6 +734,7 @@
         mode="live"
         onAgentKey={openAgent}
         onMathKey={insertMath}
+        onTableKey={formatAllTables}
         onChange={onEdit}
         onSelection={setActiveOffset}
       />

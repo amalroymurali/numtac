@@ -89,6 +89,20 @@ test('keeps leading indentation on an indented table', () => {
   assert.equal(formatTables(input), expected)
 })
 
+test('keeps the blockquote prefix on a quoted table', () => {
+  const input = [
+    '> | A | B |',
+    '> | --- | --- |',
+    '> | x | y |',
+  ].join('\n')
+  const expected = [
+    '> | A   | B   |',
+    '> | --- | --- |',
+    '> | x   | y   |',
+  ].join('\n')
+  assert.equal(formatTables(input), expected)
+})
+
 test('aligns a borderless pipe table without adding outer pipes', () => {
   const input = [
     'a | b',
