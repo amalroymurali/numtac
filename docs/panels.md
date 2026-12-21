@@ -35,6 +35,7 @@ The app menu carries every studio command, and the same keys work without it.
 | ⌘1 … ⌘8 | jump to a panel, in tab-strip order (⌘7 Dashboard, ⌘8 Decisions) |
 | Alt+← / Alt+→ | move the current tab left or right |
 | ⌘⏎ | Agent at cursor |
+| ⌥⇧F | align Markdown tables |
 | Esc | close a dialog or popover |
 
 The panel numbers follow the tabs **as displayed**: dragging a tab changes which
@@ -53,6 +54,11 @@ Instructions, Results and the ScratchPad share `ProseStage`.
   an unsigned proposal. Several drafts may sit in one file.
 - **Plot…** inserts a `plots/` figure at the cursor as
   `![caption](plots/file.html){#fig-id}`.
+- **Align Markdown tables** (▤ in the format bar, or ⌥⇧F) pads every pipe
+  table in the document so its columns line up in the source view; it is
+  undoable with ⌘Z. Saving (⌘S) applies the same alignment before writing the
+  file, and the docbar says `Saved — tables aligned` when it changed the text.
+  Frontmatter, fenced code blocks and non-table text are left untouched.
 - **✦ Agent at cursor** (⌘⏎) opens the insertion popover: it signs an `insert`
   decision, streams the model's **Thinking** and **Writing** as they happen,
   and inserts the cleaned text in one transaction only when the run finishes.

@@ -26,6 +26,7 @@
     wrapSelection,
     type LinePrefix,
   } from '../editor/format'
+  import { formatTables } from '../editor/tableFormat'
   import type { EditorHandle } from '../editor/handle'
   import {
     setFigureHandler,
@@ -384,6 +385,22 @@
     tableOpen = false
   }
 
+  /** Pads every Markdown pipe table in the document so its columns line up. */
+  function formatAllTables(): void {
+    if (!handle || !entry?.file) return
+
+    const doc = handle.text()
+    const next = formatTables(doc)
+    if (next === doc) {
+      notice = 'Tables are already aligned.'
+      return
+    }
+    const cursor = Math.min(handle.cursorOffset(), next.length)
+    handle.replaceRange(0, doc.length, next)
+    handle.selectRange(cursor, cursor)
+    notice = 'Tables aligned — ⌘S to save.'
+  }
+
   /** Inserts `![caption](plots/<file>){#fig-…}` after the current block. */
   function insertPlot(plot: PlotEntry): void {
     if (!handle || !entry?.file) return
@@ -576,6 +593,11 @@
   }
 
   function onKeydown(event: KeyboardEvent): void {
+    if (event.altKey && event.shiftKey && event.key.toLowerCase() === 'f') {
+      event.preventDefault()
+      formatAllTables()
+      return
+    }
     if (event.key !== 'Escape') return
     if (tableOpen) {
       event.preventDefault()
@@ -859,6 +881,9 @@
         disabled={!canFormat} onclick={() => format('codeblock')}><span class="fmt-mono">{'{ }'}</span></button>
       <button type="button" class="fmt table-trigger" title="Insert a table" aria-label="Insert a table"
         disabled={!canFormat} onclick={openTable}>▦</button>
+      <button type="button" class="fmt" title="Align Markdown tables"
+        aria-label="Align Markdown tables" disabled={!canFormat}
+        onclick={formatAllTables}>▤</button>
     </div>
 
     <div class="format-group insert">

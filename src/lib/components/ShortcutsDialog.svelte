@@ -34,6 +34,7 @@
       title: 'Editor',
       rows: [
         { keys: ['⌘', '⏎'], what: 'Agent at cursor (draft into the buffer)' },
+        { keys: ['⌥', '⇧', 'F'], what: 'Align Markdown tables' },
         { keys: ['Esc'], what: 'Close a dialog or popover' },
       ],
     },

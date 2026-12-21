@@ -4,6 +4,7 @@
   import { activeEditor } from '../activeEditor.svelte'
   import { startColumnDrag } from '../drag'
   import { docs } from '../docs.svelte'
+  import { formatTables } from '../editor/tableFormat'
   import type { EditorHandle } from '../editor/handle'
   import type { Stage } from '../stages'
   import { ui } from '../ui.svelte'
@@ -17,6 +18,7 @@
   let splitEl = $state<HTMLDivElement>()
   let handle = $state<EditorHandle | null>(null)
   let activeOffset = $state(0)
+  let notice = $state<string | null>(null)
 
   $effect(() => {
     const current = handle
@@ -55,6 +57,29 @@
 
   function onEdit(text: string) {
     docs.setText(chapter.id, stage, text)
+    notice = null
+  }
+
+  /** Pads every Markdown pipe table in the document so its columns line up. */
+  function formatAllTables(): void {
+    if (!handle || !entry?.file) return
+    const doc = handle.text()
+    const next = formatTables(doc)
+    if (next === doc) {
+      notice = 'Tables are already aligned.'
+      return
+    }
+    const cursor = Math.min(handle.cursorOffset(), next.length)
+    handle.replaceRange(0, doc.length, next)
+    handle.selectRange(cursor, cursor)
+    notice = 'Tables aligned — ⌘S to save.'
+  }
+
+  function onKeydown(event: KeyboardEvent): void {
+    if (event.altKey && event.shiftKey && event.key.toLowerCase() === 'f') {
+      event.preventDefault()
+      formatAllTables()
+    }
   }
 
   function startSplitDrag(event: PointerEvent): void {
@@ -106,11 +131,15 @@
   }
 </script>
 
+<svelte:window onkeydown={onKeydown} />
+
 <div class="workspace">
   <div class="docbar">
     <span class="file">{stage}.qmd</span>
     {#if entry?.dirty}
       <span class="dirty" title="Unsaved changes">● unsaved</span>
+    {:else if notice}
+      <span class="ok">{notice}</span>
     {:else if entry?.notice}
       <span class="ok">{entry.notice}</span>
     {/if}
@@ -131,6 +160,14 @@
       title={ui.outlineOpen ? 'Hide the document outline' : 'Show the document outline'}
       onclick={toggleOutline}
     >☰</button>
+    <button
+      type="button"
+      class="outline-toggle"
+      title="Align Markdown tables (⌥⇧F)"
+      aria-label="Align Markdown tables"
+      disabled={!entry?.file || !handle}
+      onclick={formatAllTables}
+    >▤</button>
     <button
       type="button"
       class="save"

@@ -12,6 +12,7 @@ import {
   type ProvenanceReport,
   type StageFile,
 } from './api'
+import { formatTables } from './editor/tableFormat'
 import { describeError } from './errors'
 import { isTextStage, type Stage } from './stages'
 
@@ -159,12 +160,15 @@ class DocsStore {
     if (!entry || !entry.file || entry.saving || !entry.dirty) return
 
     this.entries[key] = { ...entry, saving: true, error: null, notice: null }
+    const formatted =
+      entry.stage === 'decisions' ? entry.buffer : formatTables(entry.buffer)
+    const aligned = formatted !== entry.buffer
 
     try {
       const outcome = await saveStageFile(
         entry.chapterPath,
         entry.stage,
-        entry.buffer,
+        formatted,
         entry.file.fingerprint,
       )
       this.entries[key] = {
@@ -173,8 +177,9 @@ class DocsStore {
         buffer: outcome.file.text,
         dirty: false,
         saving: false,
+        revision: this.entries[key].revision + (aligned ? 1 : 0),
         saveEpoch: this.entries[key].saveEpoch + 1,
-        notice: 'Saved',
+        notice: aligned ? 'Saved — tables aligned' : 'Saved',
         provenance: outcome.provenance ?? this.entries[key].provenance,
       }
     } catch (cause) {
