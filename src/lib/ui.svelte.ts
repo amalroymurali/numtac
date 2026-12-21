@@ -22,6 +22,7 @@ const CURSOR_COLOR_KEY = 'numtac.cursorColor'
 const CURSOR_BLINK_KEY = 'numtac.cursorBlink'
 const SELECTION_COLOR_KEY = 'numtac.selectionColor'
 const EDITOR_PALETTE_KEY = 'numtac.editorPalette'
+const EDITOR_BACKGROUND_KEY = 'numtac.editorBackground'
 const LINE_NUMBERS_KEY = 'numtac.editorLineNumbers'
 const ACTIVE_LINE_KEY = 'numtac.editorActiveLine'
 const WORD_WRAP_KEY = 'numtac.editorWordWrap'
@@ -72,9 +73,17 @@ export const LINE_HEIGHT_DEFAULT = 1.65
 export const EDITOR_FONT_DEFAULT = 'system'
 export const CURSOR_DEFAULT: CursorStyle = 'line'
 export const PALETTE_DEFAULT: EditorPaletteId = 'studio'
+export const PAPER_BG = '#f9f4e2'
+export const PAPER_BG_IMAGE = 'url("/paper-grain.png")'
 
 export type CursorStyle = 'line' | 'block' | 'underline'
 export type EditorPaletteId = 'studio' | 'light' | 'dark' | 'sepia' | 'nord'
+export type EditorBackgroundId = 'palette' | 'paper'
+export const BACKGROUND_DEFAULT: EditorBackgroundId = 'palette'
+export const EDITOR_BACKGROUNDS: { id: EditorBackgroundId; label: string }[] = [
+  { id: 'palette', label: 'Palette' },
+  { id: 'paper', label: 'Paper (CERFACS)' },
+]
 
 export interface EditorPalette {
   id: EditorPaletteId
@@ -340,6 +349,7 @@ class UiStore {
   /** `''` follows the palette. */
   selectionColor = $state('')
   editorPalette = $state<EditorPaletteId>(PALETTE_DEFAULT)
+  editorBackground = $state<EditorBackgroundId>(BACKGROUND_DEFAULT)
   lineNumbers = $state(true)
   activeLine = $state(true)
   wordWrap = $state(true)
@@ -391,6 +401,11 @@ class UiStore {
       EDITOR_PALETTE_KEY,
       PALETTE_DEFAULT,
       EDITOR_PALETTES.map((palette) => palette.id),
+    )
+    this.editorBackground = readChoice(
+      EDITOR_BACKGROUND_KEY,
+      BACKGROUND_DEFAULT,
+      EDITOR_BACKGROUNDS.map((background) => background.id),
     )
     this.lineNumbers = readFlag(LINE_NUMBERS_KEY, true)
     this.activeLine = readFlag(ACTIVE_LINE_KEY, true)
@@ -567,6 +582,14 @@ class UiStore {
     this.applyEditor()
   }
 
+  setEditorBackground(value: EditorBackgroundId): void {
+    this.editorBackground = EDITOR_BACKGROUNDS.some((background) => background.id === value)
+      ? value
+      : BACKGROUND_DEFAULT
+    writeString(EDITOR_BACKGROUND_KEY, this.editorBackground)
+    this.applyEditor()
+  }
+
   setLineNumbers(value: boolean): void {
     this.lineNumbers = value
     write(LINE_NUMBERS_KEY, value)
@@ -591,6 +614,7 @@ class UiStore {
     this.setCursorBlink(true)
     this.setSelectionColor('')
     this.setEditorPalette(PALETTE_DEFAULT)
+    this.setEditorBackground(BACKGROUND_DEFAULT)
     this.setLineNumbers(true)
     this.setActiveLine(true)
     this.setWordWrap(true)
@@ -646,7 +670,9 @@ class UiStore {
     const palette =
       EDITOR_PALETTES.find((entry) => entry.id === this.editorPalette) ??
       EDITOR_PALETTES[0]
-    root.style.setProperty('--cm-bg', palette.bg)
+    const paper = this.editorBackground === 'paper'
+    root.style.setProperty('--cm-bg', paper ? PAPER_BG : palette.bg)
+    root.style.setProperty('--cm-bg-image', paper ? PAPER_BG_IMAGE : 'none')
     root.style.setProperty('--cm-text', palette.text)
     root.style.setProperty('--cm-muted', palette.muted)
     root.style.setProperty('--cm-accent', palette.accent)

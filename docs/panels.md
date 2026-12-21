@@ -19,7 +19,10 @@ collapsed state is remembered across restarts, like the pane width.
 
 **Preferences** opens from the **⚙** button in the header or from the app menu's
 **Settings…** item (**⌘,**). Both show the same dialog: document text size,
-editor font and colours, and the panel layout.
+editor font and colours, and the panel layout. Under **Editor → Background**
+the source editor surface can follow the selected palette or use the CERFACS
+notebook **Paper** texture (`#f9f4e2` with the 80 px grain tile); **Reset
+editor** returns it to Palette.
 
 ## Keyboard shortcuts
 

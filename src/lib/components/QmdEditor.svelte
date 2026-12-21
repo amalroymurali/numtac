@@ -279,7 +279,9 @@
     height: 100%;
     min-height: 0;
     overflow: hidden;
-    background: var(--cm-bg);
+    background-color: var(--cm-bg);
+    background-image: var(--cm-bg-image);
+    background-repeat: repeat;
   }
 
   .editor-host :global(.cm-editor) {
@@ -287,7 +289,9 @@
   }
 
   .editor-host.live {
-    background: var(--cm-bg);
+    background-color: var(--cm-bg);
+    background-image: var(--cm-bg-image);
+    background-repeat: repeat;
   }
 
   .editor-host :global(.cm-cursor) {

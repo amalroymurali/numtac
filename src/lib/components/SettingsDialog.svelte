@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     CURSOR_STYLES,
+    EDITOR_BACKGROUNDS,
     EDITOR_FONTS,
     EDITOR_PALETTES,
     FONT_MAX,
@@ -20,6 +21,7 @@
     WIDTH_MIN,
     ui,
     type CursorStyle,
+    type EditorBackgroundId,
     type EditorPaletteId,
   } from '../ui.svelte'
 
@@ -196,6 +198,27 @@
             <span class="swatch" style="background: {ui.editorPalette === 'studio'
               ? 'var(--bg)'
               : EDITOR_PALETTES.find((p) => p.id === ui.editorPalette)?.bg}"></span>
+          </label>
+
+          <label class="row">
+            <span class="label">Background</span>
+            <select
+              aria-label="Editor background"
+              value={ui.editorBackground}
+              onchange={(event) => ui.setEditorBackground(text(event) as EditorBackgroundId)}
+            >
+              {#each EDITOR_BACKGROUNDS as background}
+                <option value={background.id}>{background.label}</option>
+              {/each}
+            </select>
+            <span
+              class="swatch"
+              style={ui.editorBackground === 'paper'
+                ? "background-color: #f9f4e2; background-image: url('/paper-grain.png'); background-repeat: repeat"
+                : `background: ${ui.editorPalette === 'studio'
+                    ? 'var(--bg)'
+                    : EDITOR_PALETTES.find((p) => p.id === ui.editorPalette)?.bg}`}
+            ></span>
           </label>
 
           <div class="row">

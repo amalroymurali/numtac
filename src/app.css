@@ -26,6 +26,7 @@
   --preview-width: 46rem;
   /* Editor look; Preferences → Editor overrides these on the root. */
   --cm-bg: var(--bg);
+  --cm-bg-image: none;
   --cm-text: var(--text);
   --cm-muted: var(--muted);
   --cm-accent: var(--accent);

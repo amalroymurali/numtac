@@ -158,6 +158,30 @@ assert.equal(
   'word wrap did not turn off',
 )
 
+// Paper background: the CERFACS paper tint plus the grain tile.
+await evaluate(`(() => {
+  const select = ${row('Background')}.querySelector('select')
+  select.value = 'paper'
+  select.dispatchEvent(new Event('change', { bubbles: true }))
+})()`)
+await waitFor(
+  `document.documentElement.style.getPropertyValue('--cm-bg') === '#f9f4e2'`,
+  3_000,
+  'the Paper background colour',
+)
+assert.ok(
+  (await evaluate(`document.documentElement.style.getPropertyValue('--cm-bg-image')`))
+    .includes('paper-grain.png'),
+  'the paper grain image did not apply',
+)
+assert.equal(
+  await evaluate(
+    `fetch('/paper-grain.png').then((response) => response.ok)`,
+  ),
+  true,
+  'the bundled paper grain asset is missing',
+)
+
 // Close, reload, and check that the preferences survived.
 await evaluate(closePreferences)
 await sleep(300)
@@ -192,6 +216,35 @@ assert.equal(
   await evaluate(`${row('Size')}.querySelector('input[type="range"]').value`),
   '1.2',
   'the interface size slider did not keep its value',
+)
+assert.equal(
+  await evaluate(`${row('Background')}.querySelector('select').value`),
+  'paper',
+  'the editor background was not persisted',
+)
+assert.equal(
+  await evaluate(`document.documentElement.style.getPropertyValue('--cm-bg')`),
+  '#f9f4e2',
+  'the paper background colour was not restored after reload',
+)
+assert.ok(
+  (await evaluate(`document.documentElement.style.getPropertyValue('--cm-bg-image')`))
+    .includes('paper-grain.png'),
+  'the paper grain image was not restored after reload',
+)
+
+// Reset editor returns the background to the palette surface.
+await evaluate(`[...document.querySelectorAll('.panel[role="dialog"] button')]
+  .find((button) => button.textContent.trim() === 'Reset editor')?.click()`)
+await waitFor(
+  `document.documentElement.style.getPropertyValue('--cm-bg-image') === 'none'`,
+  3_000,
+  'Reset editor to clear the paper background',
+)
+assert.equal(
+  await evaluate(`${row('Background')}.querySelector('select').value`),
+  'palette',
+  'Reset editor did not return the background to Palette',
 )
 
 const shot = await send('Page.captureScreenshot', { format: 'png' })

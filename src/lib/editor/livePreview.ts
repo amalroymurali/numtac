@@ -691,6 +691,8 @@ export const livePreviewKeymap = Prec.highest(
 export const livePreviewTheme = EditorView.theme({
   '&': {
     backgroundColor: 'var(--cm-bg)',
+    backgroundImage: 'var(--cm-bg-image)',
+    backgroundRepeat: 'repeat',
     color: 'var(--cm-text)',
     fontSize: 'var(--doc-font)',
   },
