@@ -38,6 +38,7 @@ let mathHandler: ((target: MathTarget) => void) | null = null
 let figureHandler: ((from: number) => void) | null = null
 let tableHandler: ((from: number) => void) | null = null
 let plotResolver: ((relative: string) => string | null) | null = null
+let plotRevealer: ((relative: string) => void) | null = null
 
 let fullPlotRoot: HTMLElement | null = null
 let fullPlotButton: HTMLButtonElement | null = null
@@ -118,6 +119,13 @@ export function setPlotResolver(
   resolver: ((relative: string) => string | null) | null,
 ): void {
   plotResolver = resolver
+}
+
+/** Reveals a `plots/…` figure file in Finder (or the OS file manager). */
+export function setPlotRevealer(
+  revealer: ((relative: string) => void) | null,
+): void {
+  plotRevealer = revealer
 }
 
 class BulletWidget extends WidgetType {
@@ -266,6 +274,22 @@ class FigureWidget extends WidgetType {
       image.alt = this.caption
       image.loading = 'lazy'
       root.append(image)
+    }
+
+    if (plotRevealer) {
+      const reveal = document.createElement('button')
+      reveal.type = 'button'
+      reveal.className = 'cm-lp-plot-reveal'
+      reveal.title = 'Reveal plot in Finder'
+      reveal.setAttribute('aria-label', 'Reveal plot in Finder')
+      reveal.textContent = '📁'
+      if (!/\.html?$/i.test(this.source)) reveal.style.right = '34px'
+      reveal.addEventListener('mousedown', (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        plotRevealer?.(this.source)
+      })
+      root.append(reveal)
     }
 
     if (this.block && this.caption) {
@@ -944,6 +968,27 @@ export const livePreviewTheme = EditorView.theme({
     transition: 'opacity 120ms ease',
   },
   '.cm-lp-figure:hover .cm-lp-plot-fullscreen, .cm-lp-plot-fullscreen:hover': {
+    opacity: '1',
+  },
+  '.cm-lp-plot-reveal': {
+    position: 'absolute',
+    top: '6px',
+    right: '62px',
+    width: '1.6rem',
+    height: '1.6rem',
+    padding: '0',
+    font: 'inherit',
+    fontSize: '0.72rem',
+    lineHeight: '1',
+    color: 'var(--text)',
+    background: 'var(--panel)',
+    border: '1px solid var(--border-strong)',
+    borderRadius: '5px',
+    cursor: 'pointer',
+    opacity: '0.55',
+    transition: 'opacity 120ms ease',
+  },
+  '.cm-lp-figure:hover .cm-lp-plot-reveal, .cm-lp-plot-reveal:hover': {
     opacity: '1',
   },
   '.cm-lp-figure:fullscreen, .cm-lp-figure.cm-lp-plot-maximized': {

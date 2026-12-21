@@ -1,11 +1,18 @@
 <script lang="ts">
+  import { revealPlot } from '../api'
+  import { describeError } from '../errors'
   import { renderQmd } from '../markdown/render'
   import { study } from '../study.svelte'
 
-  let { text, chapterId }: { text: string; chapterId: string } = $props()
+  let {
+    text,
+    chapterId,
+    chapterPath,
+  }: { text: string; chapterId: string; chapterPath?: string } = $props()
 
   let html = $state('')
   let failure = $state<string | null>(null)
+  let revealError = $state<string | null>(null)
   let bodyEl = $state<HTMLElement>()
   let activeWrap: HTMLElement | null = null
   let isFullscreen = $state(false)
@@ -89,7 +96,17 @@
     return () => document.removeEventListener('fullscreenchange', sync)
   })
 
-  // Wrap every rendered HTML plot with a full-screen button.
+  async function revealSource(source: string): Promise<void> {
+    if (!chapterPath) return
+    revealError = null
+    try {
+      await revealPlot(chapterPath, source.replace(/^\.?\/?plots\//, ''))
+    } catch (cause) {
+      revealError = describeError(cause)
+    }
+  }
+
+  // Wrap every rendered HTML plot with full-screen and Finder buttons.
   $effect(() => {
     void html
     const root = bodyEl
@@ -112,6 +129,21 @@
         void togglePlotFullscreen(wrap)
       })
       wrap.appendChild(button)
+      if (chapterPath) {
+        const source = frame.dataset.plotSource ?? ''
+        const reveal = document.createElement('button')
+        reveal.type = 'button'
+        reveal.className = 'plot-reveal'
+        reveal.textContent = '📁'
+        reveal.title = 'Reveal plot in Finder'
+        reveal.setAttribute('aria-label', 'Reveal plot in Finder')
+        reveal.addEventListener('mousedown', (event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          void revealSource(source)
+        })
+        wrap.appendChild(reveal)
+      }
     }
   })
 </script>
@@ -125,6 +157,9 @@
 <div class="preview-scroll">
   {#if failure}
     <p class="failure">Preview failed: {failure}</p>
+  {/if}
+  {#if revealError}
+    <p class="failure" role="alert">{revealError}</p>
   {/if}
   <article class="qmd-body" bind:this={bodyEl}>{@html html}</article>
 </div>
@@ -297,7 +332,8 @@
     background: #fff;
   }
 
-  .qmd-body :global(.plot-fullscreen) {
+  .qmd-body :global(.plot-fullscreen),
+  .qmd-body :global(.plot-reveal) {
     position: absolute;
     top: 0.45rem;
     right: 0.45rem;
@@ -317,9 +353,17 @@
     opacity: 0.35;
   }
 
+  .qmd-body :global(.plot-reveal) {
+    right: 2.8rem;
+    font-size: 0.78rem;
+  }
+
   .qmd-body :global(.plot-frame:hover .plot-fullscreen),
   .qmd-body :global(.plot-fullscreen:hover),
-  .qmd-body :global(.plot-fullscreen:focus-visible) {
+  .qmd-body :global(.plot-fullscreen:focus-visible),
+  .qmd-body :global(.plot-frame:hover .plot-reveal),
+  .qmd-body :global(.plot-reveal:hover),
+  .qmd-body :global(.plot-reveal:focus-visible) {
     opacity: 1;
   }
 

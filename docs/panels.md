@@ -82,6 +82,8 @@ Instructions, Results and the ScratchPad share `ProseStage`.
 - HTML plots rendered in the live editor (Results, and markdown previews in
   Draft/Publish) carry a **⛶ Full screen plot** button at the top-right; it
   fills the screen for inspection and returns with the same button or Esc.
+- Plot figures and the Plots pane (Results/Present) also carry **📁 Reveal in
+  Finder**, which locates the file on disk in the OS file manager.
 
 ## ScratchPad
 

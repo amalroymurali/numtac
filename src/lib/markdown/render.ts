@@ -81,10 +81,12 @@ const imageRule: RendererRule = (tokens, index, options, env, self) => {
   const caption = self.renderInlineAsText(token.children ?? [], options, env)
   const escapedUrl = md.utils.escapeHtml(url)
   const escapedCaption = md.utils.escapeHtml(caption)
+  const escapedSource = md.utils.escapeHtml(source)
 
   if (/\.html?$/i.test(source)) {
     return (
       `<iframe class="plot-embed" src="${escapedUrl}" title="${escapedCaption}"` +
+      ` data-plot-source="${escapedSource}"` +
       ` loading="lazy" sandbox="allow-scripts allow-popups allow-downloads"` +
       ` referrerpolicy="no-referrer"></iframe>`
     )
@@ -116,6 +118,6 @@ export function renderQmd(source: string, options: RenderOptions = {}): string {
   return DOMPurify.sanitize(raw, {
     USE_PROFILES: { html: true, mathMl: true },
     ADD_TAGS: ['iframe'],
-    ADD_ATTR: ['sandbox', 'referrerpolicy', 'loading'],
+    ADD_ATTR: ['sandbox', 'referrerpolicy', 'loading', 'data-plot-source'],
   })
 }

@@ -54,7 +54,7 @@
     {:else if activeTab === 'provenance'}
       <ProvenancePanel {chapter} />
     {:else}
-      <QmdPreview {text} chapterId={chapter.id} />
+      <QmdPreview {text} chapterId={chapter.id} chapterPath={chapter.path} />
     {/if}
   </div>
 </div>

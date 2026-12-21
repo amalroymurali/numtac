@@ -6,6 +6,7 @@
     insertStart,
     listPlots,
     proposeEntry,
+    revealPlot,
     type ChapterEntry,
     type InsertView,
     type PlotEntry,
@@ -31,6 +32,7 @@
   import {
     setFigureHandler,
     setMathHandler,
+    setPlotRevealer,
     setPlotResolver,
     setTableHandler,
     type MathTarget,
@@ -144,6 +146,24 @@
       setFigureHandler(null)
       setTableHandler(null)
     }
+  })
+
+  // The figure widget's folder button locates the plot on disk.
+  $effect(() => {
+    const path = chapter.path
+    setPlotRevealer((relative) => {
+      const cleaned = relative.replace(/^\.?\/?plots\//, '')
+      notice = null
+      error = null
+      void revealPlot(path, cleaned)
+        .then(() => {
+          notice = `Revealed plots/${cleaned} in Finder`
+        })
+        .catch((cause) => {
+          error = describeError(cause)
+        })
+    })
+    return () => setPlotRevealer(null)
   })
 
   // Figures are served by the loopback plot server, exactly like the preview.

@@ -203,6 +203,11 @@ export async function listPlots(chapterPath: string): Promise<PlotEntry[]> {
   return invoke<PlotEntry[]>('list_plots', { chapterPath })
 }
 
+/** Reveals a plot file in the OS file manager (Finder on macOS). */
+export async function revealPlot(chapterPath: string, name: string): Promise<string> {
+  return invoke<string>('reveal_plot', { chapterPath, name })
+}
+
 /** One `## Surprise …` or `## Decision …` block parsed out of `decisions.qmd`. */
 /** One `name = value` pair a decision chose: a parameter and its value. */
 export interface ValuePair {

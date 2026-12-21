@@ -118,6 +118,7 @@ const chatState = new Map<string, { sessionId: string | null; turns: ChatTurn[] 
 const demoChatSessions = new Map<string, string>()
 const demoChatReplies = new Map<string, string>()
 const demoChatProfiles = new Map<string, string>()
+const demoRevealedPlots: string[] = []
 
 /** Audit blocks the pane asked the backend to append, in order. */
 const demoAudits: Array<{
@@ -2283,6 +2284,17 @@ function demoStamp(): string {
         return (await response.json()) as PlotEntry[]
       }
 
+      case 'reveal_plot': {
+        const chapterPath = String(args.chapterPath ?? '')
+        const name = String(args.name ?? '')
+        if (!name || name.split('/').includes('..')) {
+          fail('notFound', `plot ${name} does not exist`)
+        }
+        const path = `${chapterPath.replace(/\/$/, '')}/plots/${name}`
+        demoRevealedPlots.push(path)
+        return path
+      }
+
       case 'load_present':
         return demoPresent ? structuredClone(demoPresent) : null
 
@@ -2669,6 +2681,7 @@ function demoExternalEdit(chapterId: string, stage: Stage, text: string): void {
   buffer: (chapterId: string, stage: Stage) => docs.peek(chapterId, stage)?.buffer ?? null,
   chatProfile: (title: string) => demoChatProfiles.get(title) ?? null,
   presentBuilds: () => demoPresentBuilds,
+  revealedPlots: () => [...demoRevealedPlots],
   audits: (chapterId: string) =>
     demoAudits.filter((entry) => entry.chapterId === chapterId),
   externalEdit: (chapterId: string, stage: Stage, text: string) =>

@@ -7,6 +7,7 @@
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 
@@ -368,6 +369,72 @@ pub fn resolve_plot(root: &Path, chapter: &str, relative: &str) -> Result<PathBu
     Ok(candidate)
 }
 
+/// Resolves `<chapter>/plots/<relative>` for a desktop action such as
+/// revealing the file in Finder. The same canonicalise-and-contain check as
+/// the HTTP route applies, so a symlink cannot escape `plots/`.
+pub fn resolve_chapter_plot(chapter: &Path, relative: &str) -> AppResult<PathBuf> {
+    let plots = chapter.join("plots");
+    let plots = plots.canonicalize().map_err(|_| {
+        AppError::new("notFound", format!("{} does not exist", plots.display()))
+    })?;
+    let candidate = plots.join(relative);
+    let candidate = candidate.canonicalize().map_err(|_| {
+        AppError::new("notFound", format!("plot {} does not exist", relative))
+    })?;
+    if !candidate.starts_with(&plots) {
+        return Err(AppError::new(
+            "forbidden",
+            "the plot must stay inside plots/",
+        ));
+    }
+    if !candidate.is_file() {
+        return Err(AppError::new(
+            "notFound",
+            format!("plot {} is not a file", relative),
+        ));
+    }
+    Ok(candidate)
+}
+
+/// The platform command that selects `path` in the file manager.
+fn reveal_command(path: &Path) -> Command {
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = Command::new("open");
+        command.arg("-R").arg(path);
+        command
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut command = Command::new("explorer");
+        command.arg(format!("/select,{}", path.display()));
+        command
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let mut command = Command::new("xdg-open");
+        command.arg(path.parent().unwrap_or(path));
+        command
+    }
+    #[cfg(not(any(unix, target_os = "windows")))]
+    {
+        let _ = path;
+        Command::new("true")
+    }
+}
+
+/// Reveals a chapter plot in the OS file manager, returning its absolute path.
+pub fn reveal_plot(chapter: &Path, relative: &str) -> AppResult<String> {
+    let path = resolve_chapter_plot(chapter, relative)?;
+    reveal_command(&path).spawn().map_err(|err| {
+        AppError::new(
+            "io",
+            format!("cannot reveal {} in the file manager: {err}", path.display()),
+        )
+    })?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 fn is_safe_segment(segment: &str) -> bool {
     !segment.is_empty()
         && segment != "."
@@ -608,6 +675,26 @@ mod tests {
         let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
         assert_eq!(names, ["figure.html", "nested/data.csv"]);
         assert!(entries[0].bytes > 0);
+    }
+
+    #[test]
+    fn resolves_a_plot_for_reveal_and_rejects_escape() {
+        let tmp = study_with_plot();
+        let chapter = tmp.path().join("chapter-01");
+        let resolved = resolve_chapter_plot(&chapter, "nested/data.csv").unwrap();
+        assert!(resolved.ends_with("nested/data.csv"));
+        assert_eq!(
+            resolve_chapter_plot(&chapter, "../data/secret.csv")
+                .unwrap_err()
+                .code,
+            "forbidden"
+        );
+        assert_eq!(
+            resolve_chapter_plot(&chapter, "missing.html")
+                .unwrap_err()
+                .code,
+            "notFound"
+        );
     }
 
     #[test]

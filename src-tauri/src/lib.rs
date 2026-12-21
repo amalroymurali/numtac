@@ -161,6 +161,7 @@ pub fn run() {
             commands::start_preview_server,
             commands::stop_preview_server,
             commands::list_plots,
+            commands::reveal_plot,
             commands::check_provenance,
             commands::list_decisions,
             commands::list_decision_blocks,

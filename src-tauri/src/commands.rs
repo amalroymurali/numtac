@@ -997,6 +997,12 @@ pub fn list_plots(chapter_path: String) -> AppResult<Vec<PlotEntry>> {
     preview_server::list_plots(Path::new(&chapter_path))
 }
 
+/// Reveals one plot file in the OS file manager (Finder on macOS).
+#[tauri::command]
+pub fn reveal_plot(chapter_path: String, name: String) -> AppResult<String> {
+    preview_server::reveal_plot(Path::new(&chapter_path), &name)
+}
+
 /// Study root passed on the command line (`NumTacStudio.app --args <root>`).
 ///
 /// Lets a study be opened from the terminal or a Finder alias without going

@@ -859,6 +859,18 @@ listPlots(chapterPath: string): Promise<PlotEntry[]>   // { name, bytes, modifie
 
 Errors: `notFound`, `io`.
 
+## `reveal_plot`
+
+Reveals one file inside a chapter's `plots/` folder in the OS file manager
+(Finder on macOS, selecting the file). The path is canonicalised and must stay
+inside `plots/`.
+
+```ts
+revealPlot(chapterPath: string, name: string): Promise<string>  // absolute path
+```
+
+Errors: `notFound`, `forbidden`, `io`.
+
 ## `app_info`
 
 ```ts

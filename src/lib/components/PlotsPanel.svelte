@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { listPlots, type PlotEntry } from '../api'
+  import { listPlots, revealPlot, type PlotEntry } from '../api'
   import { describeError } from '../errors'
   import { study } from '../study.svelte'
 
@@ -9,6 +9,9 @@
   let error = $state<string | null>(null)
   let loading = $state(false)
   let selected = $state<string | null>(null)
+  let actionError = $state<string | null>(null)
+  let notice = $state<string | null>(null)
+  let revealing = $state(false)
 
   // Non-reactive mirror of `selected`, so the loading effect does not depend on
   // the value it may itself set.
@@ -55,6 +58,24 @@
   function choose(name: string) {
     current = name
     selected = name
+    actionError = null
+    notice = null
+  }
+
+  async function revealSelected(): Promise<void> {
+    const name = selected
+    if (!name || revealing) return
+    revealing = true
+    actionError = null
+    notice = null
+    try {
+      await revealPlot(chapterPath, name)
+      notice = `Revealed plots/${name} in Finder`
+    } catch (cause) {
+      actionError = describeError(cause)
+    } finally {
+      revealing = false
+    }
   }
 </script>
 
@@ -81,17 +102,36 @@
       {/each}
     </ul>
 
-    <div class="frame">
-      {#if url}
-        <iframe
-          src={url}
-          title={selected ?? 'plot'}
-          sandbox="allow-scripts allow-popups allow-downloads"
-          referrerpolicy="no-referrer"
-        ></iframe>
-      {:else}
-        <p class="note">Preview server unavailable.</p>
+    <div class="viewer">
+      <div class="viewer-bar">
+        <span class="viewer-name" title={selected ?? ''}>{selected}</span>
+        <button
+          type="button"
+          class="reveal"
+          disabled={!selected || revealing}
+          title="Reveal this plot in Finder"
+          aria-label="Reveal plot in Finder"
+          onclick={() => void revealSelected()}
+        >📁 Reveal in Finder</button
+        >
+      </div>
+      {#if actionError}
+        <p class="note error" role="alert">{actionError}</p>
+      {:else if notice}
+        <p class="note ok" role="status">{notice}</p>
       {/if}
+      <div class="frame">
+        {#if url}
+          <iframe
+            src={url}
+            title={selected ?? 'plot'}
+            sandbox="allow-scripts allow-popups allow-downloads"
+            referrerpolicy="no-referrer"
+          ></iframe>
+        {:else}
+          <p class="note">Preview server unavailable.</p>
+        {/if}
+      </div>
     </div>
   {/if}
 </div>
@@ -139,7 +179,58 @@
     border-color: var(--border-strong);
   }
 
+  .viewer {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .viewer-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.3rem 0.45rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--panel-alt);
+  }
+
+  .viewer-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    color: var(--muted);
+  }
+
+  .reveal {
+    flex: none;
+    font: inherit;
+    font-size: 0.72rem;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    padding: 0.18rem 0.45rem;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .reveal:hover:not(:disabled) {
+    background: var(--hover);
+  }
+
+  .reveal:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
   .frame {
+    flex: 1;
     min-height: 0;
     background: #fff;
   }
@@ -160,6 +251,10 @@
 
   .note.error {
     color: var(--danger);
+  }
+
+  .note.ok {
+    color: var(--muted);
   }
 
   code {
