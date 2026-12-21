@@ -3196,6 +3196,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let chapter = tmp.path().join("chapter-01");
         std::fs::create_dir_all(&chapter).unwrap();
+        for dir in ["code", "data", "plots"] {
+            std::fs::create_dir_all(chapter.join(dir)).unwrap();
+        }
         for file in crate::fs_guard::CHAPTER_FILES {
             std::fs::write(chapter.join(file), "# placeholder\n").unwrap();
         }
