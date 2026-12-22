@@ -22,11 +22,13 @@ import type {
   BillboardCard,
   BillboardSection,
   BillboardView,
+  CardConflictReport,
   CardMandate,
   CardProposal,
   CardProposalResult,
   CardRetireResult,
   CardRow,
+  CodeConflict,
   ChatTurn,
   Decision,
   ExecutionEntry,
@@ -45,6 +47,7 @@ import type {
   StudyIndex,
   ValuePair,
 } from './lib/api'
+import { cardValueErrors, valueFormulaError } from './lib/cardValues'
 import { docs } from './lib/docs.svelte'
 import type { Stage } from './lib/stages'
 import { study } from './lib/study.svelte'
@@ -128,6 +131,10 @@ const demoChatSessions = new Map<string, string>()
 const demoChatReplies = new Map<string, string>()
 const demoChatProfiles = new Map<string, string>()
 const demoRevealedPlots: string[] = []
+
+/** Synthetic source files under code/, keyed chapterId::code/...; used by QA
+ *  to exercise the semantic code-conflict scan and its clean re-scan. */
+const demoCodeFiles = new Map<string, string>()
 
 /** Audit blocks the pane asked the backend to append, in order. */
 const demoAudits: Array<{
@@ -1318,6 +1325,7 @@ function demoReadBillboard(chapterId: string): BillboardView {
           : null,
         proposal,
         parseError: error,
+        valueErrors: cardValueErrors(card.rows),
         missing: false,
       })
     }
@@ -1347,6 +1355,7 @@ function demoReadBillboard(chapterId: string): BillboardView {
       mandate: { ...mandate, rows: mandate.rows.map((row) => ({ ...row })) },
       proposal: latestRetire ? demoProposalInfo(latestRetire, true) : null,
       parseError: null,
+      valueErrors: cardValueErrors(mandate.rows),
       missing: true,
     })
   }
@@ -1489,6 +1498,7 @@ function demoScanText(
   text: string,
   file: string,
   only?: CardRow[],
+  latestOnly = false,
 ): ProseConflict[] {
   const active = demoActiveRows(chapterId)
   const rows = only
@@ -1501,6 +1511,7 @@ function demoScanText(
     : active
   const conflicts: ProseConflict[] = []
   const seen = new Set<string>()
+  const latest = new Map<string, number>()
   const lines = text.split('\n')
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index]
@@ -1511,8 +1522,10 @@ function demoScanText(
         const key = demoNormVar(cells[i])
         const row = rows.find((candidate) => candidate.key === key)
         if (!row) continue
+        latest.set(row.key, lineNumber)
         const found = cells[i + 1].replace(/^[`$*]+|[`$*]+$/g, '').trim()
-        if (found && !/^[-: ]+$/.test(found) && !demoValueEquivalent(found, row.value)) {
+        const symbolicDefinition = demoParseValue(found) === null && demoParseValue(row.value) !== null
+        if (found && !symbolicDefinition && !/^[-: ]+$/.test(found) && !demoValueEquivalent(found, row.value)) {
           const id = `${lineNumber}:${row.key}`
           if (!seen.has(id)) {
             seen.add(id)
@@ -1547,7 +1560,9 @@ function demoScanText(
         if (!opMatch) continue
         const found = demoCaptureToken(rest.slice(opMatch[0].length), row.value)
         if (!found) continue
-        if (!demoValueEquivalent(found, row.value)) {
+        latest.set(row.key, lineNumber)
+        const symbolicDefinition = demoParseValue(found) === null && demoParseValue(row.value) !== null
+        if (!symbolicDefinition && !demoValueEquivalent(found, row.value)) {
           const id = `${lineNumber}:${row.key}`
           if (!seen.has(id)) {
             seen.add(id)
@@ -1565,18 +1580,100 @@ function demoScanText(
       }
     }
   }
+  if (latestOnly) {
+    return conflicts.filter(
+      (conflict) => latest.get(demoNormVar(conflict.variable)) === conflict.line,
+    )
+  }
   return conflicts
 }
 
-function demoProposalAdvisories(chapterId: string, rows: CardRow[]): ProseConflict[] {
-  const stages = ['instruct', 'scratchpad', 'results', 'draft', 'publish', 'present']
+function demoBlockingProseConflicts(
+  chapterId: string,
+  title: string,
+  rows: CardRow[],
+): ProseConflict[] {
   const conflicts: ProseConflict[] = []
-  for (const stage of stages) {
+  for (const stage of ['instruct', 'results', 'draft', 'publish', 'present']) {
     const text = files.get(`${chapterId}::${stage}`)?.text ?? ''
     if (!text) continue
     conflicts.push(...demoScanText(chapterId, text, `${stage}.qmd`, rows))
   }
+  const scratch = files.get(`${chapterId}::scratchpad`)?.text ?? ''
+  if (scratch) {
+    conflicts.push(...demoScanText(chapterId, scratch, 'scratchpad.qmd', rows, true))
+  }
+  for (const conflict of conflicts) conflict.card = title
   return conflicts
+}
+
+function demoCodeConflicts(
+  chapterId: string,
+  title: string,
+  rows: CardRow[],
+): CodeConflict[] {
+  const conflicts: CodeConflict[] = []
+  const prefix = `${chapterId}::`
+  for (const [key, text] of demoCodeFiles.entries()) {
+    if (!key.startsWith(prefix)) continue
+    const file = key.slice(prefix.length)
+    for (const found of demoScanText(chapterId, text, file, rows)) {
+      conflicts.push({
+        file,
+        line: found.line,
+        variable: found.variable,
+        mandated: found.mandated,
+        found: found.found,
+        detail: `code sets ${found.variable} = ${found.found}`,
+      })
+    }
+  }
+  void title
+  return conflicts
+}
+
+function demoConflictMessage(title: string, conflicts: ProseConflict[]): string {
+  const lines = conflicts.slice(0, 4).map(
+    (conflict) =>
+      `\n- ${conflict.file}:${conflict.line} — ${conflict.variable} = ${conflict.found} (card expects ${conflict.mandated})`,
+  )
+  const more = conflicts.length > 4 ? `\n- …and ${conflicts.length - 4} more` : ''
+  return `BillBoard card "${title}" conflicts with ${conflicts.length} value${conflicts.length === 1 ? '' : 's'} in the chapter:${lines.join('')}${more}\nResolve the conflicts, then re-scan and sign the card.`
+}
+
+function demoResolutionDraft(
+  title: string,
+  rows: CardRow[],
+  prose: ProseConflict[],
+  code: CodeConflict[],
+): string {
+  const count = prose.length + code.length
+  let out = `\n\n## Decision draft\n\n### What\n\nResolve BillBoard conflicts for "${title}"\n\n`
+  out += `### Why\n\nSigning this BillBoard card is blocked by ${count} conflict${count === 1 ? '' : 's'} between the card's values and the chapter. Update the conflicting code, ScratchPad, Instructions or card so every value agrees, then re-scan and sign the card.\n\n`
+  out += `### Details\n\nCard: "${title}"\n\n`
+  if (rows.length > 0) {
+    out += `Card values:\n${rows.map((row) => `- ${row.variable} = ${row.value}`).join('\n')}\n\n`
+  }
+  if (prose.length > 0) {
+    out += `Prose conflicts:\n${prose
+      .map(
+        (conflict) =>
+          `- ${conflict.file}:${conflict.line} — ${conflict.variable} = ${conflict.found} (card expects ${conflict.mandated})`,
+      )
+      .join('\n')}\n\n`
+  }
+  if (code.length > 0) {
+    out += `Code conflicts:\n${code
+      .map((conflict) => {
+        const line = conflict.line ? `:${conflict.line}` : ''
+        const detail = conflict.detail.trim() ? ` — ${conflict.detail.trim()}` : ''
+        return `- ${conflict.file}${line} — ${conflict.variable} = ${conflict.found} (card expects ${conflict.mandated})${detail}`
+      })
+      .join('\n')}\n\n`
+  }
+  out +=
+    'Update only what is needed: change the code, the Instructions, the ScratchPad (append a correction rather than rewriting history), or the card so the values agree with this card. Do not edit `decisions.qmd`. If a card value itself is wrong, revise the card in BillBoard instead. When the edits are complete, re-scan and sign the card.\n'
+  return out
 }
 
 let demoBillboardSeedId = 0
@@ -1727,6 +1824,13 @@ function demoCleanRows(input: unknown): CardRow[] {
     if (!variable || !value) {
       fail('emptyRow', 'every BillBoard row needs a variable and a value')
     }
+    const reason = valueFormulaError(value)
+    if (reason) {
+      fail(
+        'formulaValue',
+        `BillBoard rows hold values only: "${variable}" = "${value}" ${reason}. Use a concrete value (units and a short parenthetical note are allowed), not a formula or equation.`,
+      )
+    }
     rows.push({ variable, value })
   }
   if (rows.length === 0) fail('emptyCard', 'a BillBoard card needs at least one variable/value row')
@@ -1764,6 +1868,16 @@ function demoValidateDecisionForSign(chapterId: string, decision: Decision): voi
           demoCustomConflict(mandate.title, match.variable, match.value, row.value)
         }
       }
+    }
+    demoCleanRows(values)
+    const prose = demoBlockingProseConflicts(chapterId, title, values)
+    if (prose.length > 0) fail('billboardConflict', demoConflictMessage(title, prose))
+    const code = demoCodeConflicts(chapterId, title, values)
+    if (code.length > 0) {
+      fail(
+        'billboardConflict',
+        `BillBoard card "${title}" conflicts with ${code.length} code value${code.length === 1 ? '' : 's'}: ${code[0].file}${code[0].line ? `:${code[0].line}` : ''} — ${code[0].variable} = ${code[0].found} (card expects ${code[0].mandated}). Resolve the conflicts, then re-scan and sign the card.`,
+      )
     }
     return
   }
@@ -2062,18 +2176,47 @@ function demoValidateDecisionForSign(chapterId: string, decision: Decision): voi
             }
           }
         }
+        const prose = demoBlockingProseConflicts(chapterId, found.card.title, rows)
+        if (prose.length > 0) {
+          fail('billboardConflict', demoConflictMessage(found.card.title, prose))
+        }
+        const code = demoCodeConflicts(chapterId, found.card.title, rows)
+        if (code.length > 0) {
+          fail(
+            'billboardConflict',
+            `BillBoard card "${found.card.title}" conflicts with ${code.length} code value${code.length === 1 ? '' : 's'}: ${code[0].file}${code[0].line ? `:${code[0].line}` : ''} — ${code[0].variable} = ${code[0].found} (card expects ${code[0].mandated}). Resolve the conflicts, then re-scan and sign the card.`,
+          )
+        }
         const decision = demoLifecycleProposal(
           'sign_card',
           found.card.title,
           rows,
           "Put this card's variables and values in force for every agent and run.",
         )
-        const advisories = demoProposalAdvisories(chapterId, rows)
         return {
           decision: { ...decision },
-          advisories,
           view: demoReadBillboard(chapterId),
         } satisfies CardProposalResult
+      }
+
+      case 'billboard_check_sign': {
+        const chapterId = chapterIdOf(String(args.chapterPath))
+        const title = String(args.title ?? '').trim()
+        const found = demoFindCard(chapterId, title)
+        if (!found) fail('unknownCard', `no BillBoard card titled "${title}"`)
+        if (found.card.error) fail('malformedCard', found.card.error)
+        const rows = demoCleanRows(found.card.rows)
+        const prose = demoBlockingProseConflicts(chapterId, found.card.title, rows)
+        const code = demoCodeConflicts(chapterId, found.card.title, rows)
+        const clean = prose.length === 0 && code.length === 0
+        return {
+          title: found.card.title,
+          rows,
+          prose,
+          code,
+          clean,
+          draft: clean ? '' : demoResolutionDraft(found.card.title, rows, prose, code),
+        } satisfies CardConflictReport
       }
 
       case 'billboard_propose_retire': {
@@ -3838,6 +3981,11 @@ function demoExternalEdit(chapterId: string, stage: Stage, text: string): void {
     demoAudits.filter((entry) => entry.chapterId === chapterId),
   externalEdit: (chapterId: string, stage: Stage, text: string) =>
     demoExternalEdit(chapterId, stage, text),
+  setCodeFile: (chapterId: string, path: string, text: string | null) => {
+    const key = `${chapterId}::${path}`
+    if (text === null) demoCodeFiles.delete(key)
+    else demoCodeFiles.set(key, text)
+  },
   appSave: async (chapterId: string, stage: Stage, text: string) => {
     docs.applyEdit(chapterId, stage, text)
     await docs.save(chapterId, stage)

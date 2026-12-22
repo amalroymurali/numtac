@@ -1,5 +1,5 @@
-// QA helper: the stage strip keeps the seven working tabs on the left (movable,
-// saved) and pins Dashboard and Decisions to the right of the same strip.
+// QA helper: the stage strip keeps the six working tabs on the left (movable,
+// saved) and pins Dashboard, BillBoard and Decisions to the right of the same strip.
 //
 //   npm run dev
 //   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
@@ -73,19 +73,19 @@ await sleep(2000)
 
 assert.deepEqual(
   await evaluate(order),
-  ['instruct', 'scratchpad', 'billboard', 'results', 'present', 'draft', 'publish', 'dashboard', 'decisions'],
-  'the default strip is not the seven left tabs then the two pinned ones',
+  ['instruct', 'scratchpad', 'results', 'present', 'draft', 'publish', 'dashboard', 'billboard', 'decisions'],
+  'the default strip is not the six left tabs then the three pinned ones',
 )
 assert.equal(
   await evaluate(
-    `[...document.querySelectorAll('.tabs button')].slice(-2).every((b) => b.classList.contains('pinned'))`,
+    `[...document.querySelectorAll('.tabs button')].slice(-3).every((b) => b.classList.contains('pinned'))`,
   ),
   true,
-  'Dashboard and Decisions are not pinned',
+  'Dashboard, BillBoard and Decisions are not pinned',
 )
 assert.equal(
   await evaluate(
-    `[...document.querySelectorAll('.tabs button')].slice(0, 7).every((b) => b.getAttribute('draggable') === 'true')`,
+    `[...document.querySelectorAll('.tabs button')].slice(0, 6).every((b) => b.getAttribute('draggable') === 'true')`,
   ),
   true,
   'the left tabs are not draggable',
@@ -100,12 +100,12 @@ await evaluate(`(() => {
 await sleep(300)
 assert.deepEqual(
   await evaluate(order),
-  ['scratchpad', 'instruct', 'billboard', 'results', 'present', 'draft', 'publish', 'dashboard', 'decisions'],
+  ['scratchpad', 'instruct', 'results', 'present', 'draft', 'publish', 'dashboard', 'billboard', 'decisions'],
   'Alt+Left did not move ScratchPad to the front',
 )
 assert.equal(
   await evaluate(`localStorage.getItem('numtac.stageOrder')`),
-  '["scratchpad","instruct","billboard","results","present","draft","publish"]',
+  '["scratchpad","instruct","results","present","draft","publish"]',
   'the new order was not saved',
 )
 
@@ -116,7 +116,7 @@ await send('Page.navigate', {
 await sleep(2000)
 assert.deepEqual(
   await evaluate(order),
-  ['scratchpad', 'instruct', 'billboard', 'results', 'present', 'draft', 'publish', 'dashboard', 'decisions'],
+  ['scratchpad', 'instruct', 'results', 'present', 'draft', 'publish', 'dashboard', 'billboard', 'decisions'],
   'the saved order did not survive a reload',
 )
 
@@ -125,7 +125,7 @@ await evaluate(`localStorage.removeItem('numtac.stageOrder')`)
 const shot = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(shot.data, 'base64'))
 
-console.log('tabs: seven working tabs on the left, Dashboard and Decisions pinned right')
+console.log('tabs: six working tabs on the left, Dashboard, BillBoard and Decisions pinned right')
 console.log('tabs: Alt+Left moves a tab to the front and the order is saved across reloads')
 console.log(`screenshot: ${out}`)
 socket.close()

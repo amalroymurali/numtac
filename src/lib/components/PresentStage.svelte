@@ -20,6 +20,7 @@
   import { docs } from '../docs.svelte'
   import { startColumnDrag } from '../drag'
   import { describeError, errorCode } from '../errors'
+  import { panels } from '../panels.svelte'
   import { study } from '../study.svelte'
   import { ui } from '../ui.svelte'
   import PresentConsole from './PresentConsole.svelte'
@@ -191,6 +192,11 @@
     consoleOpen = true
     void refreshRun()
   }
+
+  $effect(() => {
+    if (loading) return
+    if (panels.take('present')) openConsole()
+  })
 
   async function buildDeck(open = true): Promise<void> {
     if (open) consoleOpen = true

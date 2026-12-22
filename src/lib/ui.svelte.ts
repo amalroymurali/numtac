@@ -48,15 +48,14 @@ export const SIDEBAR_MAX = 420
 export const STAGE_ORDER_DEFAULT: readonly Stage[] = [
   'instruct',
   'scratchpad',
-  'billboard',
   'results',
   'present',
   'draft',
   'publish',
 ]
 
-/** The tabs pinned to the right of the same strip: a served page and the log. */
-export const STAGE_PINNED: readonly Stage[] = ['dashboard', 'decisions']
+/** The tabs pinned to the right of the same strip: page, board and log. */
+export const STAGE_PINNED: readonly Stage[] = ['dashboard', 'billboard', 'decisions']
 
 export const SPLIT_DEFAULT = 0.5
 export const SPLIT_MIN = 0.2
@@ -83,7 +82,19 @@ export const PAPER_INK = '#3b3226'
 export const PAPER_BG_IMAGE = 'url("/paper-grain.png")'
 
 export type CursorStyle = 'line' | 'block' | 'underline'
-export type EditorPaletteId = 'studio' | 'light' | 'dark' | 'sepia' | 'nord'
+export type EditorPaletteId =
+  | 'studio'
+  | 'light'
+  | 'dark'
+  | 'sepia'
+  | 'nord'
+  | 'vscode-dark'
+  | 'vscode-light'
+  | 'obsidian-dark'
+  | 'obsidian-light'
+  | 'monokai'
+  | 'lyx'
+  | 'word'
 export type EditorBackgroundId = 'palette' | 'paper'
 export const BACKGROUND_DEFAULT: EditorBackgroundId = 'palette'
 export const EDITOR_BACKGROUNDS: { id: EditorBackgroundId; label: string }[] = [
@@ -308,6 +319,111 @@ export const EDITOR_PALETTES: EditorPalette[] = [
     activeLine: 'rgba(216, 222, 233, 0.07)',
     codeBg: 'rgba(216, 222, 233, 0.08)',
     border: 'rgba(216, 222, 233, 0.2)',
+  },
+  {
+    id: 'vscode-dark',
+    label: 'VS Code Dark',
+    bg: '#1f1f1f',
+    text: '#cccccc',
+    muted: '#6e7681',
+    accent: '#0078d4',
+    accent2: '#4daafc',
+    warn: '#cca700',
+    selection: 'rgba(0, 120, 212, 0.30)',
+    cursor: '#cccccc',
+    activeLine: 'rgba(255, 255, 255, 0.06)',
+    codeBg: '#2b2b2b',
+    border: '#2b2b2b',
+  },
+  {
+    id: 'vscode-light',
+    label: 'VS Code Light',
+    bg: '#ffffff',
+    text: '#3b3b3b',
+    muted: '#6e7681',
+    accent: '#005fb8',
+    accent2: '#0451a5',
+    warn: '#bf8803',
+    selection: 'rgba(0, 95, 184, 0.22)',
+    cursor: '#3b3b3b',
+    activeLine: '#f2f2f2',
+    codeBg: '#f8f8f8',
+    border: '#e5e5e5',
+  },
+  {
+    id: 'obsidian-dark',
+    label: 'Obsidian Dark',
+    bg: '#1c1c1c',
+    text: '#dadada',
+    muted: '#b3b3b3',
+    accent: '#a68af9',
+    accent2: '#53dfdd',
+    warn: '#e9973f',
+    selection: 'rgba(166, 138, 249, 0.33)',
+    cursor: '#dadada',
+    activeLine: 'rgba(255, 255, 255, 0.065)',
+    codeBg: '#232323',
+    border: '#333333',
+  },
+  {
+    id: 'obsidian-light',
+    label: 'Obsidian Light',
+    bg: '#ffffff',
+    text: '#222222',
+    muted: '#5c5c5c',
+    accent: '#8a5cf5',
+    accent2: '#00bfbc',
+    warn: '#ec7500',
+    selection: 'rgba(138, 92, 245, 0.20)',
+    cursor: '#222222',
+    activeLine: 'rgba(0, 0, 0, 0.04)',
+    codeBg: '#fafafa',
+    border: '#e4e4e4',
+  },
+  {
+    id: 'monokai',
+    label: 'Sublime Text (Monokai)',
+    bg: '#272822',
+    text: '#f8f8f2',
+    muted: '#75715e',
+    accent: '#66d9ef',
+    accent2: '#a6e22e',
+    warn: '#fd971f',
+    selection: '#49483e',
+    cursor: '#f8f8f2',
+    activeLine: '#3e3d32',
+    codeBg: '#3e3d32',
+    border: '#49483e',
+  },
+  {
+    id: 'lyx',
+    label: 'LyX Classic',
+    bg: '#faf0e6',
+    text: '#000000',
+    muted: '#666666',
+    accent: '#00008b',
+    accent2: '#008080',
+    warn: '#8b0000',
+    selection: '#add8e6',
+    cursor: '#000000',
+    activeLine: 'rgba(0, 0, 0, 0.045)',
+    codeBg: '#f0ffff',
+    border: '#bfbfbf',
+  },
+  {
+    id: 'word',
+    label: 'Word (Office)',
+    bg: '#ffffff',
+    text: '#323130',
+    muted: '#605e5c',
+    accent: '#0f6cbd',
+    accent2: '#038387',
+    warn: '#ca5010',
+    selection: 'rgba(15, 108, 189, 0.20)',
+    cursor: '#323130',
+    activeLine: '#f3f2f1',
+    codeBg: '#f3f2f1',
+    border: '#d2d0ce',
   },
 ]
 
@@ -869,7 +985,9 @@ class UiStore {
     const paper = this.editorBackground === 'paper'
     const inkOnPaper =
       paper &&
-      (palette.id === 'dark' || palette.id === 'nord' || palette.id === 'studio')
+      ['studio', 'dark', 'nord', 'vscode-dark', 'obsidian-dark', 'monokai'].includes(
+        palette.id,
+      )
     const sepia =
       EDITOR_PALETTES.find((entry) => entry.id === 'sepia') ?? EDITOR_PALETTES[0]
     const source = inkOnPaper ? sepia : palette

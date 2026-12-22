@@ -11,7 +11,9 @@
   import { startColumnDrag } from './lib/drag'
   import { docs } from './lib/docs.svelte'
   import { formatTables } from './lib/editor/tableFormat'
-  import { isTextStage, type Stage } from './lib/stages'
+  import { EDITOR_ACTIONS, keybindings } from './lib/keybindings.svelte'
+  import { panels } from './lib/panels.svelte'
+  import { isProseStage, isTextStage, type Stage } from './lib/stages'
   import { study } from './lib/study.svelte'
   import { FONT_DEFAULT, FONT_MAX, FONT_MIN, ui } from './lib/ui.svelte'
 
@@ -47,63 +49,97 @@
     await study.reload()
   }
 
-  /** The nine panels in the order the tab strip shows them. */
-  function stageAt(index: number): Stage | null {
-    const order: Stage[] = [...ui.stageOrder, 'dashboard', 'decisions']
-    return order[index] ?? null
+  const GO_STAGES: Record<string, Stage> = {
+    'go-instruct': 'instruct',
+    'go-scratchpad': 'scratchpad',
+    'go-results': 'results',
+    'go-present': 'present',
+    'go-draft': 'draft',
+    'go-publish': 'publish',
+    'go-dashboard': 'dashboard',
+    'go-billboard': 'billboard',
+    'go-decisions': 'decisions',
   }
 
-  async function onKeydown(event: KeyboardEvent) {
-    if (!event.metaKey) return
-    const key = event.key.toLowerCase()
+  const MENU_ACTIONS: Record<string, string> = {
+    settings: 'preferences',
+    shortcuts: 'shortcuts',
+    'new-chapter': 'new-chapter',
+    open: 'open-study',
+    save: 'save',
+    rescan: 'rescan',
+    'hide-sidebar': 'toggle-sidebar',
+    'font-larger': 'font-larger',
+    'font-smaller': 'font-smaller',
+    'font-reset': 'font-reset',
+  }
 
-    if (/^[1-9]$/.test(key)) {
-      const stage = stageAt(Number(key) - 1)
-      if (stage) {
-        event.preventDefault()
-        study.setStage(stage)
-      }
+  async function runAction(actionId: string): Promise<void> {
+    const go = GO_STAGES[actionId]
+    if (go) {
+      study.setStage(go)
       return
     }
-
-    if (key === '/') {
-      event.preventDefault()
-      shortcutsOpen = true
-      return
+    switch (actionId) {
+      case 'new-chapter':
+        if (study.index) newChapterOpen = true
+        break
+      case 'open-study':
+        await openStudy()
+        break
+      case 'save':
+        await saveCurrent()
+        break
+      case 'rescan':
+        if (study.index) await rescanStudy()
+        break
+      case 'toggle-sidebar':
+        ui.toggleSidebar()
+        break
+      case 'toggle-opencode':
+        if (isProseStage(study.stage)) ui.toggleOpencode()
+        break
+      case 'toggle-outline':
+        ui.setOutlineOpen(!ui.outlineOpen)
+        break
+      case 'font-larger':
+        ui.stepFont(1)
+        break
+      case 'font-smaller':
+        ui.stepFont(-1)
+        break
+      case 'font-reset':
+        ui.resetFont()
+        break
+      case 'preferences':
+        settingsOpen = true
+        break
+      case 'shortcuts':
+        shortcutsOpen = true
+        break
+      case 'open-decisions-console':
+        if (study.selected) {
+          panels.request('decisions')
+          study.setStage('decisions')
+        }
+        break
+      case 'open-present-console':
+        if (study.selected) {
+          panels.request('present')
+          study.setStage('present')
+        }
+        break
     }
+  }
 
-    if (key === 'n') {
-      if (!study.index) return
-      event.preventDefault()
-      newChapterOpen = true
-      return
-    }
-
-    if (key === 'o') {
-      event.preventDefault()
-      await openStudy()
-      return
-    }
-
-    if (key === 's') {
-      const chapter = study.selected
-      if (!chapter || !isTextStage(study.stage) || study.stage === 'decisions') return
-      event.preventDefault()
-      await saveCurrent()
-      return
-    }
-
-    if (key === 'r') {
-      if (!study.index) return
-      event.preventDefault()
-      await rescanStudy()
-      return
-    }
-
-    if (key === '\\') {
-      event.preventDefault()
-      ui.toggleSidebar()
-    }
+  function onKeydown(event: KeyboardEvent) {
+    if (event.defaultPrevented) return
+    if (shortcutsOpen || settingsOpen || newChapterOpen) return
+    const actionId = keybindings.matchEvent(event)
+    if (!actionId) return
+    if (EDITOR_ACTIONS.has(actionId)) return
+    event.preventDefault()
+    void runAction(actionId)
   }
 
   let studyName = $derived(study.index?.name ?? 'No study open')
@@ -139,44 +175,15 @@
     void import('@tauri-apps/api/event')
       .then(({ listen }) =>
         listen<string>('menu', (event) => {
-          switch (event.payload) {
-            case 'settings':
-              settingsOpen = true
-              break
-            case 'shortcuts':
-              shortcutsOpen = true
-              break
-            case 'new-chapter':
-              if (study.index) newChapterOpen = true
-              break
-            case 'open':
-              void openStudy()
-              break
-            case 'save':
-              void saveCurrent()
-              break
-            case 'rescan':
-              void rescanStudy()
-              break
-            case 'hide-sidebar':
-              ui.toggleSidebar()
-              break
-            case 'font-larger':
-              ui.stepFont(1)
-              break
-            case 'font-smaller':
-              ui.stepFont(-1)
-              break
-            case 'font-reset':
-              ui.resetFont()
-              break
-          }
+          const actionId = MENU_ACTIONS[event.payload]
+          if (actionId) void runAction(actionId)
         }),
       )
       .then((fn) => {
         unlisten = fn
       })
       .catch(() => {})
+    keybindings.syncMenu()
     return () => unlisten?.()
   })
 
@@ -335,7 +342,12 @@
     {/if}
   </footer>
 
-  <SettingsDialog bind:open={settingsOpen} />
+  <SettingsDialog
+    bind:open={settingsOpen}
+    onopenshortcuts={() => {
+      shortcutsOpen = true
+    }}
+  />
   <ShortcutsDialog bind:open={shortcutsOpen} />
   <NewChapterDialog bind:open={newChapterOpen} />
 </div>

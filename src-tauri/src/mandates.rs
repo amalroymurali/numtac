@@ -555,8 +555,12 @@ fn capture_value(rest: &str, mandated: &str) -> Option<String> {
     (!token.is_empty()).then_some(token)
 }
 
-fn scan_text_for_rows(text: &str, active: &[ActiveRow]) -> Vec<ProseConflict> {
+fn scan_text_for_rows_full(
+    text: &str,
+    active: &[ActiveRow],
+) -> (Vec<ProseConflict>, HashMap<String, usize>) {
     let mut conflicts = Vec::new();
+    let mut latest: HashMap<String, usize> = HashMap::new();
     for (line_index, line) in text.lines().enumerate() {
         let line_number = line_index + 1;
         if line.contains('|') {
@@ -570,8 +574,14 @@ fn scan_text_for_rows(text: &str, active: &[ActiveRow]) -> Vec<ProseConflict> {
                     continue;
                 }
                 if let Some(row) = active.iter().find(|row| row.key == key) {
+                    latest.insert(row.key.clone(), line_number);
                     let found = strip_md_wrappers(&cells[index + 1]).to_string();
-                    if !found.is_empty() && !value_equivalent(&found, &row.value) {
+                    let symbolic_definition = parse_value(&found).is_none()
+                        && parse_value(&row.value).is_some();
+                    if !found.is_empty()
+                        && !symbolic_definition
+                        && !value_equivalent(&found, &row.value)
+                    {
                         conflicts.push(ProseConflict {
                             file: String::new(),
                             line: line_number,
@@ -639,7 +649,10 @@ fn scan_text_for_rows(text: &str, active: &[ActiveRow]) -> Vec<ProseConflict> {
                     };
                     let value_text = &rest[op_len..];
                     if let Some(found) = capture_value(value_text, &row.value) {
-                        if !value_equivalent(&found, &row.value) {
+                        latest.insert(row.key.clone(), line_number);
+                        let symbolic_definition = parse_value(&found).is_none()
+                            && parse_value(&row.value).is_some();
+                        if !symbolic_definition && !value_equivalent(&found, &row.value) {
                             conflicts.push(ProseConflict {
                                 file: String::new(),
                                 line: line_number,
@@ -663,7 +676,23 @@ fn scan_text_for_rows(text: &str, active: &[ActiveRow]) -> Vec<ProseConflict> {
         (a.line, &a.variable, &a.found).cmp(&(b.line, &b.variable, &b.found))
     });
     conflicts.dedup_by(|a, b| a.line == b.line && a.variable == b.variable);
+    (conflicts, latest)
+}
+
+fn scan_text_for_rows(text: &str, active: &[ActiveRow]) -> Vec<ProseConflict> {
+    scan_text_for_rows_full(text, active).0
+}
+
+/// Scans prose while ignoring superseded assignments: only the last explicit
+/// assignment of each variable counts. Used for the append-only ScratchPad.
+fn scan_text_for_rows_latest(text: &str, active: &[ActiveRow]) -> Vec<ProseConflict> {
+    let (conflicts, latest) = scan_text_for_rows_full(text, active);
     conflicts
+        .into_iter()
+        .filter(|conflict| {
+            latest.get(&normalize_variable(&conflict.variable)) == Some(&conflict.line)
+        })
+        .collect()
 }
 
 /// Scans prose against a hypothetical card's rows (used by the proposal
@@ -704,6 +733,65 @@ pub fn scan_stage_conflicts(
         }
     }
     conflicts
+}
+
+/// Blocking prose scan for card signing: every current stage document is
+/// checked in full, except the append-only ScratchPad where only each
+/// variable's latest assignment counts so superseded history never blocks a
+/// card.
+pub fn scan_stage_conflicts_blocking(
+    chapter: &Path,
+    title: &str,
+    rows: &[CardRow],
+) -> Vec<ProseConflict> {
+    let active: Vec<ActiveRow> = rows
+        .iter()
+        .map(|row| ActiveRow {
+            card: title.to_string(),
+            key: normalize_variable(&row.variable),
+            variable: row.variable.clone(),
+            value: row.value.clone(),
+        })
+        .collect();
+    if active.is_empty() {
+        return Vec::new();
+    }
+    let mut conflicts = Vec::new();
+    for file in ["instruct.qmd", "results.qmd", "draft.qmd", "publish.qmd", "present.qmd"] {
+        let Ok(text) = std::fs::read_to_string(chapter.join(file)) else {
+            continue;
+        };
+        for mut found in scan_text_for_rows(&text, &active) {
+            found.file = file.to_string();
+            conflicts.push(found);
+        }
+    }
+    if let Ok(text) = std::fs::read_to_string(chapter.join("scratchpad.qmd")) {
+        for mut found in scan_text_for_rows_latest(&text, &active) {
+            found.file = "scratchpad.qmd".to_string();
+            conflicts.push(found);
+        }
+    }
+    conflicts
+}
+
+fn board_conflict_error(title: &str, conflicts: &[ProseConflict]) -> AppError {
+    let mut message = format!(
+        "BillBoard card \"{title}\" conflicts with {} value{} in the chapter:",
+        conflicts.len(),
+        if conflicts.len() == 1 { "" } else { "s" }
+    );
+    for conflict in conflicts.iter().take(4) {
+        message.push_str(&format!(
+            "\n- {}:{} — {} = {} (card expects {})",
+            conflict.file, conflict.line, conflict.variable, conflict.found, conflict.mandated
+        ));
+    }
+    if conflicts.len() > 4 {
+        message.push_str(&format!("\n- …and {} more", conflicts.len() - 4));
+    }
+    message.push_str("\nResolve the conflicts, then re-scan and sign the card.");
+    AppError::new("billboardConflict", message)
 }
 
 fn validate_values_parameters(
@@ -784,7 +872,13 @@ pub fn validate_sign_transition(
                 ),
             ));
         }
-        return validate_values_parameters(chapter, values, "{}", Some(&title));
+        validate_values_parameters(chapter, values, "{}", Some(&title))?;
+        crate::billboard::validate_card_rows(&proposed)?;
+        let conflicts = scan_stage_conflicts_blocking(chapter, &title, &proposed);
+        if !conflicts.is_empty() {
+            return Err(board_conflict_error(&title, &conflicts));
+        }
+        return Ok(());
     }
     if action == "retire_card" {
         let title = card_title(parameters).ok_or_else(|| {
@@ -1027,7 +1121,7 @@ mod tests {
     }
 
     #[test]
-    fn sign_proposal_scan_survives_pipes_inside_inline_code() {
+    fn conflicting_prose_blocks_propose_and_scratchpad_latest_wins() {
         with_test_key();
         let tmp = tempfile::tempdir().unwrap();
         let ch = chapter(tmp.path());
@@ -1044,9 +1138,50 @@ mod tests {
             None,
         )
         .unwrap();
+        // A conflicting latest assignment blocks the proposal; the log is untouched.
+        let err = billboard::propose_sign(&ch, "Domain baseline").unwrap_err();
+        assert_eq!(err.code, "billboardConflict");
+        assert!(err.message.contains("Re_tau"));
+        assert!(err.message.contains("395"));
+        assert!(decision_log::list_decisions(&ch).unwrap().is_empty());
+
+        // Superseded ScratchPad history no longer blocks: the latest assignment wins.
+        std::fs::write(
+            ch.join("scratchpad.qmd"),
+            "`|name = expr;` declarations are not in dependency order.\n\n| Re_tau | 395 |\n\nRe_tau = 180\n",
+        )
+        .unwrap();
         let result = billboard::propose_sign(&ch, "Domain baseline").unwrap();
-        assert_eq!(result.advisories.len(), 1);
-        assert_eq!(result.advisories[0].variable, "Re_tau");
+        assert!(result.decision.id.is_some());
+
+        // A newer conflicting assignment is the latest one and blocks again.
+        let mut text = std::fs::read_to_string(ch.join("scratchpad.qmd")).unwrap();
+        text.push_str("\nRe_tau = 190\n");
+        std::fs::write(ch.join("scratchpad.qmd"), text).unwrap();
+        let err = billboard::propose_sign(&ch, "Domain baseline").unwrap_err();
+        assert_eq!(err.code, "billboardConflict");
+        assert!(err.message.contains("190"));
+    }
+
+    #[test]
+    fn prose_conflict_blocks_sign_transition_without_appending() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let ch = chapter(tmp.path());
+        std::fs::write(ch.join("instruct.qmd"), "# Instructions\n\nRe_tau = 395\n").unwrap();
+        billboard::add_card(
+            &ch,
+            "Domain",
+            "Domain baseline",
+            &[CardRow { variable: "Re_tau".into(), value: "180".into() }],
+            None,
+        )
+        .unwrap();
+        let id = propose_sign(&ch, "Domain baseline", &[pair("Re_tau", "180")]);
+        let before = decision_log::list_blocks(&ch).unwrap().len();
+        let err = transition(&ch, &id, "SIGNED").unwrap_err();
+        assert_eq!(err.code, "billboardConflict");
+        assert_eq!(decision_log::list_blocks(&ch).unwrap().len(), before);
     }
 
     #[test]
@@ -1321,15 +1456,10 @@ mod tests {
     }
 
     #[test]
-    fn prompt_block_and_advisory_scan_use_signed_cards() {
+    fn prompt_block_and_blocking_scan_use_signed_cards() {
         with_test_key();
         let tmp = tempfile::tempdir().unwrap();
         let ch = chapter(tmp.path());
-        std::fs::write(
-            ch.join("instruct.qmd"),
-            "# Instructions\n\nRun Re_tau = 395 on the fine mesh.\n\n| Re_tau | 395 |\n",
-        )
-        .unwrap();
         billboard::add_card(
             &ch,
             "Domain",
@@ -1347,7 +1477,12 @@ mod tests {
         assert!(block.contains("Re_tau = 180"));
         assert!(block.contains("absolute"));
 
-        let conflicts = scan_stage_conflicts(
+        std::fs::write(
+            ch.join("instruct.qmd"),
+            "# Instructions\n\nRun Re_tau = 395 on the fine mesh.\n\n| Re_tau | 395 |\n",
+        )
+        .unwrap();
+        let conflicts = scan_stage_conflicts_blocking(
             &ch,
             "Domain baseline",
             &[CardRow { variable: "Re_tau".into(), value: "180".into() }],

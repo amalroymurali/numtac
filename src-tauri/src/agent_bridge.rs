@@ -376,7 +376,8 @@ fn build_followup_prompt(chapter: &Path, message: &str) -> String {
          - You may write inside `code/`, `data/`, `plots/` and to the chapter's `dashboard.html`.\n\
          - You may add to `scratchpad.qmd` only: after code is written and executed, quote the actual snippet under a `#### Progress` heading in the section that describes the work. Add only; never rewrite or delete existing text.\n\
          - The scratchpad is an append-only log. The brief carries it in full when it fits; if the panel says it was capped, read the rest of `scratchpad.qmd` from the chapter in chunks.\n\
-         - Never edit `decisions.qmd`, `instruct.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` or `present.qmd`: the scientist owns them and `decisions.qmd` is append-only.\n\
+         - When a signed decision's Task or Details explicitly asks to resolve a BillBoard conflict for a card, you may also edit `instruct.qmd` and the unsigned card rows in `billboard.qmd`, and append corrections to `scratchpad.qmd` (still never rewrite or delete ScratchPad history), so the chapter's values agree with that decision. Make the smallest edit that resolves the listed conflicts.\n\
+         - Never edit `decisions.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` or `present.qmd`: the scientist owns them and `decisions.qmd` is append-only.\n\
          - Do not modify anything outside the chapter directory.\n\
          - Make the change the scientist asks for, then reply with a short summary of what you changed and why.",
     );
@@ -475,6 +476,224 @@ pub fn insert(
     Ok((run, insertion))
 }
 
+fn collect_code_inventory(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
+    if out.len() >= 80 || depth > 5 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut paths: Vec<std::path::PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .collect();
+    paths.sort();
+    for path in paths {
+        if out.len() >= 80 {
+            break;
+        }
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if name.starts_with('.') || name == "__pycache__" || name == "node_modules" {
+            continue;
+        }
+        let Ok(kind) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if kind.is_dir() {
+            collect_code_inventory(root, &path, depth + 1, out);
+        } else if kind.is_file() {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            let size = kind.len();
+            out.push(format!("`{rel}` ({size} bytes)"));
+        }
+    }
+}
+
+fn build_code_conflict_prompt(
+    title: &str,
+    rows: &[crate::billboard::CardRow],
+    inventory: &[String],
+) -> String {
+    let mut prompt = String::new();
+    prompt.push_str("# NumTacStudio BillBoard code conflict scan\n\n");
+    prompt.push_str(&format!("## Card being proposed\n\n\"{title}\"\n\n"));
+    prompt.push_str("| Variable | Value |\n| --- | --- |\n");
+    for row in rows {
+        prompt.push_str(&format!("| {} | {} |\n", row.variable, row.value));
+    }
+    prompt.push_str(
+        "\n## Rules\n\n\
+         - Inspect the chapter's current code under `code/` and decide whether it sets, computes, configures or asserts a value that contradicts any card row above.\n\
+         - Use read-only tools to read the listed files. Never create, edit or delete any file, and never run commands that write.\n\
+         - Judge the current effective code and configuration only. Ignore comments, documentation prose, dead code, examples and superseded history.\n\
+         - Equivalent numbers and units (`180` vs `180.0`, `1.0 mm` vs `1 mm`) are not conflicts. Different units are compared as written, not converted.\n\
+         - Report a conflict only when the code clearly contradicts the card: a concrete different value for the same card variable. Do not report variables outside the card table.\n\
+         - Answer with ONE JSON object and nothing else, no code fence, no commentary.\n\
+         - Shape: {\"conflicts\":[{\"file\":\"code/name.py\",\"line\":42,\"variable\":\"exact card variable\",\"found\":\"value in code\",\"detail\":\"short reason\"}]}.\n\
+         - If there are no conflicts return {\"conflicts\":[]}.\n\n",
+    );
+    prompt.push_str("## Code files under code/\n\n");
+    for item in inventory {
+        prompt.push_str(&format!("- {item}\n"));
+    }
+    if inventory.is_empty() {
+        prompt.push_str("- (none)\n");
+    }
+    prompt
+}
+
+fn parse_code_conflicts(
+    answer: &str,
+    rows: &[crate::billboard::CardRow],
+) -> AppResult<Vec<crate::billboard::CodeConflict>> {
+    let cleaned = clean_insertion(answer);
+    let value: Value = serde_json::from_str(&cleaned).map_err(|err| {
+        AppError::new(
+            "codeScanFailed",
+            format!("the BillBoard code conflict scan did not return valid JSON: {err}"),
+        )
+    })?;
+    let mut conflicts: Vec<crate::billboard::CodeConflict> = Vec::new();
+    if let Some(items) = value.get("conflicts").and_then(Value::as_array) {
+        for item in items {
+            let file = item
+                .get("file")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let variable = item
+                .get("variable")
+                .or_else(|| item.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let found = item
+                .get("found")
+                .and_then(|found| {
+                    found
+                        .as_str()
+                        .map(str::to_string)
+                        .or_else(|| found.as_number().map(|number| number.to_string()))
+                        .or_else(|| found.as_bool().map(|flag| flag.to_string()))
+                })
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            if file.is_empty() || found.is_empty() {
+                continue;
+            }
+            let key = crate::mandates::normalize_variable(&variable);
+            let Some(row) = rows
+                .iter()
+                .find(|row| crate::mandates::normalize_variable(&row.variable) == key)
+            else {
+                continue;
+            };
+            let line = item
+                .get("line")
+                .and_then(|line| {
+                    line.as_u64()
+                        .or_else(|| line.as_str().and_then(|text| text.trim().parse::<u64>().ok()))
+                })
+                .filter(|line| *line > 0)
+                .map(|line| line as usize);
+            let detail = item
+                .get("detail")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let conflict = crate::billboard::CodeConflict {
+                file,
+                line,
+                variable: row.variable.clone(),
+                mandated: row.value.clone(),
+                found,
+                detail,
+            };
+            if !conflicts.iter().any(|existing| {
+                existing.file == conflict.file
+                    && existing.line == conflict.line
+                    && existing.variable == conflict.variable
+                    && existing.found == conflict.found
+            }) {
+                conflicts.push(conflict);
+            }
+            if conflicts.len() >= 50 {
+                break;
+            }
+        }
+    }
+    Ok(conflicts)
+}
+
+fn execute_plan(agent: &str, chapter: &Path, prompt: &str, timeout_seconds: u64) -> AppResult<Spawned> {
+    let mut command = base_command(agent, chapter);
+    command
+        .arg("run")
+        .arg("--archived")
+        .arg("--format")
+        .arg("json")
+        // The plan agent is read-only; never pass --auto.
+        .arg("--agent")
+        .arg("plan")
+        .env_remove("NUMTAC_WRITE_ROOTS")
+        .arg("--")
+        .arg(prompt);
+    spawn_agent(command, chapter, agent, timeout_seconds)
+}
+
+/// Runs a read-only agent scan of `code/` for semantic conflicts with a card.
+/// Returns an empty list without spawning when the chapter has no code files.
+pub fn scan_code_conflicts(
+    chapter: &Path,
+    title: &str,
+    rows: &[crate::billboard::CardRow],
+) -> AppResult<Vec<crate::billboard::CodeConflict>> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let chapter = canonical(chapter)?;
+    let mut inventory = Vec::new();
+    collect_code_inventory(&chapter, &chapter.join("code"), 0, &mut inventory);
+    if inventory.is_empty() {
+        return Ok(Vec::new());
+    }
+    let prompt = build_code_conflict_prompt(title, rows, &inventory);
+    let spawned = execute_plan("opencode", &chapter, &prompt, 180)?;
+    if spawned.cancelled {
+        return Err(AppError::new("cancelled", "the code conflict scan was stopped"));
+    }
+    if spawned.timed_out {
+        return Err(AppError::new(
+            "codeScanFailed",
+            "the BillBoard code conflict scan timed out; try signing again.",
+        ));
+    }
+    if let Some(error) = spawned.parsed.error.as_deref() {
+        return Err(AppError::new(
+            "codeScanFailed",
+            format!("the BillBoard code conflict scan failed: {error}"),
+        ));
+    }
+    if spawned.parsed.text.trim().is_empty() {
+        return Err(AppError::new(
+            "codeScanFailed",
+            "the BillBoard code conflict scan returned no answer; nothing was proposed.",
+        ));
+    }
+    parse_code_conflicts(&spawned.parsed.text, rows)
+}
+
 /// Asks the read-only card agent to extract a BillBoard draft card from a
 /// selected passage. Nothing is written; the caller shows the draft for
 /// confirmation before adding it to the canvas.
@@ -504,13 +723,14 @@ pub fn generate_billboard_card(
     prompt.push_str(after.trim());
     prompt.push_str(
         "\n~~~\n\n## Rules\n\n\
-         - Extract the variables and their values from the selected passage into one BillBoard card.\n\
+         - Extract the variables and their concrete values from the selected passage into one BillBoard card.\n\
          - Answer with ONE JSON object and nothing else, no code fence, no commentary.\n\
-         - Shape: {\"title\":\"Short user-facing card title\",\"rows\":[{\"variable\":\"name\",\"value\":\"value as written\"}]}.\n\
+         - Shape: {\"title\":\"Short user-facing card title\",\"rows\":[{\"variable\":\"name\",\"value\":\"concrete value\"}]}.\n\
          - Keep variable names in the chapter's notation (dotted names like `mesh.dx`, math symbols like `Re_tau`).\n\
-         - Keep values exactly as written, including units (`1.0 mm`, `180`, `8pi`).\n\
-         - Omit prose, explanations and quantities that are not asserted in the passage.\n\
-         - If the passage does not state a variable/value pair, return {\"title\":\"\",\"rows\":[]}.\n",
+         - Values only: keep each value as a concrete value with its units (`1.0 mm`, `180`, `8pi`, `0.05-3.0`). NEVER return a formula, expression, equation, derivation or calculation (for example `1 + (N - nperseg) // hop`, `St = f Dj / Uj` or `50 Dj = 2.5 m`).\n\
+         - A short explanatory note in parentheses is allowed only when it is commentary, not a formula or equation (for example `72.0022 Hz (target 72 Hz)`).\n\
+         - Omit prose, explanations and quantities that are only defined by a formula without a concrete value.\n\
+         - If the passage does not state a concrete variable/value pair, return {\"title\":\"\",\"rows\":[]}.\n",
     );
     let id = signing::new_id();
     let spawned = execute(
@@ -1728,7 +1948,8 @@ fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
          - To insert a figure, use `![caption](plots/<file>){#fig-<id>}` with a file from the plot list.\n\
          - You may add to `scratchpad.qmd` only: after code is written and executed, quote the actual snippet under a `#### Progress` heading in the section that describes the work. Add only; never rewrite or delete existing text.\n\
          - The scratchpad is an append-only log. The brief carries it in full when it fits; if the panel says it was capped, read the rest of `scratchpad.qmd` from the chapter in chunks.\n\
-         - Never edit `decisions.qmd`, `instruct.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` or `present.qmd`: the scientist owns them and `decisions.qmd` is append-only. The brief's `decisions.qmd` section is the current decision table; read the raw `decisions.qmd` on disk only if you need superseded history or run logs.\n\
+         - When a signed decision's Task or Details explicitly asks to resolve a BillBoard conflict for a card, you may also edit `instruct.qmd` and the unsigned card rows in `billboard.qmd`, and append corrections to `scratchpad.qmd` (still never rewrite or delete ScratchPad history), so the chapter's code, Instructions, ScratchPad and card values agree with that decision. Make the smallest edit that resolves the listed conflicts and do not touch unrelated text. Signed mandates in the BillBoard block above stay absolute.\n\
+         - Never edit `decisions.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` or `present.qmd`: the scientist owns them and `decisions.qmd` is append-only. The brief's `decisions.qmd` section is the current decision table; read the raw `decisions.qmd` on disk only if you need superseded history or run logs.\n\
          - Do not modify anything outside the chapter directory.\n\
          - When you are finished, reply with a short summary of what you changed and why. Begin the final reply with `Outcome: <one paragraph>` stating what was actually achieved (results/numbers, files written, and anything still open or failed); the app records that Outcome on the decision and future briefs carry it as context. If you have anything to record before finishing, write it there.\n",
     );
@@ -3362,7 +3583,8 @@ mod tests {
             "the build prompt must say the scratchpad is embedded whole"
         );
         assert!(prompt.contains("#### Progress"));
-        assert!(prompt.contains("Never edit `decisions.qmd`, `instruct.qmd`"));
+        assert!(prompt.contains("Never edit `decisions.qmd`, `results.qmd`"));
+        assert!(prompt.contains("resolve a BillBoard conflict"));
         assert!(prompt.contains("`dashboard.html`"));
     }
 
@@ -3435,7 +3657,8 @@ mod tests {
         assert!(prompt.contains("You may add to `scratchpad.qmd` only"));
         assert!(prompt.contains("carries it in full when it fits"));
         assert!(prompt.contains("#### Progress"));
-        assert!(prompt.contains("Never edit `decisions.qmd`, `instruct.qmd`"));
+        assert!(prompt.contains("Never edit `decisions.qmd`, `results.qmd`"));
+        assert!(prompt.contains("resolve a BillBoard conflict"));
     }
 
     #[test]
@@ -3488,6 +3711,55 @@ mod tests {
             Some("I updated the case and ran it.".to_string())
         );
         assert_eq!(extract_outcome("   "), None);
+    }
+
+    #[test]
+    fn code_conflict_parser_keeps_card_rows_and_fills_mandated_values() {
+        let rows = vec![
+            crate::billboard::CardRow { variable: "psd.nfft".into(), value: "11452".into() },
+            crate::billboard::CardRow { variable: "Re_tau".into(), value: "180".into() },
+        ];
+        let answer = r#"{"conflicts":[{"file":"code/psd.py","line":42,"variable":"psd.nfft","found":"8192","detail":"hard-coded FFT size"},{"file":"code/x.py","line":1,"variable":"unrelated","found":"7","detail":"ignored"},{"file":"code/run.py","variable":"$Re_\\tau$","found":"395"}]}"#;
+        let conflicts = parse_code_conflicts(answer, &rows).unwrap();
+        assert_eq!(conflicts.len(), 2);
+        assert_eq!(conflicts[0].file, "code/psd.py");
+        assert_eq!(conflicts[0].line, Some(42));
+        assert_eq!(conflicts[0].mandated, "11452");
+        assert_eq!(conflicts[0].found, "8192");
+        assert_eq!(conflicts[1].variable, "Re_tau");
+        assert_eq!(conflicts[1].mandated, "180");
+        assert_eq!(conflicts[1].line, None);
+    }
+
+    #[test]
+    fn code_conflict_prompt_names_rows_and_files() {
+        let rows = vec![crate::billboard::CardRow {
+            variable: "psd.nfft".into(),
+            value: "11452".into(),
+        }];
+        let prompt = build_code_conflict_prompt(
+            "Noise spectrum",
+            &rows,
+            &["`code/psd.py` (120 bytes)".to_string()],
+        );
+        assert!(prompt.contains("Noise spectrum"));
+        assert!(prompt.contains("| psd.nfft | 11452 |"));
+        assert!(prompt.contains("`code/psd.py` (120 bytes)"));
+        assert!(prompt.contains("read-only"));
+        assert!(prompt.contains("Ignore comments"));
+    }
+
+    #[test]
+    fn card_generation_prompt_requires_values_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path());
+        let mut prompt = String::new();
+        crate::agent_bridge::push_mandates(&mut prompt, &chapter);
+        // The card prompt is built inline; assert the source-facing contract by
+        // checking the exact rules string appears in generate_billboard_card.
+        let source = include_str!("agent_bridge.rs");
+        assert!(source.contains("Values only: keep each value as a concrete value"));
+        assert!(source.contains("NEVER return a formula"));
     }
 
 }

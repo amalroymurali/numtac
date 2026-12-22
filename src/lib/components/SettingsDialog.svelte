@@ -28,13 +28,21 @@
     type EditorPaletteId,
   } from '../ui.svelte'
 
-  let { open = $bindable(false) }: { open: boolean } = $props()
+  let {
+    open = $bindable(false),
+    onopenshortcuts,
+  }: { open: boolean; onopenshortcuts?: () => void } = $props()
   let highlight = $derived(
     resolveCodeHighlight(ui.codeHighlight, ui.codeHighlightTop, ui.codeHighlightBottom),
   )
 
   function close(): void {
     open = false
+  }
+
+  function openShortcuts(): void {
+    open = false
+    onopenshortcuts?.()
   }
 
   function onKeydown(event: KeyboardEvent): void {
@@ -91,6 +99,18 @@
           <p class="hint">
             Scales the panels, tables, buttons and labels. The document text has
             its own size below.
+          </p>
+        </section>
+
+        <section>
+          <h3>Shortcuts</h3>
+          <div class="row">
+            <span class="label">Keyboard</span>
+            <span class="hint">Every panel jump and editor command is editable.</span>
+            <button type="button" class="ghost" onclick={openShortcuts}>Edit…</button>
+          </div>
+          <p class="hint shortcut-hint">
+            Opens the same editable sheet as ⌘/. Per-row reset and Reset all restore defaults.
           </p>
         </section>
 
@@ -654,6 +674,17 @@
     border-radius: 5px;
     background: none;
     cursor: pointer;
+  }
+
+  .shortcut-hint {
+    margin: 0.05rem 0 0.15rem 0;
+  }
+
+  .row .ghost {
+    font-size: 0.72rem;
+    padding: 0.18rem 0.4rem;
+    justify-self: stretch;
+    text-align: center;
   }
 
   .swatch {

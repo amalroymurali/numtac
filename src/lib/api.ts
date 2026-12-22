@@ -169,6 +169,7 @@ export interface BillboardCard {
   mandate: CardMandate | null
   proposal: CardProposal | null
   parseError: string | null
+  valueErrors: string[]
   missing: boolean
 }
 
@@ -186,8 +187,28 @@ export interface BillboardView {
 
 export interface CardProposalResult {
   decision: Decision
-  advisories: ProseConflict[]
   view: BillboardView
+}
+
+/** One semantic conflict found by the read-only code scan. */
+export interface CodeConflict {
+  file: string
+  line: number | null
+  variable: string
+  mandated: string
+  found: string
+  detail: string
+}
+
+/** The complete conflict report returned before a card is proposed/signed. */
+export interface CardConflictReport {
+  title: string
+  rows: CardRow[]
+  prose: ProseConflict[]
+  code: CodeConflict[]
+  clean: boolean
+  /** Prefilled `## Decision draft` for the ScratchPad. */
+  draft: string
 }
 
 export interface CardRetireResult {
@@ -271,6 +292,13 @@ export async function billboardMoveSection(
   index: number,
 ): Promise<BillboardView> {
   return invoke<BillboardView>('billboard_move_section', { chapterPath, title, index })
+}
+
+export async function billboardCheckSign(
+  chapterPath: string,
+  title: string,
+): Promise<CardConflictReport> {
+  return invoke<CardConflictReport>('billboard_check_sign', { chapterPath, title })
 }
 
 export async function billboardProposeSign(

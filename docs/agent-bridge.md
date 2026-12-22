@@ -36,7 +36,11 @@ One brief, built by `agent_bridge::build_prompt`, containing:
    `code/`, `data/`, `plots/` or to `dashboard.html`; the **ScratchPad is the
    one stage file the agent may add to** — after code is written and executed,
    it quotes the actual snippet under a `#### Progress` heading in the section
-   that describes the work; never edit `decisions.qmd`, `instruct.qmd`,
+   that describes the work; when a signed decision's Task or Details explicitly
+   asks to resolve a BillBoard conflict, it may also edit `instruct.qmd` and the
+   unsigned card rows in `billboard.qmd`, and append corrections to
+   `scratchpad.qmd` (never rewriting ScratchPad history), making the smallest
+   edit that resolves the listed conflicts; never edit `decisions.qmd`,
    `results.qmd`, `draft.qmd`, `publish.qmd` or `present.qmd`; do not touch
    anything outside the chapter; and finish with a short summary.
 
@@ -71,12 +75,49 @@ if the agent then fails to start. The error message names the decision id.
 Before any decision is signed or edited, `decision_log` calls
 `mandates::validate_sign_transition` / `validate_edit`: values, JSON parameter
 keys and (for non-JSON parameters) explicit assignments are compared to active
-cards. Before any run or job spawns, `mandates::validate_execution` checks the
-decision's values, parameters and task/argument prose. App-mediated generated
-insertions (`agent_bridge::insert`, `insert_live`) are scanned with
-`validate_prose` before reaching the buffer; human saves are never blocked.
-`schema` / comparison rules live in `mandates.rs` (normalized title/variable
-keys, numeric-aware value equivalence, deterministic prose scanner).
+cards. A `sign_card` proposal is additionally refused when its rows contain a
+formula/equation rather than a concrete value (`formulaValue`) or when the
+current prose stages carry a blocking conflicting assignment
+(`billboardConflict`); symbolic definitions are not conflicts. Before any run or
+job spawns, `mandates::validate_execution` checks the decision's values,
+parameters and task/argument prose. App-mediated generated insertions
+(`agent_bridge::insert`, `insert_live`) are scanned with `validate_prose` before
+reaching the buffer; human saves are never blocked. `schema` / comparison rules
+live in `mandates.rs` (normalized title/variable keys, numeric-aware value
+equivalence, deterministic prose scanner; the blocking card scan reads every
+current stage file in full except the append-only ScratchPad, where only each
+variable's latest explicit assignment counts).
+
+## BillBoard card agent and conflict scan
+
+Two read-only `opencode` helpers support BillBoard:
+
+- **`agent_bridge::generate_billboard_card`** extracts a draft card from a
+  selected passage. It answers one JSON object `{title, rows}` and is told to
+  return concrete values only — never formulas, expressions, equations or
+  derivations; quantities defined only by a formula are omitted. The returned
+  draft opens in the composer, where the same values-only rule is shown inline
+  before **Add to BillBoard**.
+- **`agent_bridge::scan_code_conflicts`** runs `opencode run --agent plan`
+  (read-only, no `--auto`, `NUMTAC_WRITE_ROOTS` removed) over the chapter's
+  `code/` files for a card about to be signed. It looks for current effective
+  code/configuration that contradicts a card value, ignores comments and dead
+  or superseded code, and answers one JSON object
+  `{"conflicts":[{"file","line","variable","found","detail"}]}`. A chapter with
+  no files under `code/` skips the spawn. Agent failure or invalid JSON is
+  refused with `codeScanFailed`; nothing is proposed.
+
+`billboard_check_sign` combines the deterministic prose scan with the code scan
+into a `CardConflictReport { title, rows, prose, code, clean, draft }`. When
+conflicts exist the app does not create a `sign_card` Decision; instead it
+inserts the returned prefilled `## Decision draft` into the ScratchPad
+(`Resolve BillBoard conflicts for "<title>"` with the card rows and every
+prose/code conflict in Details). The scientist pushes and signs that Decision,
+then runs the build agent under it; the build prompt's conflict-resolution
+exception lets the agent edit the conflicting code, Instructions, ScratchPad
+(append-only correction) or unsigned BillBoard card rows. After the edit a
+clean re-scan is enough — there is no backend link between the resolution
+Decision and the later card signature.
 
 ## What comes back
 

@@ -194,11 +194,22 @@ Active mandate resolution:
   drafts and explicit revision (including stale cards), never changes the
   mandate, and refuses editing rows of a `signed` card without the Revise
   action.
-- Proposing `sign_card` scans the current prose stage files (Instruct,
-  ScratchPad, Results, Draft, Publish, Present) for explicit conflicting
-  assignments and returns them as a non-blocking advisory list shown with the
-  proposal. Old values in ScratchPad history are expected and never prevent a
-  card from being proposed or signed.
+- Proposing or signing `sign_card` runs a blocking conflict scan
+  (`billboard_check_sign`): deterministic prose assignments in the current
+  stage files plus a read-only agent scan of `code/` for semantic conflicts.
+  For the append-only ScratchPad only each variable's latest explicit
+  assignment counts, so superseded history never blocks a card; symbolic
+  definitions (for example `Re_tau = u_\tau \delta / \nu`) are not value
+  conflicts. Conflicted cards are not proposed or signed. Instead the app
+  writes a prefilled `## Decision draft` into the ScratchPad
+  (`Resolve BillBoard conflicts for "<card>"`); the scientist pushes and signs
+  it, the build agent applies the resolving edit under that decision, and a
+  clean re-scan afterward is enough to propose/sign the card (no backend link
+  to the resolution decision is required).
+- Card rows hold **values only**: formulas, expressions, equations and
+  derivations are refused on add/edit/revise and propose/sign (`formulaValue`);
+  a short parenthetical note is allowed (`72.0022 Hz (target 72 Hz)` passes,
+  `50 Dj = 2.5 m` fails).
 
 Signed decisions cannot be deleted (`delete_unsigned` already refuses them).
 Editing needs care: today `edit_decision_full` removes every block for an id
@@ -308,7 +319,8 @@ Canvas visual language:
   the local agent runner with a strict JSON card schema:
   `{ "title": string, "rows": [{ "variable": string, "value": string }] }`.
   The prompt includes existing active mandates so the agent reports conflicts
-  rather than silently generating contradicting rows.
+  rather than silently generating contradicting rows, and requires concrete
+  values only (no formulas or equations).
 - The result opens a draft card preview/editor; the user can fix title and
   rows and presses **Add to BillBoard**. The guarded backend command
   `billboard_add_card` validates shape, rejects duplicate titles, assigns it a

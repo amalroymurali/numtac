@@ -316,6 +316,7 @@
                 index={0}
                 count={missingSection.cards.length}
                 sections={realSections}
+                signing={billboard.checking === card.title}
                 onedit={openEdit}
                 onrevise={openRevise}
                 onretire={handleRetire}

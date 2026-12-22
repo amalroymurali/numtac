@@ -116,6 +116,7 @@ billboardRemoveCard(chapterPath, title): Promise<BillboardView>
 billboardRestoreCard(chapterPath, title): Promise<BillboardView>
 billboardMoveCard(chapterPath, title, section, index): Promise<BillboardView>
 billboardMoveSection(chapterPath, title, index): Promise<BillboardView>
+billboardCheckSign(chapterPath, title): Promise<CardConflictReport>
 billboardProposeSign(chapterPath, title): Promise<CardProposalResult>
 billboardProposeRetire(chapterPath, title): Promise<CardRetireResult>
 billboardGenerateCard(chapterPath, stage, selection, before, after): Promise<CardDraft>
@@ -124,17 +125,22 @@ billboardMandates(chapterPath): Promise<CardMandate[]>
 
 `BillboardView`: `{ exists, sections, parseErrors }`. Each section is
 `{ title, cards, synthetic }`; each card is `{ title, section, rows, source,
-state, mandate, proposal, parseError, missing }`. A missing active mandate is
-synthesised in the top `Signed mandates not on board` section (`synthetic:
-true`, `state: "missing"`), so it stays visible and restorable.
+state, mandate, proposal, parseError, valueErrors, missing }`. `valueErrors`
+lists rows whose value is a formula/equation rather than a concrete value. A
+missing active mandate is synthesised in the top `Signed mandates not on board`
+section (`synthetic: true`, `state: "missing"`), so it stays visible and
+restorable.
 
 - `billboardAddCard` requires a non-empty title and at least one complete row;
   duplicate normalized titles are refused (`duplicateCardTitle`), malformed
-  card blocks are reported per card and preserved on write.
-- `billboardUpdateCard` always writes the file rows. Editing a card with an
-  active mandate requires `revise: true` (otherwise `cardSigned`); an active
-  mandate's title is locked as its identity. `newTitle` renames an unsigned
-  card only. It never changes the mandate itself.
+  card blocks are reported per card and preserved on write. Values are
+  **values only**: formulas, expressions, equations and derivations are refused
+  with `formulaValue`; a short parenthetical note is allowed.
+- `billboardUpdateCard` always writes the file rows and applies the same
+  values-only validation. Editing a card with an active mandate requires
+  `revise: true` (otherwise `cardSigned`); an active mandate's title is locked
+  as its identity. `newTitle` renames an unsigned card only. It never changes
+  the mandate itself.
 - `billboardRemoveCard` is refused while an active mandate exists
   (`cardMandated`); drafts, retired cards and stale/orphan file cards can be
   removed.
@@ -142,25 +148,38 @@ true`, `state: "missing"`), so it stays visible and restorable.
   recreates it in a `Recovered` section.
 - `billboardMoveCard` / `billboardMoveSection` change display layout only and
   never touch signatures.
+- `billboardCheckSign` is the preflight conflict scan for a card. It returns
+  `CardConflictReport { title, rows, prose, code, clean, draft }`: `prose`
+  lists deterministic conflicting assignments in the current stage files
+  (Instruct, Results, Draft, Publish, Present in full; for the append-only
+  ScratchPad only each variable's latest explicit assignment counts so
+  superseded history never blocks); `code` lists semantic conflicts found by a
+  read-only `plan` agent scanning `code/` for effective values that contradict
+  the card. Symbolic definitions are not prose conflicts. When `clean` is
+  false, `draft` is a prefilled `## Decision draft` (`Resolve BillBoard
+  conflicts for "<card>"`) for the ScratchPad.
 - `billboardProposeSign` creates an unsigned `sign_card` Decision carrying the
   card title in `parameters.card` and the ordered rows in `### Values`. It
-  refuses conflicts with other active cards (`mandateConflict`) and an already
-  identical signed card (`cardAlreadySigned`), and returns advisory prose
-  conflicts (`advisories`) scanned from Instruct/ScratchPad/Results/Draft/
-  Publish/Present.
+  refuses formula values (`formulaValue`), conflicts with other active cards
+  (`mandateConflict`), an already identical signed card (`cardAlreadySigned`),
+  and prose conflicts (`billboardConflict`); callers run `billboardCheckSign`
+  first so code conflicts also block and the resolution draft is offered. A
+  clean re-scan after the resolving edit is all that is required.
 - `billboardProposeRetire` creates an unsigned `retire_card` Decision for an
   active mandate (`noMandate` otherwise).
 - `billboardGenerateCard` runs the local read-only card agent on the selection
   and surrounding context; it returns a draft `{ title, rows, source }` for the
-  composer and writes nothing.
+  composer and writes nothing. The prompt requires concrete values only and
+  omits formula-only definitions; the composer flags any formula row inline.
 - `billboardMandates` returns active signed mandates for tests and other
   commands.
 
 Errors: `notADirectory`, `invalidChapter`, `io`, `emptyTitle`, `emptyRow`,
-`emptyCard`, `duplicateCardTitle`, `unknownCard`, `malformedCard`,
-`unknownSection`, `cardSigned`, `cardMandated`, `noMandate`,
+`emptyCard`, `formulaValue`, `duplicateCardTitle`, `unknownCard`,
+`malformedCard`, `unknownSection`, `cardSigned`, `cardMandated`, `noMandate`,
 `mandateConflict`, `cardAlreadySigned`, `cardChanged`, `badCardProposal`,
-`emptySelection`, `emptyCardDraft`, `badCardDraft`, `cardAgentError`, `io`.
+`billboardConflict`, `codeScanFailed`, `emptySelection`, `emptyCardDraft`,
+`badCardDraft`, `cardAgentError`.
 
 ## `audit_web_edit`
 
@@ -304,12 +323,16 @@ signed-at with HMAC-SHA256 and stores the hex signature in the new block.
 Signing is gated by active BillBoard mandates: an ordinary decision whose
 `### Values` rows or JSON parameters conflict with a signed card is refused
 with `mandateConflict`; a `sign_card` proposal whose card was edited, renamed
-or deleted after proposing is refused with `cardChanged`; a `retire_card`
-proposal needs an active mandate. A refused signing appends nothing.
+or deleted after proposing is refused with `cardChanged`; its rows must be
+values only (`formulaValue`) and free of current prose conflicts
+(`billboardConflict`); a `retire_card` proposal needs an active mandate. A
+refused signing appends nothing. The Decisions panel runs `billboard_check_sign`
+before `decide` for `sign_card`, so a semantic code conflict also blocks the
+click and opens the prefilled ScratchPad resolution draft.
 
 Errors: `unknownStatus`, `unknownDecision`, `mandateConflict`, `cardChanged`,
-`badCardProposal`, `emptyCard`, `cardAlreadySigned`, `invalidChapter`,
-`notFound`, `io`.
+`badCardProposal`, `emptyCard`, `formulaValue`, `billboardConflict`,
+`cardAlreadySigned`, `invalidChapter`, `notFound`, `io`.
 
 ## `run_decision`
 
@@ -990,6 +1013,21 @@ resolvePlotArtifact(chapterPath, name, destination): Promise<{
 ```
 
 Errors: `badDestination`, `notFound`, `io`.
+
+## `set_menu_shortcuts`
+
+Updates the native macOS menu accelerators when the scientist edits a
+shortcut, so old chords stop firing and the menu shows the current bindings.
+
+```ts
+invoke('set_menu_shortcuts', { accelerators: Record<string, string | null> })
+```
+
+Keys are menu item ids (`save`, `rescan`, `settings`, `shortcuts`,
+`hide-sidebar`, `font-larger`, `font-smaller`, `font-reset`, `new-chapter`,
+`open`); values are Tauri accelerator strings or `null` to unbind. During
+shortcut capture the frontend sends `null` for all of them so a native menu
+key-equivalent cannot swallow the chord. Unknown ids are ignored.
 
 ## `app_info`
 

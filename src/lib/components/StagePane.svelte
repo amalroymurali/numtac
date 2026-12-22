@@ -249,11 +249,21 @@
 
   .rail-pin {
     flex: none;
-    padding-bottom: 0.5rem;
-    color: var(--accent);
-    font-size: 0.78rem;
+    width: 22px;
+    height: 22px;
+    margin-bottom: 0.5rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 0.82rem;
+    font-weight: 700;
     line-height: 1;
-    text-shadow: 0 0 5px color-mix(in srgb, var(--accent) 55%, transparent);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--panel-alt) 80%, transparent),
+      0 0 8px color-mix(in srgb, var(--accent) 55%, transparent);
   }
 
   .gutter {

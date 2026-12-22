@@ -1,19 +1,22 @@
 # The nine panels
 
-The studio shows one chapter at a time and nine panels (the default tab order
-puts BillBoard right after ScratchPad):
+The studio shows one chapter at a time and nine panels. Six movable tabs sit
+on the left — **Instructions, ScratchPad, Results, Present, Draft, Publish** —
+and three are pinned on the right — **Dashboard, BillBoard, Decisions**
+(Decisions far right). Left tabs can be dragged or moved with Alt+←/→ and the
+order survives restarts; pinned tabs stay put.
 
 | Panel | File | Surface |
 | ----- | ---- | ------- |
 | Instructions | `instruct.qmd` | live Markdown editor + shared OpenCode pane (file read-only) |
-| Decisions | `decisions.qmd` | surprise/decision tables, composer, read-only log — no shared pane |
 | ScratchPad | `scratchpad.qmd` | live Markdown editor + shared OpenCode pane; build runs add code progress |
-| BillBoard | `billboard.qmd` (optional) | structured variable/value card canvas — no prose editor, no shared pane |
-| Dashboard | `dashboard.html` | `dashboard.html` in an iframe — no shared pane |
 | Results | `results.qmd` | live Markdown editor + provenance report + shared OpenCode pane |
+| Present | `present.qmd` | slides list + full live editor + generated preview + shared OpenCode pane |
 | Draft | `draft.qmd` | split source editor + preview + shared OpenCode pane |
 | Publish | `publish.qmd` | split source editor + preview + shared OpenCode pane |
-| Present | `present.qmd` | slides list + full live editor + generated preview + shared OpenCode pane |
+| Dashboard | `dashboard.html` | `dashboard.html` in an iframe — no shared pane |
+| BillBoard | `billboard.qmd` (optional) | structured variable/value card canvas — no prose editor, no shared pane |
+| Decisions | `decisions.qmd` | surprise/decision tables, composer, read-only log — no shared pane |
 
 The chapter list on the left is collapsible: the **«** button in its header (or
 **⌘\\**) hides it, and the narrow rail's **»** button restores it. The open or
@@ -21,32 +24,52 @@ collapsed state is remembered across restarts, like the pane width.
 
 **Preferences** opens from the **⚙** button in the header or from the app menu's
 **Settings…** item (**⌘,**). Both show the same dialog: document text size,
-editor font and colours, and the panel layout. Under **Editor → Background**
-the source editor surface can follow the selected palette or use the CERFACS
-notebook **Paper** texture (`#f9f4e2` with the 80 px grain tile). **Text
-colour** overrides the palette text (on Paper, dark/nord/studio palettes
-automatically switch to dark paper ink so the text stays readable); **Reset
-editor** returns it to Palette.
+editor font and colours, shortcuts, and the panel layout. Under **Editor →
+Palette** the source editor offers the five built-in themes (Studio, Light,
+Dark, Sepia, Nord) plus presets inspired by **VS Code Dark**, **VS Code
+Light**, **Obsidian Dark**, **Obsidian Light**, **Sublime Text (Monokai)**,
+**LyX Classic** and **Word (Office)**. Under **Editor → Background** the
+editor surface can follow the selected palette or use the CERFACS notebook
+**Paper** texture (`#f9f4e2` with the 80 px grain tile). **Text colour**
+overrides the palette text (on Paper, `studio`, `dark`, `nord`, `vscode-dark`,
+`obsidian-dark` and `monokai` switch to dark paper ink so the text stays
+readable); **Reset editor** returns it to Palette. The **Shortcuts** section
+has an **Edit…** entry that opens the same editable shortcut sheet as **⌘/**.
 
 ## Keyboard shortcuts
 
 The app menu carries every studio command, and the same keys work without it.
-**⌘/** opens a cheat sheet listing them.
+**⌘/** (or **Preferences → Shortcuts → Edit…**) opens the editable shortcut
+sheet, which lists every action in **File, View, Panels, Consoles** and
+**Editor** groups. Built-in defaults:
 
 | Keys | Action |
 | ---- | ------ |
-| ⌘O / ⌘S / ⌘R | open a study / save the document / rescan the study |
+| ⌘N / ⌘O / ⌘S / ⌘R | new chapter / open a study / save the document / rescan the study |
 | ⌘\\ | show or hide the chapter list |
+| ⌘⇧O | show or hide the OpenCode pane |
 | ⌘= / ⌘− / ⌘0 | larger / smaller / reset document text |
-| ⌘, / ⌘/ | Preferences / this list |
-| ⌘1 … ⌘9 | jump to a panel, in tab-strip order (⌘8 Dashboard, ⌘9 Decisions) |
-| Alt+← / Alt+→ | move the current tab left or right |
+| ⌘, / ⌘/ | Preferences / keyboard shortcuts |
+| ⌘1 … ⌘6 | Instructions, ScratchPad, Results, Present, Draft, Publish |
+| ⌘7 / ⌘8 / ⌘9 | Dashboard / BillBoard / Decisions |
+| ⌘⇧D / ⌘⇧P | Decisions console / Present build console |
 | ⌘⏎ | Agent at cursor |
+| ⌘B / ⌘I / ⌘K / ⌘⇧M | bold / italic / insert link / insert math |
 | ⌥⇧F | align Markdown tables |
-| Esc | close a dialog or popover |
+| Alt+← / Alt+→ | move the focused left tab in the strip (local tab control) |
+| Esc | close a dialog or capture; close a popover elsewhere |
 
-The panel numbers follow the tabs **as displayed**: dragging a tab changes which
-number selects it.
+The heading outline starts unbound and can be assigned. Panel shortcuts are
+named actions (they do not depend on the displayed tab order). To edit a
+shortcut, click its chord in the sheet and press the new combination; a chord
+must use ⌘, ⌃, ⌥ or a function key. **Esc** cancels capture, **Backspace**
+clears a shortcut; every row has a reset button and the footer has **Reset
+all**. If the chord is already assigned, the sheet warns and offers **Replace**,
+which moves it and clears the other action. Reserved editing/system chords
+(⌘C, ⌘V, ⌘X, ⌘Z, ⌘A, ⌘Q, ⌘W, ⌘H, ⌘M, ⌘Tab, ⌘Space, ⌘`) are refused. Overrides
+persist in `numtac.keybindings`, and the native macOS menu accelerators are
+synced so an old chord stops firing. While capturing a chord the native menu
+accelerators are suspended so menu key-equivalents cannot swallow it.
 
 ## Live editor panels
 
@@ -58,14 +81,20 @@ Instructions, Results and the ScratchPad share `ProseStage`.
 - Decision drafts live here: **New decision** in the Decisions panel appends a
   `## Decision draft` template (no timestamp: the time that matters is the
   decision's), and **⇪ Push as proposal** turns the draft under the cursor into
-  an unsigned proposal. Several drafts may sit in one file.
+  an unsigned proposal. Several drafts may sit in one file. A BillBoard sign
+  attempt blocked by conflicts also appends a prefilled `## Decision draft`
+  here (see **BillBoard** below).
 - **Plot…** inserts a `plots/` figure at the cursor as
   `![caption](plots/file.html){#fig-id}`.
 - **▤ Card from selection** (Instructions and ScratchPad) sends the selected
   passage — or the current line when nothing is selected — plus surrounding
   context to the read-only card agent. The returned draft card opens in the
   composer, where the scientist fixes the title, section and rows before
-  **Add to BillBoard**. Nothing is signed; cards start unsigned.
+  **Add to BillBoard**. Cards hold **values only**: the agent and the composer
+  refuse formulas, expressions, equations and derivations, and show the reason
+  inline on the offending row; units, ranges and a short parenthetical note
+  (`72.0022 Hz (target 72 Hz)`) are allowed. Nothing is signed; cards start
+  unsigned.
 - **Align Markdown tables** (▤ in the format bar, or ⌥⇧F) pads every pipe
   table in the document so its columns line up in the source view; it is
   undoable with ⌘Z. Saving (⌘S) applies the same alignment before writing the
@@ -147,15 +176,40 @@ through the backend; the shared OpenCode pane never writes it.
   Decision while the old mandate remains enforced; **Retire** takes effect only
   when its Decision is signed. `sign_card` / `retire_card` Decisions never show
   **Edit** and the backend refuses to edit them (`mandateDecisionLocked`).
+- **Values only.** Every row value is validated as a concrete value; formulas,
+  expressions, equations and derivations (for example `1 + (N - nperseg) //
+  hop`, `St = f Dj / Uj`, `50 Dj = 2.5 m`) are refused on add/edit/revise,
+  during propose/sign (`formulaValue`), and shown inline in the composer. A
+  short parenthetical note is commentary and ignored by the formula check, so
+  `72.0022 Hz (target 72 Hz)` is accepted. A hand-edited formula card still
+  displays, is flagged on the card, and cannot be signed.
+- **Conflict gate.** Proposing or signing a card first runs a conflict scan
+  (`billboard_check_sign`): deterministic prose assignments in the current
+  stage files plus a read-only agent scan of `code/` for semantic conflicts.
+  The prose scan treats the append-only ScratchPad differently: only the
+  **latest explicit assignment of each variable** counts, so superseded
+  ScratchPad history never blocks a sign. Symbolic definitions (for example
+  `$\mathrm{Re}_\tau = u_\tau \delta / \nu$`) are not value conflicts.
+  Conflicted cards are **not proposed or signed** (`billboardConflict` / code
+  scan errors), and the Decisions **Sign** button re-runs the same check before
+  signing an existing proposal. Instead, the app writes a prefilled
+  `## Decision draft` into the ScratchPad (What: `Resolve BillBoard conflicts
+  for "<card>"`, Why, and Details listing every prose/code conflict and card
+  row). The scientist reviews and **Push as proposal**, signs it, and runs the
+  build agent under that decision; the build rules allow it to edit
+  `instruct.qmd`, the unsigned card rows in `billboard.qmd`, and append a
+  ScratchPad correction, plus the usual `code/`, `data/` and `plots/`, only to
+  resolve the listed conflicts. After the edit a clean re-scan is enough: the
+  card can be proposed/signed again, with no backend link to the resolution
+  decision.
 - **Enforcement.** Active signed cards are prepended as absolute mandates to
   every spawned-agent and shared OpenCode prompt, checked when a Decision is
   signed or edited, checked again before any run/job executes, and scanned in
   app-mediated agent insertions; conflicting explicit assignments are refused
-  with `mandateConflict` (or `cardChanged` when a card drifted after proposing).
-  Proposing a card scans the prose stages and returns conflicting assignments
-  as non-blocking advisories shown in Decisions. Human saves are never blocked;
-  an external shared-pane write surfaces a **BillBoard conflict** banner from
-  the audit watcher.
+  with `mandateConflict` (or `cardChanged` when a card drifted after proposing,
+  or `billboardConflict` when a card's prose conflicts). Human saves are never
+  blocked; an external shared-pane write surfaces a **BillBoard conflict**
+  banner from the audit watcher.
 
 ## Shared OpenCode pane
 
@@ -193,11 +247,14 @@ becomes an additional right column.
 - **Agent pin** — each pinned prose stage (ScratchPad, Results, Present, Draft,
   Publish) keeps an OpenCode pin as a document offset. The docbar **✦ Pin**
   button or an Option-click on a line places it; the editor scrollbar shows a
-  `✦` at the pin's document position, and clicking it scrolls the pin line to
-  the centre without moving the selection. A thin curly brace overlays the
-  OpenCode pane's left edge, its point following the pinned line as the editor
-  scrolls and clamping to the top or bottom with `▲`/`▼` when off-screen. The
-  collapsed rail keeps a small `✦`; the OpenCode pane layout is unchanged.
+  prominent rounded accent badge (`✦`, bold white on the accent colour, with a
+  ring and shadow) at the pin's document position, and clicking it scrolls the
+  pin line to the centre without moving the selection. A wide accent curly
+  brace overlays the OpenCode pane's left edge — a thick stroke over a soft
+  halo, with a larger kink — its point following the pinned line as the editor
+  scrolls and clamping to the top or bottom with an accent chip for `▲`/`▼`
+  when off-screen. The collapsed rail keeps the same accent `✦` badge; no
+  layout geometry changes.
   The **live** editor and the split **source** editor both carry the pin.
 - **Promotion** — **Add to <stage>** inserts the newest assistant reply at the
   editor cursor as an ordinary unsaved buffer edit; ⌘S writes the file. **Make

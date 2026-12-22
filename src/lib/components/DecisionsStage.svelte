@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
-  import { agentChat, agentRunView, cancelAgentRun, completeDecision, decide, deleteEntry, editDecision, jobSetHost, jobStatus, listDecisions, listExecutions, proposeEntry, runDecision, startAgentQueue, submitJob, type AgentRunView, type ChapterEntry, type Decision, type ExecutionEntry, type ValuePair } from '../api'
+  import { agentChat, agentRunView, billboardCheckSign, cancelAgentRun, completeDecision, decide, deleteEntry, editDecision, jobSetHost, jobStatus, listDecisions, listExecutions, proposeEntry, runDecision, startAgentQueue, submitJob, type AgentRunView, type ChapterEntry, type Decision, type ExecutionEntry, type ValuePair } from '../api'
   import { activity } from '../activity.svelte'
   import { billboard } from '../billboard.svelte'
   import { scratchDraft } from '../scratchDraft.svelte'
   import { study } from '../study.svelte'
   import { docs } from '../docs.svelte'
   import { describeError } from '../errors'
+  import { panels } from '../panels.svelte'
   import { promote } from '../promote.svelte'
   import AgentConsole from './AgentConsole.svelte'
   import DecisionComposer from './DecisionComposer.svelte'
@@ -134,6 +135,8 @@
   // their own path.
   function isBuildDecision(item: Decision): boolean {
     if (item.kind !== 'decision') return false
+    const action = (item.action ?? '').trim()
+    if (action === 'sign_card' || action === 'retire_card') return false
     const params = parametersOf(item)
     const mode = typeof params.mode === 'string' ? params.mode : ''
     if (
@@ -546,6 +549,17 @@
     }
   }
 
+  function signCardTitle(item: Decision): string | null {
+    try {
+      const parsed = JSON.parse(item.parameters ?? '{}')
+      return typeof parsed?.card === 'string' && parsed.card.trim()
+        ? parsed.card.trim()
+        : null
+    } catch {
+      return null
+    }
+  }
+
   async function act(decision: Decision, status: string): Promise<void> {
     if (!decision.id || appendLocked) return
 
@@ -555,6 +569,18 @@
     composeNotice = null
     composeError = null
     try {
+      if (status === 'SIGNED' && decision.action === 'sign_card') {
+        const title = signCardTitle(decision)
+        if (title) {
+          // A conflicted card must not be signed: write the prefilled
+          // resolution draft into ScratchPad instead of signing.
+          const report = await billboardCheckSign(chapter.path, title)
+          if (!report.clean) {
+            billboard.openConflictDraft(report)
+            return
+          }
+        }
+      }
       await decide(chapter.path, decision.id, status)
       selectedId = decision.id
       await reloadLog()
@@ -614,6 +640,10 @@
     agentOpen = true
     void refreshAgentRun()
   }
+
+  $effect(() => {
+    if (panels.take('decisions')) openAgentConsole()
+  })
 
   async function startQueue(ids: string[]): Promise<void> {
     if (locked || agentStarting || ids.length === 0) return
@@ -900,26 +930,6 @@
       <div class="banner error" role="alert">{actionError}</div>
     {:else if notice}
       <div class="banner ok" role="status">{notice}</div>
-    {/if}
-
-    {#if billboard.advisories.length > 0}
-      <div class="banner warn mandate-advisories" role="status">
-        <div class="advisory-head">
-          <span>
-            <strong>BillBoard advisory</strong> — explicit conflicting assignments in the
-            prose stages (advisory only; they do not block signing):
-          </span>
-          <button type="button" onclick={() => billboard.dismissAdvisories()}>Dismiss</button>
-        </div>
-        <ul>
-          {#each billboard.advisories as conflict (`${conflict.file}:${conflict.line}:${conflict.variable}`)}
-            <li>
-              <code>{conflict.file}:{conflict.line}</code>
-              {conflict.variable} = {conflict.found} (card "{conflict.card}" mandates {conflict.mandated})
-            </li>
-          {/each}
-        </ul>
-      </div>
     {/if}
 
     {#if decisionsError}
@@ -1488,39 +1498,6 @@
   .banner.warn {
     color: var(--warn);
     background: color-mix(in srgb, var(--warn) 11%, var(--panel));
-  }
-
-  .mandate-advisories {
-    display: flex;
-    flex-direction: column;
-    gap: 0.25rem;
-  }
-
-  .advisory-head {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    justify-content: space-between;
-  }
-
-  .advisory-head button {
-    appearance: none;
-    border: none;
-    background: none;
-    color: inherit;
-    font: inherit;
-    font-size: 0.7rem;
-    font-weight: 600;
-    text-decoration: underline;
-    cursor: pointer;
-  }
-
-  .mandate-advisories ul {
-    margin: 0;
-    padding-left: 1.05rem;
-    font-family: var(--mono);
-    font-size: 0.68rem;
-    line-height: 1.45;
   }
 
   .table-wrap {

@@ -1,8 +1,9 @@
 // Shared BillBoard state: the canvas view resolved from the Decision log,
-// action notices, proposal advisories and the cross-stage Decision focus.
+// action notices, sign-conflict drafts and the cross-stage Decision focus.
 
 import {
   billboardAddCard,
+  billboardCheckSign,
   billboardMoveCard,
   billboardMoveSection,
   billboardProposeRetire,
@@ -12,12 +13,13 @@ import {
   billboardRestoreCard,
   billboardUpdateCard,
   type BillboardView,
+  type CardConflictReport,
   type CardProposalResult,
   type CardRetireResult,
   type CardRow,
-  type ProseConflict,
 } from './api'
 import { describeError } from './errors'
+import { scratchDraft } from './scratchDraft.svelte'
 import { study } from './study.svelte'
 
 class BillboardStore {
@@ -25,7 +27,8 @@ class BillboardStore {
   loading = $state(false)
   error = $state<string | null>(null)
   notice = $state<string | null>(null)
-  advisories = $state<ProseConflict[]>([])
+  conflicts = $state<CardConflictReport | null>(null)
+  checking = $state<string | null>(null)
   chapterPath = $state<string | null>(null)
   /** A Decision to reveal when the Decisions panel mounts. */
   focusDecisionId = $state<string | null>(null)
@@ -43,7 +46,7 @@ class BillboardStore {
     if (changed) {
       this.view = null
       this.notice = null
-      this.advisories = []
+      this.conflicts = null
     }
     try {
       const view = await billboardRead(chapterPath)
@@ -66,6 +69,19 @@ class BillboardStore {
   clearMessage(): void {
     this.error = null
     this.notice = null
+  }
+
+  /** Writes the prefilled resolution draft into the ScratchPad and shows it. */
+  openConflictDraft(report: CardConflictReport): void {
+    this.conflicts = report
+    this.error = null
+    this.notice = null
+    const count = report.prose.length + report.code.length
+    scratchDraft.request({
+      text: report.draft,
+      notice: `Signing blocked by ${count} conflict${count === 1 ? '' : 's'} — review the resolution draft, save, then Push as proposal.`,
+    })
+    study.setStage('scratchpad')
   }
 
   async addCard(
@@ -173,14 +189,17 @@ class BillboardStore {
   ): Promise<CardProposalResult | null> {
     this.error = null
     this.notice = null
+    this.conflicts = null
+    this.checking = title
     try {
+      const report = await billboardCheckSign(chapterPath, title)
+      if (!report.clean) {
+        this.openConflictDraft(report)
+        return null
+      }
       const result = await billboardProposeSign(chapterPath, title)
       this.adopt(result.view)
-      this.advisories = result.advisories
-      this.pendingNotice =
-        result.advisories.length > 0
-          ? `Proposed signing BillBoard card "${title}". Sign it below; ${result.advisories.length} prose conflict${result.advisories.length === 1 ? '' : 's'} reported as advisory.`
-          : `Proposed signing BillBoard card "${title}". Sign it below to put it in force.`
+      this.pendingNotice = `Proposed signing BillBoard card "${title}". Sign it below to put it in force.`
       if (result.decision.id) {
         this.focusDecisionId = result.decision.id
         this.focusNonce += 1
@@ -190,6 +209,8 @@ class BillboardStore {
     } catch (cause) {
       this.error = describeError(cause)
       return null
+    } finally {
+      this.checking = null
     }
   }
 
@@ -202,7 +223,7 @@ class BillboardStore {
     try {
       const result = await billboardProposeRetire(chapterPath, title)
       this.adopt(result.view)
-      this.advisories = []
+      this.conflicts = null
       this.pendingNotice = `Proposed retiring BillBoard card "${title}". The mandate stays in force until the Decision is signed.`
       if (result.decision.id) {
         this.focusDecisionId = result.decision.id
@@ -228,9 +249,6 @@ class BillboardStore {
     return value
   }
 
-  dismissAdvisories(): void {
-    this.advisories = []
-  }
 }
 
 export const billboard = new BillboardStore()

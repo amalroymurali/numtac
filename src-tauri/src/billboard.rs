@@ -96,6 +96,7 @@ pub struct BillboardCard {
     pub mandate: Option<Mandate>,
     pub proposal: Option<CardProposalInfo>,
     pub parse_error: Option<String>,
+    pub value_errors: Vec<String>,
     pub missing: bool,
 }
 
@@ -115,11 +116,33 @@ pub struct BillboardView {
     pub parse_errors: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeConflict {
+    pub file: String,
+    pub line: Option<usize>,
+    pub variable: String,
+    pub mandated: String,
+    pub found: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardConflictReport {
+    pub title: String,
+    pub rows: Vec<CardRow>,
+    pub prose: Vec<mandates::ProseConflict>,
+    pub code: Vec<CodeConflict>,
+    pub clean: bool,
+    /// A prefilled `## Decision draft` for the ScratchPad.
+    pub draft: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardProposalResult {
     pub decision: crate::decision_log::Decision,
-    pub advisories: Vec<mandates::ProseConflict>,
     pub view: BillboardView,
 }
 
@@ -128,6 +151,343 @@ pub struct CardProposalResult {
 pub struct CardRetireResult {
     pub decision: crate::decision_log::Decision,
     pub view: BillboardView,
+}
+
+const LATEX_FORMULA_MARKERS: [&str; 13] = [
+    "\\frac", "\\sqrt", "\\sum", "\\int", "\\prod", "\\log", "\\exp", "\\sin",
+    "\\cos", "\\tan", "\\cdot", "\\times", "\\left",
+];
+const RELATION_OPERATORS: [&str; 15] = [
+    "=", ":=", "→", "->", "=>", "⇒", "≈", "≡", "≠", "≤", "≥", "<=", ">=", "!=", "\\right",
+];
+const FORMULA_FUNCTIONS: [&str; 15] = [
+    "log10", "log", "ln", "sqrt", "exp", "sin", "cos", "tan", "mean", "sum", "min",
+    "max", "abs", "median", "std",
+];
+
+fn strip_parenthetical_notes(value: &str) -> Option<String> {
+    let chars: Vec<char> = value.chars().collect();
+    let mut out = String::new();
+    let mut index = 0usize;
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch == '(' {
+            let is_note = out
+                .chars()
+                .next_back()
+                .map(|previous| previous.is_whitespace())
+                .unwrap_or(true);
+            let mut depth = 0usize;
+            let mut close = None;
+            for (offset, candidate) in chars[index..].iter().enumerate() {
+                if *candidate == '(' {
+                    depth += 1;
+                } else if *candidate == ')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(index + offset);
+                        break;
+                    }
+                }
+            }
+            let Some(close) = close else {
+                return None;
+            };
+            if is_note {
+                out.push(' ');
+            } else {
+                for candidate in &chars[index..=close] {
+                    out.push(*candidate);
+                }
+            }
+            index = close + 1;
+        } else if ch == ')' {
+            return None;
+        } else {
+            out.push(ch);
+            index += 1;
+        }
+    }
+    Some(out)
+}
+
+fn has_formula_function(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    if lower.contains("np.") {
+        return true;
+    }
+    for name in FORMULA_FUNCTIONS {
+        let mut from = 0usize;
+        while let Some(offset) = lower[from..].find(name) {
+            let at = from + offset;
+            from = at + name.len();
+            let before = lower[..at].chars().next_back();
+            if before
+                .map(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '.')
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let after = lower[from..].trim_start();
+            if after.starts_with('(') {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn has_arithmetic_expression(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let mut start = 0usize;
+    while start < chars.len() && chars[start].is_whitespace() {
+        start += 1;
+    }
+    if matches!(chars.get(start), Some('+') | Some('-')) {
+        start += 1;
+    }
+    let mut masked = String::new();
+    for index in start..chars.len() {
+        let ch = chars[index];
+        if (ch == '+' || ch == '-')
+            && index >= 2
+            && (chars[index - 1] == 'e' || chars[index - 1] == 'E')
+            && chars[index - 2].is_ascii_digit()
+        {
+            continue;
+        }
+        masked.push(ch);
+    }
+    if masked.contains('+') || masked.contains('*') {
+        return true;
+    }
+    let spaced = masked.split_whitespace().collect::<Vec<_>>().join(" ");
+    if spaced.contains(" - ") || spaced.contains(" − ") {
+        return true;
+    }
+    if spaced.contains(" / ") || spaced.contains(" % ") {
+        return true;
+    }
+    let bytes = masked.as_bytes();
+    for index in 1..bytes.len().saturating_sub(1) {
+        if bytes[index] == b'/' && bytes[index - 1].is_ascii_digit() && bytes[index + 1].is_ascii_digit() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns why a value is a formula/expression rather than a concrete value.
+///
+/// Parenthetical notes are treated as commentary and ignored, so
+/// `72.0022 Hz (target 72 Hz)` passes; an equation such as `50 Dj = 2.5 m`
+/// fails. Units (`m/s`, `m^2`, `dB(acoustic)/Hz`), ranges (`0.05-3.0`) and
+/// scientific notation (`7.579e-08 s`) are accepted.
+pub fn value_formula_error(value: &str) -> Option<&'static str> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let Some(without_notes) = strip_parenthetical_notes(trimmed) else {
+        return Some("has unbalanced parentheses that look like an expression");
+    };
+    let text = without_notes.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if text.contains("^{") || LATEX_FORMULA_MARKERS.iter().any(|marker| text.contains(marker)) {
+        return Some("uses LaTeX formula notation");
+    }
+    if RELATION_OPERATORS.iter().any(|operator| text.contains(operator)) {
+        return Some("contains an equation or assignment");
+    }
+    if text.contains("//") || text.contains("**") || text.contains('×') || text.contains('÷') {
+        return Some("contains arithmetic or code operators");
+    }
+    if has_formula_function(text) {
+        return Some("contains a function or calculation");
+    }
+    if has_arithmetic_expression(text) {
+        return Some("contains an arithmetic expression");
+    }
+    None
+}
+
+fn formula_value_error() -> &'static str {
+    // Kept separate so the message is identical everywhere a row is refused.
+    "rows hold values only"
+}
+
+/// Validates every row value and refuses formulas or equations.
+pub fn validate_card_rows(rows: &[CardRow]) -> AppResult<()> {
+    for row in rows {
+        if let Some(reason) = value_formula_error(&row.value) {
+            return Err(AppError::new(
+                "formulaValue",
+                format!(
+                    "BillBoard {}: \"{}\" = \"{}\" {reason}. Use a concrete value (units and a short parenthetical note are allowed), not a formula or equation.",
+                    formula_value_error(),
+                    row.variable,
+                    row.value
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// One message per offending row, shown on the card and in the composer.
+pub fn card_value_errors(rows: &[CardRow]) -> Vec<String> {
+    rows.iter()
+        .filter_map(|row| {
+            value_formula_error(&row.value).map(|reason| {
+                format!(
+                    "values only: \"{}\" = \"{}\" {reason}",
+                    row.variable, row.value
+                )
+            })
+        })
+        .collect()
+}
+
+fn board_conflict_summary(title: &str, conflicts: &[mandates::ProseConflict]) -> String {
+    let mut out = format!(
+        "BillBoard card \"{title}\" conflicts with {} value{} in the chapter:",
+        conflicts.len(),
+        if conflicts.len() == 1 { "" } else { "s" }
+    );
+    for conflict in conflicts.iter().take(4) {
+        out.push_str(&format!(
+            "\n- {}:{} — {} = {} (card expects {})",
+            conflict.file, conflict.line, conflict.variable, conflict.found, conflict.mandated
+        ));
+    }
+    if conflicts.len() > 4 {
+        out.push_str(&format!("\n- …and {} more", conflicts.len() - 4));
+    }
+    out.push_str("\nResolve the conflicts, then re-scan and sign the card.");
+    out
+}
+
+/// Builds the prefilled ScratchPad Decision draft that asks the build agent to
+/// resolve the listed conflicts.
+pub fn resolution_draft(
+    title: &str,
+    rows: &[CardRow],
+    prose: &[mandates::ProseConflict],
+    code: &[CodeConflict],
+) -> String {
+    let count = prose.len() + code.len();
+    let mut out = String::new();
+    out.push_str("\n\n## Decision draft\n\n");
+    out.push_str("### What\n\n");
+    out.push_str(&format!("Resolve BillBoard conflicts for \"{title}\"\n\n"));
+    out.push_str("### Why\n\n");
+    out.push_str(&format!(
+        "Signing this BillBoard card is blocked by {count} conflict{} between the card's values and the chapter. Update the conflicting code, ScratchPad, Instructions or card so every value agrees, then re-scan and sign the card.\n\n",
+        if count == 1 { "" } else { "s" }
+    ));
+    out.push_str("### Details\n\n");
+    out.push_str(&format!("Card: \"{title}\"\n\n"));
+    if !rows.is_empty() {
+        out.push_str("Card values:\n");
+        for row in rows {
+            out.push_str(&format!("- {} = {}\n", row.variable, row.value));
+        }
+        out.push('\n');
+    }
+    if !prose.is_empty() {
+        out.push_str("Prose conflicts:\n");
+        for conflict in prose {
+            out.push_str(&format!(
+                "- {}:{} — {} = {} (card expects {})\n",
+                conflict.file, conflict.line, conflict.variable, conflict.found, conflict.mandated
+            ));
+        }
+        out.push('\n');
+    }
+    if !code.is_empty() {
+        out.push_str("Code conflicts:\n");
+        for conflict in code {
+            let line = conflict
+                .line
+                .map(|line| format!(":{line}"))
+                .unwrap_or_default();
+            let detail = if conflict.detail.trim().is_empty() {
+                String::new()
+            } else {
+                format!(" — {}", conflict.detail.trim())
+            };
+            out.push_str(&format!(
+                "- {}{} — {} = {} (card expects {}){}\n",
+                conflict.file, line, conflict.variable, conflict.found, conflict.mandated, detail
+            ));
+        }
+        out.push('\n');
+    }
+    out.push_str("Update only what is needed: change the code, the Instructions, the ScratchPad (append a correction rather than rewriting history), or the card so the values agree with this card. Do not edit `decisions.qmd`. If a card value itself is wrong, revise the card in BillBoard instead. When the edits are complete, re-scan and sign the card.\n");
+    out
+}
+
+/// Builds the conflict report returned to the UI before a sign attempt.
+pub fn build_conflict_report(
+    chapter: &Path,
+    title: &str,
+    rows: Vec<CardRow>,
+    prose: Vec<mandates::ProseConflict>,
+    code: Vec<CodeConflict>,
+) -> CardConflictReport {
+    let _ = chapter;
+    let clean = prose.is_empty() && code.is_empty();
+    let draft = if clean {
+        String::new()
+    } else {
+        resolution_draft(title, &rows, &prose, &code)
+    };
+    CardConflictReport {
+        title: title.to_string(),
+        rows,
+        prose,
+        code,
+        clean,
+        draft,
+    }
+}
+
+/// Loads a card for the sign conflict scan and refuses malformed/formula rows.
+pub fn sign_check_card(chapter: &Path, title: &str) -> AppResult<(String, Vec<CardRow>)> {
+    let (doc, _) = load_doc(chapter)?;
+    let (section_index, block_index) = locate_card(&doc, title)?;
+    let Block::Card(card) = &doc.sections[section_index].blocks[block_index] else {
+        unreachable!("located block is a card");
+    };
+    if card.error.is_some() {
+        return Err(AppError::new(
+            "malformedCard",
+            card.error
+                .clone()
+                .unwrap_or_else(|| "the card is malformed".to_string()),
+        ));
+    }
+    let rows = clean_rows(&card.rows)?;
+    Ok((card_title(card), rows))
+}
+
+/// Refuses a `sign_card` proposal/sign while deterministic prose conflicts exist.
+pub fn refuse_prose_conflicts(
+    chapter: &Path,
+    title: &str,
+    rows: &[CardRow],
+) -> AppResult<()> {
+    let conflicts = mandates::scan_stage_conflicts_blocking(chapter, title, rows);
+    if conflicts.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::new(
+            "billboardConflict",
+            board_conflict_summary(title, &conflicts),
+        ))
+    }
 }
 
 fn split_table_row(line: &str) -> Vec<String> {
@@ -440,6 +800,15 @@ fn clean_rows(rows: &[CardRow]) -> AppResult<Vec<CardRow>> {
             return Err(AppError::new(
                 "emptyRow",
                 "every BillBoard row needs a variable and a value",
+            ));
+        }
+        if let Some(reason) = value_formula_error(value) {
+            return Err(AppError::new(
+                "formulaValue",
+                format!(
+                    "BillBoard {}: \"{variable}\" = \"{value}\" {reason}. Use a concrete value (units and a short parenthetical note are allowed), not a formula or equation.",
+                    formula_value_error()
+                ),
             ));
         }
         cleaned.push(CardRow {
@@ -899,6 +1268,7 @@ pub fn read_view(chapter: &Path) -> AppResult<BillboardView> {
                         latest_retire.map(|proposal| proposal_info(proposal, false))
                     })
             };
+            let value_errors = card_value_errors(&card.rows);
             cards.push(BillboardCard {
                 title,
                 section: section.title.clone(),
@@ -908,6 +1278,7 @@ pub fn read_view(chapter: &Path) -> AppResult<BillboardView> {
                 mandate,
                 proposal,
                 parse_error: card.error.clone(),
+                value_errors,
                 missing: false,
             });
         }
@@ -937,6 +1308,7 @@ pub fn read_view(chapter: &Path) -> AppResult<BillboardView> {
             .rev()
             .find(|proposal| proposal.key == key && proposal.action == "retire_card");
         let proposal = latest_retire.map(|proposal| proposal_info(proposal, true));
+        let value_errors = card_value_errors(&mandate.rows);
         missing_cards.push(BillboardCard {
             title: mandate.title.clone(),
             section: MISSING_SECTION.to_string(),
@@ -946,6 +1318,7 @@ pub fn read_view(chapter: &Path) -> AppResult<BillboardView> {
             mandate: Some(mandate.clone()),
             proposal,
             parse_error: None,
+            value_errors,
             missing: true,
         });
     }
@@ -1026,13 +1399,8 @@ pub fn propose_sign(chapter: &Path, title: &str) -> AppResult<CardProposalResult
         "",
         &values,
     )?;
-    let advisories = mandates::scan_stage_conflicts(chapter, &title_text, &rows);
     let view = read_view(chapter)?;
-    Ok(CardProposalResult {
-        decision,
-        advisories,
-        view,
-    })
+    Ok(CardProposalResult { decision, view })
 }
 
 /// Creates a proposed `retire_card` Decision for a card in force.
@@ -1160,6 +1528,110 @@ mod tests {
         move_section(&ch, "Mesh", 0).unwrap();
         let view = read_view(&ch).unwrap();
         assert_eq!(view.sections[0].title, "Mesh");
+    }
+
+    #[test]
+    fn values_only_rule_allows_notes_and_units_but_refuses_formulas() {
+        for ok in [
+            "180",
+            "180.0",
+            "1.0 mm",
+            "25 mm",
+            "8pi",
+            "8π",
+            "7.579719957552381e-08 s",
+            "0.05-3.0",
+            "72.0022 Hz (target 72 Hz)",
+            "dB(acoustic)/Hz (psd_dBac_hz)",
+            "50% efficient",
+            "advanced-time FWH (Antares)",
+            "25 (10 gc_revolve, 7 gc_cap, 8 isocontour)",
+            "p, rho, u, v, w",
+        ] {
+            assert_eq!(value_formula_error(ok), None, "should allow {ok:?}");
+        }
+        for bad in [
+            "50 Dj = 2.5 m",
+            "St = f Dj / Uj",
+            "1 + (N - nperseg) // hop (5 for N = 39267)",
+            "trapezoid of PSD over the band; OASPL_dB = 10 log10(p2 / p_ref^2)",
+            "10 log10(x)",
+            "\\frac{a}{b}",
+            "sqrt(4)",
+            "1/2",
+            "2 * x",
+            "x^{2}",
+            "(target 72 Hz",
+        ] {
+            assert!(value_formula_error(bad).is_some(), "should refuse {bad:?}");
+        }
+    }
+
+    #[test]
+    fn add_card_and_propose_refuse_formula_values_and_view_labels_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ch = chapter(tmp.path());
+        let err = add_card(
+            &ch,
+            "Noise",
+            "Noise spectrum",
+            &[CardRow {
+                variable: "psd.n_averages".into(),
+                value: "1 + (N - nperseg) // hop".into(),
+            }],
+            None,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, "formulaValue");
+        assert!(err.message.contains("values only"));
+
+        // A hand-edited card on disk remains visible, flagged, and cannot be proposed.
+        fs::write(
+            ch.join(BILLBOARD_FILE),
+            "# BillBoard\n\n## Noise\n\n::: {.numtac-card}\n### Noise spectrum\n\n| Variable | Value |\n| --- | --- |\n| psd.df | 72.0022 Hz (target 72 Hz) |\n| psd.n_averages | 1 + (N - nperseg) // hop |\n:::\n",
+        )
+        .unwrap();
+        let view = read_view(&ch).unwrap();
+        let card = &view.sections[0].cards[0];
+        assert_eq!(card.state, "draft");
+        assert_eq!(card.value_errors.len(), 1);
+        assert!(card.value_errors[0].contains("psd.n_averages"));
+        let err = propose_sign(&ch, "Noise spectrum").unwrap_err();
+        assert_eq!(err.code, "formulaValue");
+    }
+
+    #[test]
+    fn resolution_draft_lists_prose_and_code_conflicts() {
+        let rows = vec![CardRow {
+            variable: "Re_tau".into(),
+            value: "180".into(),
+        }];
+        let prose = vec![mandates::ProseConflict {
+            file: "instruct.qmd".into(),
+            line: 12,
+            card: "Domain baseline".into(),
+            variable: "Re_tau".into(),
+            mandated: "180".into(),
+            found: "395".into(),
+        }];
+        let code = vec![CodeConflict {
+            file: "code/run.py".into(),
+            line: Some(42),
+            variable: "Re_tau".into(),
+            mandated: "180".into(),
+            found: "395".into(),
+            detail: "hard-coded value".into(),
+        }];
+        let draft = resolution_draft("Domain baseline", &rows, &prose, &code);
+        assert!(draft.contains("## Decision draft"));
+        assert!(draft.contains("### What"));
+        assert!(draft.contains("Resolve BillBoard conflicts for \"Domain baseline\""));
+        assert!(draft.contains("instruct.qmd:12"));
+        assert!(draft.contains("code/run.py:42"));
+        assert!(draft.contains("Card values:"));
+        let report = build_conflict_report(Path::new("."), "Domain baseline", rows, prose, code);
+        assert!(!report.clean);
+        assert!(report.draft.contains("Code conflicts:"));
     }
 
     #[test]

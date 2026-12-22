@@ -165,6 +165,7 @@ pub fn run() {
             commands::billboard_restore_card,
             commands::billboard_move_card,
             commands::billboard_move_section,
+            commands::billboard_check_sign,
             commands::billboard_propose_sign,
             commands::billboard_propose_retire,
             commands::billboard_generate_card,
@@ -220,6 +221,7 @@ pub fn run() {
             commands::job_status,
             commands::job_set_host,
             commands::initial_study,
+            commands::set_menu_shortcuts,
             commands::app_info
         ])
         .run(tauri::generate_context!())

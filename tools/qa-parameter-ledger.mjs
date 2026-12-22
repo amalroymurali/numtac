@@ -151,11 +151,11 @@ console.log('ledger: the index agent fills unindexed blocks and marks its readin
 await evaluate(`${row('domain.length')}.querySelector('.row')?.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false }))`)
 await sleep(150)
 assert.ok(
-  await evaluate(`${row('mesh.dx')}?.classList.contains('linked')`),
+  await evaluate(`${row('Re_tau')}?.classList.contains('linked')`),
   'the co-changed parameter is not highlighted',
 )
 assert.ok(
-  await evaluate(`${row('inlet.profile')}?.classList.contains('dimmed')`),
+  await evaluate(`${row('mesh.dx')}?.classList.contains('dimmed')`),
   'an unrelated parameter is not dimmed',
 )
 await evaluate(`${row('domain.length')}.querySelector('.row')?.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }))`)

@@ -1,23 +1,30 @@
 /** A one-shot request to open the ScratchPad with a fresh decision draft.
  *
  * The Decisions panel sets it and switches stage; the ScratchPad consumes it
- * when its editor is ready, appends the template and puts the caret under
- * `### What`.
+ * when its editor is ready, appends the draft and puts the caret under
+ * `### What`. A conflict block passes a prefilled draft and a notice.
  */
-class ScratchDraft {
-  private pending = $state(false)
+export interface ScratchDraftRequest {
+  /** Draft Markdown; omitted means the empty What/Why/Details template. */
+  text?: string
+  /** Status notice shown in the ScratchPad after inserting the draft. */
+  notice?: string
+}
 
-  request(): void {
-    this.pending = true
+class ScratchDraft {
+  private pending = $state<ScratchDraftRequest | null>(null)
+
+  request(request: ScratchDraftRequest = {}): void {
+    this.pending = request
   }
 
-  peek(): boolean {
+  peek(): ScratchDraftRequest | null {
     return this.pending
   }
 
-  take(): boolean {
+  take(): ScratchDraftRequest | null {
     const value = this.pending
-    this.pending = false
+    this.pending = null
     return value
   }
 }

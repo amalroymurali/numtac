@@ -9,6 +9,7 @@
     sections,
     duplicate = false,
     confirmRemove = false,
+    signing = false,
     onedit,
     onrevise,
     onretire,
@@ -25,6 +26,7 @@
     sections: BillboardSection[]
     duplicate?: boolean
     confirmRemove?: boolean
+    signing?: boolean
     onedit: (card: BillboardCard) => void
     onrevise: (card: BillboardCard) => void
     onretire: (card: BillboardCard) => void
@@ -49,6 +51,8 @@
     !malformed &&
       card.rows.length > 0 &&
       !duplicate &&
+      (card.valueErrors?.length ?? 0) === 0 &&
+      !signing &&
       (card.state === 'draft' || card.state === 'retired'),
   )
   let statusLabel = $derived(
@@ -177,6 +181,17 @@
 
   {#if card.parseError}
     <p class="parse-error" role="alert">{card.parseError}</p>
+  {/if}
+
+  {#if (card.valueErrors?.length ?? 0) > 0}
+    <div class="value-error" role="alert">
+      <strong>Values only</strong> — fix {card.valueErrors.length === 1 ? 'this row' : 'these rows'} before signing:
+      <ul>
+        {#each card.valueErrors as message (message)}
+          <li>{message}</li>
+        {/each}
+      </ul>
+    </div>
   {/if}
 
   {#if card.state === 'stale' && card.mandate}
@@ -322,7 +337,7 @@
         </button>
       {:else if card.state === 'retired' || card.state === 'draft'}
         <button type="button" class="act primary-ghost sign-card" disabled={!canSign} onclick={() => onsign(card)}>
-          Sign card…
+          {signing ? 'Scanning conflicts…' : 'Sign card…'}
         </button>
         {#if !malformed}
           <button type="button" class="act" onclick={() => onedit(card)}>Edit</button>
@@ -538,6 +553,27 @@
     background: color-mix(in srgb, var(--danger) 10%, transparent);
     color: var(--danger);
     font-size: 0.74rem;
+  }
+
+  .value-error {
+    padding: 0.42rem 0.5rem;
+    border-radius: 5px;
+    background: color-mix(in srgb, var(--warn) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+    color: var(--text);
+    font-size: 0.72rem;
+    line-height: 1.4;
+  }
+
+  .value-error strong {
+    color: var(--warn);
+  }
+
+  .value-error ul {
+    margin: 0.2rem 0 0;
+    padding-left: 1rem;
+    font-family: var(--mono);
+    font-size: 0.66rem;
   }
 
   table {

@@ -595,24 +595,30 @@
     stage === 'scratchpad' && entry ? findDrafts(entry.buffer) : [],
   )
 
-  // A New decision request lands here: append the template and start writing.
+  // A New decision request lands here: append the template (or a prefilled
+  // conflict-resolution draft) and start writing.
   $effect(() => {
     if (stage !== 'scratchpad') return
     if (entry?.status !== 'ready' || !handle) return
-    if (!scratchDraft.peek()) return
+    const pending = scratchDraft.peek()
+    if (!pending) return
     scratchDraft.take()
-    appendDraftTemplate()
+    appendDraftTemplate(pending.text ?? decisionTemplate(), pending.notice)
   })
 
-  function appendDraftTemplate(): void {
+  function appendDraftTemplate(
+    block: string,
+    noticeText?: string,
+  ): void {
     if (!handle) return
     const buffer = handle.text()
-    const block = decisionTemplate()
     const at = buffer.length
     handle.insert(at, block)
     handle.select(at + whatOffset(block))
     handle.focus()
-    notice = 'Write the What line and the Why reasoning, then Push as proposal.'
+    notice =
+      noticeText ??
+      'Write the What line and the Why reasoning, then Push as proposal.'
   }
 
   /** Creates an unsigned proposal from the draft at the cursor, then switches

@@ -134,26 +134,26 @@ assert.equal(await evaluate(`window.__qa.time('7d1f0c4a')`), '—', 'a proposal 
 console.log('backlog: a proposal has no decision time and waits at the end')
 
 // 2. Postponing moves the row out of Decisions into the Backlog, with no time.
-await evaluate(`window.__qa.click('c2b8e510', 'Postpone')`)
-await waitFor(`window.__qa.inSection('Backlog', 'c2b8e510')`, 5_000, 'the Backlog entry')
+await evaluate(`window.__qa.click('e5c82b5e-43fc-463e-9e48-882cf8a6f69f', 'Postpone')`)
+await waitFor(`window.__qa.inSection('Backlog', 'e5c82b5e-43fc-463e-9e48-882cf8a6f69f')`, 5_000, 'the Backlog entry')
 assert.equal(
-  await evaluate(`window.__qa.inSection('Decisions', 'c2b8e510')`),
+  await evaluate(`window.__qa.inSection('Decisions', 'e5c82b5e-43fc-463e-9e48-882cf8a6f69f')`),
   false,
   'a postponed decision is still in Decisions',
 )
-assert.equal(await evaluate(`window.__qa.time('c2b8e510')`), '—', 'a postponed row kept its time')
+assert.equal(await evaluate(`window.__qa.time('e5c82b5e-43fc-463e-9e48-882cf8a6f69f')`), '—', 'a postponed row kept its time')
 console.log('backlog: postponing moves the decision to the Backlog with no time')
 
 // 3. Signing it takes it out of the Backlog and stamps a decision time.
-await evaluate(`window.__qa.click('c2b8e510', 'Sign')`)
-await waitFor(`window.__qa.inSection('Decisions', 'c2b8e510')`, 5_000, 'the signed row back')
+await evaluate(`window.__qa.click('e5c82b5e-43fc-463e-9e48-882cf8a6f69f', 'Sign')`)
+await waitFor(`window.__qa.inSection('Decisions', 'e5c82b5e-43fc-463e-9e48-882cf8a6f69f')`, 5_000, 'the signed row back')
 assert.equal(
-  await evaluate(`window.__qa.inSection('Backlog', 'c2b8e510')`),
+  await evaluate(`window.__qa.inSection('Backlog', 'e5c82b5e-43fc-463e-9e48-882cf8a6f69f')`),
   false,
   'a signed decision is still in the Backlog',
 )
 assert.match(
-  await evaluate(`window.__qa.time('c2b8e510')`),
+  await evaluate(`window.__qa.time('e5c82b5e-43fc-463e-9e48-882cf8a6f69f')`),
   /^\d{4}-\d{2}-\d{2}T/,
   'signing did not stamp a decision time',
 )

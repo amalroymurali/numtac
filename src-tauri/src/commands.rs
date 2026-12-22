@@ -146,6 +146,31 @@ pub fn billboard_move_section(
     billboard::read_view(chapter)
 }
 
+/// Scans a card for blocking conflicts before signing: deterministic prose
+/// checks plus a read-only agent scan of `code/` for semantic conflicts.
+#[tauri::command(async)]
+pub async fn billboard_check_sign(
+    chapter_path: String,
+    title: String,
+) -> AppResult<crate::billboard::CardConflictReport> {
+    let chapter = std::path::PathBuf::from(chapter_path);
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = chapter.as_path();
+        let (title_text, rows) = billboard::sign_check_card(path, &title)?;
+        let prose = crate::mandates::scan_stage_conflicts_blocking(path, &title_text, &rows);
+        let code = crate::agent_bridge::scan_code_conflicts(path, &title_text, &rows)?;
+        Ok(billboard::build_conflict_report(
+            path,
+            &title_text,
+            rows,
+            prose,
+            code,
+        ))
+    })
+    .await
+    .map_err(|err| AppError::new("cardJoin", format!("the conflict scan failed: {err}")))?
+}
+
 #[tauri::command]
 pub fn billboard_propose_sign(
     chapter_path: String,
@@ -1130,6 +1155,35 @@ pub fn resolve_plot_artifact(
         &name,
         &destination,
     )
+}
+
+/// Applies customized shortcuts to the native menu so old accelerators stop
+/// firing and menu items show the scientist's current chords.
+#[tauri::command]
+pub fn set_menu_shortcuts(
+    app: tauri::AppHandle,
+    accelerators: std::collections::HashMap<String, Option<String>>,
+) -> AppResult<()> {
+    let menu = app
+        .menu()
+        .ok_or_else(|| AppError::new("noMenu", "the application menu is unavailable"))?;
+    for (id, accelerator) in accelerators {
+        let Some(item) = menu.get(id.as_str()) else {
+            continue;
+        };
+        let Some(entry) = item.as_menuitem() else {
+            continue;
+        };
+        entry
+            .set_accelerator(accelerator.as_deref())
+            .map_err(|err| {
+                AppError::new(
+                    "menuShortcut",
+                    format!("cannot update the shortcut for {id}: {err}"),
+                )
+            })?;
+    }
+    Ok(())
 }
 
 /// Study root passed on the command line (`NumTacStudio.app --args <root>`).

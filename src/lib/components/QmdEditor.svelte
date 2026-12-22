@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte'
   import { Compartment, EditorState } from '@codemirror/state'
-  import { EditorView, keymap } from '@codemirror/view'
+  import { EditorView } from '@codemirror/view'
   import { redo, undo } from '@codemirror/commands'
   import { basicSetup } from 'codemirror'
   import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
   import { agentPin } from '../agentPin.svelte'
+  import { keybindings } from '../keybindings.svelte'
   import { editorBridge } from '../editor/bridge'
   import { editorCache } from '../editor/cache'
   import {
@@ -138,54 +139,49 @@
       mode === 'live' ? livePreviewKeymap : [],
       mode === 'live' ? livePreviewTheme : [],
       readOnly.of([EditorState.readOnly.of(false), EditorView.editable.of(true)]),
-      keymap.of([
-        {
-          key: 'Mod-Enter',
-          run: () => {
-            onAgentKey?.()
-            return true
-          },
-        },
-        {
-          key: 'Mod-Shift-m',
-          run: () => {
-            onMathKey?.()
-            return true
-          },
-        },
-        {
-          key: 'Mod-b',
-          run: () => {
-            if (!handle) return false
-            const { from, to } = handle.selection()
-            applyEdit(handle, wrapSelection(handle.text(), from, to, '**', '**', 'bold text'))
-            return true
-          },
-        },
-        {
-          key: 'Mod-i',
-          run: () => {
-            if (!handle) return false
-            const { from, to } = handle.selection()
-            applyEdit(handle, wrapSelection(handle.text(), from, to, '*', '*', 'italic text'))
-            return true
-          },
-        },
-        {
-          key: 'Mod-k',
-          run: () => {
-            if (!handle) return false
-            const { from, to } = handle.selection()
-            applyEdit(handle, insertLink(handle.text(), from, to))
-            return true
-          },
-        },
-      ]),
       EditorView.domEventHandlers({
         keydown(event) {
-          if (event.altKey && event.shiftKey && event.code === 'KeyF') {
+          const action = keybindings.matchEvent(event)
+          if (!action) return false
+          if (action === 'agent-at-cursor') {
+            if (!onAgentKey) return false
             event.preventDefault()
-            onTableKey?.()
+            event.stopPropagation()
+            onAgentKey()
+            return true
+          }
+          if (action === 'insert-math') {
+            if (!onMathKey) return false
+            event.preventDefault()
+            event.stopPropagation()
+            onMathKey()
+            return true
+          }
+          if (action === 'align-tables') {
+            if (!onTableKey) return false
+            event.preventDefault()
+            event.stopPropagation()
+            onTableKey()
+            return true
+          }
+          if (!handle) return false
+          const { from, to } = handle.selection()
+          if (action === 'bold') {
+            event.preventDefault()
+            event.stopPropagation()
+            applyEdit(handle, wrapSelection(handle.text(), from, to, '**', '**', 'bold text'))
+            return true
+          }
+          if (action === 'italic') {
+            event.preventDefault()
+            event.stopPropagation()
+            applyEdit(handle, wrapSelection(handle.text(), from, to, '*', '*', 'italic text'))
+            return true
+          }
+          if (action === 'insert-link') {
+            event.preventDefault()
+            event.stopPropagation()
+            applyEdit(handle, insertLink(handle.text(), from, to))
             return true
           }
           return false
@@ -488,36 +484,42 @@
 
   .editor-pin {
     position: absolute;
-    right: 0;
+    right: 1px;
     z-index: 5;
-    width: 12px;
-    height: 18px;
+    width: 20px;
+    height: 22px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     padding: 0;
-    border: none;
+    border: 1.5px solid color-mix(in srgb, var(--accent) 70%, white);
     border-radius: 999px;
-    background: transparent;
-    color: var(--accent);
+    background: var(--accent);
+    color: #fff;
     font: inherit;
-    font-size: 0.6rem;
+    font-size: 0.88rem;
+    font-weight: 700;
     line-height: 1;
     cursor: pointer;
     transform: translateY(-50%);
-    text-shadow: 0 0 4px color-mix(in srgb, var(--accent) 55%, transparent);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--cm-bg) 70%, transparent),
+      0 2px 7px rgb(0 0 0 / 38%);
   }
 
   .editor-pin:hover,
   .editor-pin:focus-visible {
     outline: none;
-    background: color-mix(in srgb, var(--accent) 22%, transparent);
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent);
+    background: color-mix(in srgb, var(--accent) 86%, black);
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--cm-bg) 70%, transparent),
+      0 0 0 4px color-mix(in srgb, var(--accent) 35%, transparent),
+      0 2px 8px rgb(0 0 0 / 42%);
   }
 
   .editor-pin[data-pin-state='above'],
   .editor-pin[data-pin-state='below'] {
-    opacity: 0.72;
+    opacity: 0.88;
   }
 
   .editor-host {

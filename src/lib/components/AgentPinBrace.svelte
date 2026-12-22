@@ -35,11 +35,11 @@
   })
 
   const MIN_HEIGHT = 70
-  const WIDTH = 14
-  const SPINE = 4
-  const TOP_INSET = 3
-  const ARM = 10
-  const RADIUS = 8
+  const WIDTH = 22
+  const SPINE = 7
+  const TOP_INSET = 5
+  const ARM = 16
+  const RADIUS = 11
 
   let brace = $derived.by(() => {
     const view = activeView
@@ -50,17 +50,17 @@
         : view.state === 'above'
           ? 0
           : paneHeight
-    const kink = Math.min(paneHeight - 28, Math.max(28, rawY))
+    const kink = Math.min(paneHeight - 34, Math.max(34, rawY))
     const topEnd = TOP_INSET + RADIUS
     const bottomInset = paneHeight - TOP_INSET
     const path = [
       `M ${WIDTH} ${TOP_INSET}`,
-      `C ${SPINE + 4} ${TOP_INSET}, ${SPINE} ${TOP_INSET + 3}, ${SPINE} ${topEnd}`,
+      `C ${SPINE + 5} ${TOP_INSET}, ${SPINE} ${TOP_INSET + 4}, ${SPINE} ${topEnd}`,
       `L ${SPINE} ${kink - ARM}`,
-      `C ${SPINE} ${kink - 3}, 1 ${kink - 2}, 0 ${kink}`,
-      `C 1 ${kink + 2}, ${SPINE} ${kink + 3}, ${SPINE} ${kink + ARM}`,
+      `C ${SPINE} ${kink - 4}, 2 ${kink - 2}, 0 ${kink}`,
+      `C 2 ${kink + 2}, ${SPINE} ${kink + 4}, ${SPINE} ${kink + ARM}`,
       `L ${SPINE} ${bottomInset - RADIUS}`,
-      `C ${SPINE} ${bottomInset - 3}, ${SPINE + 4} ${bottomInset}, ${WIDTH} ${bottomInset}`,
+      `C ${SPINE} ${bottomInset - 4}, ${SPINE + 5} ${bottomInset}, ${WIDTH} ${bottomInset}`,
     ].join(' ')
     const arrow =
       view.state === 'above' ? '▲' : view.state === 'below' ? '▼' : ''
@@ -82,7 +82,8 @@
       viewBox="0 0 {WIDTH} {paneHeight}"
       preserveAspectRatio="none"
     >
-      <path d={brace.path} />
+      <path class="halo" d={brace.path} />
+      <path class="stroke" d={brace.path} />
     </svg>
     {#if brace.arrow}
       <span class="direction" style="top: {brace.kink}px">{brace.arrow}</span>
@@ -110,21 +111,40 @@
   .brace path {
     fill: none;
     stroke: var(--accent);
-    stroke-width: 1.5;
     stroke-linecap: round;
     stroke-linejoin: round;
-    opacity: 0.88;
+  }
+
+  .brace .halo {
+    stroke-width: 7.5;
+    opacity: 0.24;
+  }
+
+  .brace .stroke {
+    stroke-width: 2.6;
+    opacity: 1;
     filter: drop-shadow(
-      0 0 4px color-mix(in srgb, var(--accent) 45%, transparent)
+      0 0 5px color-mix(in srgb, var(--accent) 70%, transparent)
     );
   }
 
   .direction {
     position: absolute;
     left: 0;
+    width: 17px;
+    height: 17px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     transform: translateY(-50%);
-    font-size: 0.45rem;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 0.56rem;
+    font-weight: 700;
     line-height: 1;
-    color: var(--accent);
+    box-shadow:
+      0 0 0 1.5px var(--panel),
+      0 2px 6px rgb(0 0 0 / 35%);
   }
 </style>

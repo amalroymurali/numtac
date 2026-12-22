@@ -105,9 +105,38 @@ assert.ok(
   `the title bar does not start near the left corner (${breadcrumb.paddingLeft})`,
 )
 
-// 2. The pin marker exists in the scrollbar.
+// 2. The pin marker exists in the scrollbar and uses the stronger badge.
 await waitFor(`Boolean(document.querySelector('.editor-pin'))`, 5_000, 'the editor pin marker')
 assert.match(await evaluate(pinTitle), /results\.qmd line \d+$/, 'the pin tooltip lacks file/line')
+const pinStyle = await evaluate(`(() => {
+  const pin = document.querySelector('.editor-pin')
+  const style = getComputedStyle(pin)
+  return {
+    width: parseFloat(style.width),
+    height: parseFloat(style.height),
+    radius: parseFloat(style.borderRadius),
+    background: style.backgroundColor,
+    color: style.color,
+    weight: Number(style.fontWeight),
+  }
+})()`)
+assert.ok(pinStyle.width >= 19.5 && pinStyle.height >= 21, `the pin badge is too small: ${JSON.stringify(pinStyle)}`)
+assert.ok(pinStyle.radius >= 999 || pinStyle.radius >= pinStyle.height / 2, 'the pin badge is not rounded')
+assert.ok(pinStyle.background !== 'rgba(0, 0, 0, 0)' && pinStyle.background !== 'transparent', 'the pin badge has no accent fill')
+assert.equal(pinStyle.color, 'rgb(255, 255, 255)', 'the pin glyph is not white on the accent badge')
+assert.ok(pinStyle.weight >= 700, 'the pin glyph is not bold')
+const braceStyle = await evaluate(`(() => {
+  const halo = document.querySelector('.brace-layer .brace .halo')
+  const stroke = document.querySelector('.brace-layer .brace .stroke')
+  return {
+    halo: Boolean(halo),
+    stroke: Boolean(stroke),
+    haloWidth: halo ? parseFloat(getComputedStyle(halo).strokeWidth) : 0,
+    strokeWidth: stroke ? parseFloat(getComputedStyle(stroke).strokeWidth) : 0,
+  }
+})()`)
+assert.ok(braceStyle.halo && braceStyle.stroke, 'the brace is missing its halo or main stroke')
+assert.ok(braceStyle.haloWidth >= 7 && braceStyle.strokeWidth >= 2.4, `the brace is not prominent: ${JSON.stringify(braceStyle)}`)
 
 // Put the pin on the last line, then scroll to the top: it must clamp below.
 await evaluate(`(() => {
@@ -245,7 +274,7 @@ if (optionLine) {
   assert.notEqual(await evaluate(pinTitle), beforeAlt, 'Option-click did not move the pin')
 }
 
-// 7. A collapsed pane keeps a small pin glyph on the rail.
+// 7. A collapsed pane keeps a prominent accent pin badge on the rail.
 await evaluate(`document.querySelector('.opencode .collapse')?.click()`)
 await sleep(350)
 assert.equal(
@@ -253,6 +282,14 @@ assert.equal(
   true,
   'the collapsed rail lost the pin glyph',
 )
+const railPin = await evaluate(`(() => {
+  const pin = document.querySelector('.chat-rail .rail-pin')
+  const style = getComputedStyle(pin)
+  return { width: parseFloat(style.width), height: parseFloat(style.height), background: style.backgroundColor, color: style.color }
+})()`)
+assert.ok(railPin.width >= 21 && railPin.height >= 21, `the rail pin badge is too small: ${JSON.stringify(railPin)}`)
+assert.ok(railPin.background !== 'rgba(0, 0, 0, 0)', 'the rail pin has no accent fill')
+assert.equal(railPin.color, 'rgb(255, 255, 255)', 'the rail pin glyph is not white')
 await evaluate(`document.querySelector('.chat-rail .rail-toggle')?.click()`)
 await sleep(350)
 

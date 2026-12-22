@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import type { CardRow } from '../api'
+  import { valueFormulaError } from '../cardValues'
 
   let {
     open = false,
@@ -66,11 +67,17 @@
   let sectionChoices = $derived(
     [...new Set(sections.filter((item) => item.trim().length > 0))],
   )
+  let rowErrors = $derived(rows.map((row) => valueFormulaError(row.value)))
   let canConfirm = $derived(
     !busy &&
       title.trim().length > 0 &&
       rows.length > 0 &&
-      rows.every((row) => row.variable.trim().length > 0 && row.value.trim().length > 0),
+      rows.every(
+        (row, index) =>
+          row.variable.trim().length > 0 &&
+          row.value.trim().length > 0 &&
+          rowErrors[index] === null,
+      ),
   )
 
   function addRow(): void {
@@ -124,8 +131,10 @@
       </header>
 
       <p class="hint">
-        A card is a named group of variable/value rows. Only its title and rows
-        are locked when signed; signing happens later through a Decision.
+        A card is a named group of variable/value rows. Values only: concrete
+        numbers, units, names or ranges — no formulas or equations (a short
+        parenthetical note is allowed). Only its title and rows are locked when
+        signed; signing happens later through a Decision.
       </p>
 
       <div class="fields">
@@ -171,33 +180,38 @@
             <span></span>
           </div>
           {#each rows as row, index (index)}
-            <div class="card-row">
-              <input
-                type="text"
-                bind:value={row.variable}
-                placeholder="e.g. Re_tau"
-                spellcheck="false"
-                data-field="variable"
-                data-row={index}
-                disabled={busy}
-              />
-              <input
-                type="text"
-                bind:value={row.value}
-                placeholder="e.g. 180"
-                spellcheck="false"
-                data-field="value"
-                data-row={index}
-                disabled={busy}
-              />
-              <button
-                type="button"
-                class="remove-row"
-                title="Remove this row"
-                aria-label="Remove row {index + 1}"
-                disabled={busy || rows.length <= 1}
-                onclick={() => removeRow(index)}
-              >×</button>
+            <div class="row-pair">
+              <div class="card-row">
+                <input
+                  type="text"
+                  bind:value={row.variable}
+                  placeholder="e.g. Re_tau"
+                  spellcheck="false"
+                  data-field="variable"
+                  data-row={index}
+                  disabled={busy}
+                />
+                <input
+                  type="text"
+                  bind:value={row.value}
+                  placeholder="e.g. 180"
+                  spellcheck="false"
+                  data-field="value"
+                  data-row={index}
+                  disabled={busy}
+                />
+                <button
+                  type="button"
+                  class="remove-row"
+                  title="Remove this row"
+                  aria-label="Remove row {index + 1}"
+                  disabled={busy || rows.length <= 1}
+                  onclick={() => removeRow(index)}
+                >×</button>
+              </div>
+              {#if rowErrors[index]}
+                <p class="row-error" role="alert">Values only: {rowErrors[index]}.</p>
+              {/if}
             </div>
           {/each}
           <button type="button" class="ghost add-row" disabled={busy} onclick={addRow}>
@@ -412,6 +426,19 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 1.8rem;
     gap: 0.4rem;
     align-items: center;
+  }
+
+  .row-pair {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .row-error {
+    margin: 0 0 0 0.1rem;
+    color: var(--warn);
+    font-size: 0.68rem;
+    line-height: 1.35;
   }
 
   .remove-row {
