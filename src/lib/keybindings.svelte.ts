@@ -121,7 +121,6 @@ export const KEYBINDING_ACTIONS: KeybindingAction[] = [
   { id: 'open-present-console', group: 'Consoles', label: 'Open Present build console', default: 'Meta+Shift+KeyP' },
 
   // Editor
-  { id: 'agent-at-cursor', group: 'Editor', label: 'Agent at cursor', default: 'Meta+Enter' },
   { id: 'align-tables', group: 'Editor', label: 'Align Markdown tables', default: 'Alt+Shift+KeyF' },
   { id: 'bold', group: 'Editor', label: 'Bold', default: 'Meta+KeyB' },
   { id: 'italic', group: 'Editor', label: 'Italic', default: 'Meta+KeyI' },
@@ -130,7 +129,6 @@ export const KEYBINDING_ACTIONS: KeybindingAction[] = [
 ]
 
 export const EDITOR_ACTIONS = new Set([
-  'agent-at-cursor',
   'align-tables',
   'bold',
   'italic',

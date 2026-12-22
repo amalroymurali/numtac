@@ -60,7 +60,10 @@ The agent's insertion brief also lists `plots/` and is told the figure syntax,
 so *"insert the velocity profile plot"* at the cursor resolves to a real file
 rather than an invented one.
 
-## Agent at the cursor
+## Agent at the cursor (removed)
+
+The Agent-at-cursor popover has been removed; use the pinned shared OpenCode
+pane instead. Historical description:
 
 The docbar button **✦ Agent at cursor** (or **⌘⏎** inside the editor) opens a
 small popover anchored under the caret. It is available on Instructions and

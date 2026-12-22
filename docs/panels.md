@@ -53,7 +53,6 @@ sheet, which lists every action in **File, View, Panels, Consoles** and
 | ⌘1 … ⌘6 | Instructions, ScratchPad, Results, Present, Draft, Publish |
 | ⌘7 / ⌘8 / ⌘9 | Dashboard / BillBoard / Decisions |
 | ⌘⇧D / ⌘⇧P | Decisions console / Present build console |
-| ⌘⏎ | Agent at cursor |
 | ⌘B / ⌘I / ⌘K / ⌘⇧M | bold / italic / insert link / insert math |
 | ⌥⇧F | align Markdown tables |
 | Alt+← / Alt+→ | move the focused left tab in the strip (local tab control) |
@@ -100,11 +99,9 @@ Instructions, Results and the ScratchPad share `ProseStage`.
   undoable with ⌘Z. Saving (⌘S) applies the same alignment before writing the
   file, and the docbar says `Saved — tables aligned` when it changed the text.
   Frontmatter, fenced code blocks and non-table text are left untouched.
-- **✦ Agent at cursor** (⌘⏎) opens the insertion popover: it signs an `insert`
-  decision, streams the model's **Thinking** and **Writing** as they happen,
-  and inserts the cleaned text in one transaction only when the run finishes.
-  **Stop** interrupts the session and leaves the buffer exactly as it was, and
-  nothing reaches disk until ⌘S. It is not offered in the ScratchPad.
+- **Agent drafting** is done through the shared OpenCode pane and the agent pin
+  (see **Agent pin** below): pin the line to work on, then ask the agent in the
+  pane. The old Agent-at-cursor popover button and shortcut have been removed.
 - **☰ Outline** shows a collapsible heading tree for the current document. It
   lists every ATX and setext heading, H1–H6, indented by level and ignoring
   fenced code blocks and YAML frontmatter. Click a heading to jump to it; use a
@@ -514,7 +511,7 @@ the slide list as its left pane and the rendered deck beside it.
 
 - **Left — Builder / Source tabs** — **Builder** is `present.qmd`: the full
   `ProseStage` editor, exactly like the ScratchPad editor (live Markdown, the
-  format bar, outline, plots/images, maths and **✦ Agent at cursor**). This is
+  format bar, outline, plots/images and maths). This is
   the scientist's content and layout intent, not Quarto syntax. **Source**
   exposes the generated qmd files themselves: the single `present-master.qmd`
   (opened with its outline of title/section/content slides), the title slide,

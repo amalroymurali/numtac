@@ -1,18 +1,14 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import {
     billboardAddCard,
     billboardGenerateCard,
     billboardRead,
-    insertCancel,
-    insertRun,
-    insertStart,
     listPlots,
     proposeEntry,
     revealPlot,
     type CardRow,
     type ChapterEntry,
-    type InsertView,
     type PlotEntry,
   } from '../api'
   import { activeEditor } from '../activeEditor.svelte'
@@ -63,7 +59,6 @@
     onready?: (handle: EditorHandle | null) => void
   } = $props()
 
-  const MARKER = '<!-- NUMTAC_INSERT -->'
 
   let entry = $derived(docs.peek(chapter.id, stage))
   let handle = $state<EditorHandle | null>(null)
@@ -84,21 +79,9 @@
       })
   })
 
-  // The Agent-at-cursor popover stays available on the other prose panels but
-  // never in the ScratchPad notes; the shared OpenCode pane is separate.
-  let agentAllowed = $derived(stage !== 'scratchpad')
-
-  let open = $state(false)
-  let instruction = $state('')
-  let busy = $state(false)
   let pushing = $state(false)
-  let live = $state<InsertView | null>(null)
   let error = $state<string | null>(null)
   let notice = $state<string | null>(null)
-  let anchor = $state({ left: 16, top: 16 })
-  let offset = $state(0)
-  let popover = $state<HTMLDivElement>()
-  let input = $state<HTMLTextAreaElement>()
 
   let activeOffset = $state(0)
   let pinKey = $derived(isPinnedStage(stage) ? agentPinKey(chapter.path, stage) : null)
@@ -133,7 +116,7 @@
   const IMAGE_FILE = /\.(png|jpe?g|gif|svg|webp|avif)$/i
   const HTML_FILE = /\.html?$/i
 
-  let canFormat = $derived(Boolean(entry?.file) && !busy && !mathTarget && !open)
+  let canFormat = $derived(Boolean(entry?.file) && !mathTarget)
   let visiblePlots = $derived(
     (plots ?? []).filter((plot) =>
       plotMode === 'image' ? IMAGE_FILE.test(plot.name) : HTML_FILE.test(plot.name),
@@ -247,25 +230,10 @@
     return { left, top }
   }
 
-  function openAgent(): void {
-    if (!agentAllowed || !handle || !entry?.file) return
-
-    plotOpen = false
-    if (tableOpen) tableOpen = false
-    if (mathTarget) closeMath()
-    offset = insertionPoint(entry.buffer, handle.cursorOffset())
-    anchor = place(handle.coords(offset), 390, 210)
-    open = true
-    error = null
-    notice = null
-    void tick().then(() => input?.focus())
-  }
-
   function openMath(target: MathTarget): void {
     if (!handle) return
     plotOpen = false
     if (tableOpen) tableOpen = false
-    if (open) open = false
     mathAnchor = place(handle.coords(target.from), 432, 340)
     mathTarget = target
     handle.setReadOnly(true)
@@ -340,8 +308,7 @@
   }
 
   function openPlots(event: MouseEvent, mode: 'plot' | 'image' = 'plot'): void {
-    if (!entry?.file || busy) return
-    if (open) open = false
+    if (!entry?.file) return
     if (mathTarget) closeMath()
     if (tableOpen) tableOpen = false
 
@@ -356,8 +323,7 @@
   }
 
   function openTable(event: MouseEvent): void {
-    if (!entry?.file || busy) return
-    if (open) open = false
+    if (!entry?.file) return
     if (mathTarget) closeMath()
     if (plotOpen) plotOpen = false
 
@@ -457,7 +423,7 @@
 
   /** Asks the read-only card agent for a BillBoard draft from the selection. */
   async function makeCardFromSelection(): Promise<void> {
-    if (!handle || !entry?.file || busy || cardBusy) return
+    if (!handle || !entry?.file || cardBusy) return
     const doc = handle.text()
     let { from, to } = handle.selection()
     if (from === to) {
@@ -545,13 +511,6 @@
     })
   }
 
-  function close(): void {
-    if (busy) return
-    open = false
-    error = null
-    handle?.focus()
-  }
-
   /**
    * Block snippets never split a paragraph or a list item: if the caret is on
    * a line with text, the insertion goes after the blank line that ends the
@@ -566,13 +525,6 @@
     const rest = text.slice(cursor)
     const match = /\n[ \t]*\n/.exec(rest)
     return match ? cursor + match.index + match[0].length : text.length
-  }
-
-  /** Puts the marker on its own block so the model sees a clear insertion point. */
-  function markCursor(text: string, at: number): string {
-    const before = text.slice(0, at).replace(/\s+$/, '')
-    const after = text.slice(at).replace(/^\s+/, '')
-    return `${before}\n\n${MARKER}\n\n${after}`
   }
 
   /** Keeps block spacing sane when the snippet lands mid-paragraph. */
@@ -660,61 +612,6 @@
     }
   }
 
-  /** Polls the live run until it finishes; the buffer is untouched meanwhile. */
-  async function send(): Promise<void> {
-    if (!handle || !entry?.file || busy) return
-
-    const text = instruction.trim()
-    if (!text) {
-      error = 'Write an instruction for the agent first.'
-      return
-    }
-
-    const buffer = entry.buffer
-    const at = offset
-
-    busy = true
-    error = null
-    handle.setReadOnly(true)
-    try {
-      let view = await insertStart(chapter.path, stage, text, markCursor(buffer, at))
-      live = view
-      while (view.status === 'running') {
-        await new Promise((resolve) => setTimeout(resolve, 120))
-        view = await insertRun(chapter.path)
-        live = view
-      }
-
-      if (view.status === 'done' && view.cleaned) {
-        handle.insert(at, pad(buffer, at, view.cleaned))
-        open = false
-        instruction = ''
-        notice = `Inserted ${view.cleaned.length} characters from ${view.decisionId ?? 'the agent'} — ⌘S to save`
-        // The decision and the snippet are already in the decisions log.
-        await docs.load(chapter, 'decisions', { force: true })
-      } else if (view.status === 'cancelled') {
-        error = 'Stopped. The buffer is unchanged.'
-      } else {
-        error = view.error ?? 'The insertion failed.'
-      }
-    } catch (cause) {
-      error = describeError(cause)
-    } finally {
-      busy = false
-      live = null
-      handle?.setReadOnly(false)
-    }
-  }
-
-  async function stop(): Promise<void> {
-    if (!busy) return
-    try {
-      await insertCancel(chapter.path)
-    } catch (cause) {
-      error = describeError(cause)
-    }
-  }
-
   function onKeydown(event: KeyboardEvent): void {
     if (event.key !== 'Escape') return
     if (tableOpen) {
@@ -727,9 +624,6 @@
       plotOpen = false
       return
     }
-    if (!open) return
-    event.preventDefault()
-    close()
   }
 
   function setActiveOffset(offset: number): void {
@@ -792,10 +686,6 @@
       closeMath()
       return
     }
-    if (!open || busy) return
-    if (popover?.contains(target)) return
-    if (target instanceof Element && target.closest('.agent-trigger')) return
-    close()
   }
 </script>
 
@@ -806,7 +696,7 @@
     class="surface"
     class:with-outline={ui.outlineOpen}
     style={ui.outlineOpen
-      ? `grid-template-columns: ${ui.outlineWidth}px 6px minmax(0, 1fr)`
+      ? `grid-template-columns: min(${ui.outlineWidth}px, 35%) 6px minmax(0, 1fr)`
       : undefined}
   >
     {#if ui.outlineOpen}
@@ -842,7 +732,6 @@
         mode="live"
         pinKey={pinKey}
         pinFile={`${stage}.qmd`}
-        onAgentKey={openAgent}
         onMathKey={insertMath}
         onTableKey={formatAllTables}
         onChange={onEdit}
@@ -892,21 +781,10 @@
       <button
         type="button"
         class="card-trigger"
-        disabled={!entry?.file || busy || cardBusy}
+        disabled={!entry?.file || cardBusy}
         title="Extract a variable/value card from the selection (or current line) for the BillBoard"
         onclick={() => void makeCardFromSelection()}
       >{cardBusy ? 'Reading selection…' : '▤ Card from selection'}</button>
-    {/if}
-    {#if agentAllowed}
-      <button
-        type="button"
-        class="agent-trigger"
-        disabled={!entry?.file}
-        title="Ask the agent to draft text at the cursor (⌘⏎)"
-        onclick={openAgent}
-      >
-        <span class="spark" aria-hidden="true">✦</span> Agent at cursor <kbd>⌘⏎</kbd>
-      </button>
     {/if}
     {#if pinKey}
       <button
@@ -1017,7 +895,7 @@
       <button
         type="button"
         class="plot-trigger"
-        disabled={!entry?.file || busy}
+        disabled={!entry?.file}
         title="Insert an image from plots/"
         onclick={(event) => openPlots(event, 'image')}
       >
@@ -1026,7 +904,7 @@
       <button
         type="button"
         class="plot-trigger"
-        disabled={!entry?.file || busy}
+        disabled={!entry?.file}
         title="Insert an HTML plot from plots/"
         onclick={(event) => openPlots(event, 'plot')}
       >
@@ -1035,7 +913,7 @@
       <button
         type="button"
         class="math-trigger"
-        disabled={!entry?.file || busy}
+        disabled={!entry?.file}
         title="Insert an equation (⇧⌘M)"
         onclick={insertMath}
       >
@@ -1161,69 +1039,6 @@
   }}
   onconfirm={(payload) => void addDraftCard(payload)}
 />
-
-{#if open && entry?.file}
-  <div
-    class="agent-pop"
-    role="dialog"
-    aria-label="Ask the agent to write at the cursor"
-    style="left: {anchor.left}px; top: {anchor.top}px"
-    bind:this={popover}
-  >
-    <div class="pop-head">
-      <span class="spark" aria-hidden="true">✦</span>
-      <span class="pop-title">Agent at the cursor</span>
-      <span class="meta">{stage}.qmd</span>
-    </div>
-
-    <textarea
-      bind:this={input}
-      bind:value={instruction}
-      placeholder="e.g. Add a paragraph defining the friction Reynolds number and why Re_tau = 180 is the baseline."
-      spellcheck="false"
-      disabled={busy}
-    ></textarea>
-
-    {#if live && busy}
-      <div class="live" aria-live="polite">
-        <div class="pane">
-          <div class="pane-head">
-            <span>{live.phase === 'Thinking' ? 'Thinking' : 'Thinking · done'}</span>
-            <span class="pane-meta">{Math.round(live.elapsedMs / 1000)} s</span>
-          </div>
-          <pre class="thinking">{live.reasoning || '…'}</pre>
-        </div>
-        <div class="pane">
-          <div class="pane-head">
-            <span>Writing</span>
-            <span class="pane-meta">{live.chars} chars</span>
-          </div>
-          <pre class="writing">{live.text}<span class="caret" aria-hidden="true">▍</span></pre>
-        </div>
-      </div>
-    {/if}
-
-    {#if error}
-      <p class="pop-error" role="alert">{error}</p>
-    {/if}
-
-    <div class="pop-actions">
-      <span class="pop-hint">
-        {busy
-          ? 'Nothing reaches the document until the run finishes.'
-          : 'The snippet lands here; nothing is saved until you press ⌘S.'}
-      </span>
-      <button type="button" class="ghost" disabled={busy} onclick={close}>Cancel</button>
-      {#if busy}
-        <button type="button" class="stop" onclick={() => void stop()}>Stop</button>
-      {:else}
-        <button type="button" class="primary" disabled={!instruction.trim()} onclick={send}>
-          Insert
-        </button>
-      {/if}
-    </div>
-  </div>
-{/if}
 
 <style>
   .instruct {
@@ -1632,32 +1447,6 @@
     cursor: default;
   }
 
-  .agent-trigger {
-    font: inherit;
-    font-size: 0.72rem;
-    color: var(--text);
-    background: none;
-    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border-strong));
-    border-radius: 5px;
-    padding: 0.14rem 0.55rem;
-    cursor: pointer;
-  }
-
-  .agent-trigger:hover:not(:disabled) {
-    background: var(--hover);
-  }
-
-  .agent-trigger:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-
-  .spark {
-    color: var(--accent);
-    font-size: 0.9em;
-    margin-right: 0.1rem;
-  }
-
   .pin-trigger {
     font: inherit;
     font-size: 0.7rem;
@@ -1854,151 +1643,6 @@
 
   .state.error {
     color: var(--danger);
-  }
-
-  .agent-pop {
-    position: fixed;
-    z-index: 50;
-    width: 24rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.45rem;
-    padding: 0.6rem;
-    background: var(--panel);
-    border: 1px solid var(--border-strong);
-    border-radius: 9px;
-    box-shadow: 0 18px 50px rgb(0 0 0 / 32%);
-  }
-
-  .pop-head {
-    display: flex;
-    align-items: baseline;
-    gap: 0.35rem;
-    font-size: 0.74rem;
-  }
-
-  .pop-title {
-    font-weight: 600;
-  }
-
-  .pop-head .meta {
-    margin-left: auto;
-    font-family: var(--mono);
-    font-size: 0.68rem;
-    color: var(--muted);
-  }
-
-  textarea {
-    font-family: var(--mono);
-    font-size: 0.76rem;
-    line-height: 1.5;
-    color: var(--text);
-    background: var(--bg);
-    border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    padding: 0.4rem 0.5rem;
-    resize: vertical;
-    min-height: 4.2rem;
-    max-height: 10rem;
-  }
-
-  textarea:focus {
-    outline: 2px solid var(--accent);
-    outline-offset: 0;
-  }
-
-  .pop-error {
-    margin: 0;
-    font-size: 0.72rem;
-    color: var(--danger);
-  }
-
-  .live {
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
-    max-height: 18rem;
-    overflow: auto;
-  }
-
-  .pane {
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--panel-alt);
-    overflow: hidden;
-  }
-
-  .pane-head {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    padding: 0.18rem 0.45rem;
-    font-size: 0.62rem;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--muted);
-    border-bottom: 1px solid var(--border);
-  }
-
-  .pane-meta {
-    font-variant-numeric: tabular-nums;
-  }
-
-  .thinking,
-  .writing {
-    margin: 0;
-    padding: 0.4rem 0.5rem;
-    max-height: 8rem;
-    overflow: auto;
-    white-space: pre-wrap;
-    word-break: break-word;
-    font-size: 0.72rem;
-    line-height: 1.45;
-  }
-
-  .thinking {
-    color: var(--muted);
-    font-style: italic;
-  }
-
-  .writing {
-    font-family: var(--cm-font, ui-monospace, Menlo, monospace);
-    color: var(--text);
-  }
-
-  .caret {
-    color: var(--accent);
-    animation: blink 1s steps(2, start) infinite;
-  }
-
-  @keyframes blink {
-    to {
-      visibility: hidden;
-    }
-  }
-
-  .stop {
-    font: inherit;
-    font-size: 0.74rem;
-    border-radius: 5px;
-    padding: 0.2rem 0.6rem;
-    cursor: pointer;
-    color: #fff;
-    background: var(--danger);
-    border: 1px solid var(--danger);
-  }
-
-  .pop-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-
-  .pop-hint {
-    flex: 1;
-    font-size: 0.66rem;
-    line-height: 1.35;
-    color: var(--muted);
   }
 
   .ghost,

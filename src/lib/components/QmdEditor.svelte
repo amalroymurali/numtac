@@ -32,7 +32,6 @@
     onChange,
     onSelection,
     mode = 'source',
-    onAgentKey,
     onMathKey,
     onTableKey,
     pinKey = null,
@@ -48,8 +47,6 @@
     onSelection?: (offset: number) => void
     /** `live` hides markdown syntax away from the cursor and styles the result. */
     mode?: 'source' | 'live'
-    /** ⌘⏎ inside the editor. */
-    onAgentKey?: () => void
     /** ⇧⌘M inside the editor. */
     onMathKey?: () => void
     /** ⌥⇧F inside the editor. */
@@ -143,13 +140,6 @@
         keydown(event) {
           const action = keybindings.matchEvent(event)
           if (!action) return false
-          if (action === 'agent-at-cursor') {
-            if (!onAgentKey) return false
-            event.preventDefault()
-            event.stopPropagation()
-            onAgentKey()
-            return true
-          }
           if (action === 'insert-math') {
             if (!onMathKey) return false
             event.preventDefault()

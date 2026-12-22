@@ -4,9 +4,142 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>NumTacStudio</title>
+    <script>
+      try {
+        if (localStorage.getItem('numtac.splashDontShow') === '1') {
+          document.documentElement.classList.add('splash-skip')
+        }
+      } catch {
+        // localStorage is unavailable (private mode); show the splash normally.
+      }
+    </script>
+    <style>
+      html.splash-skip #startup-splash {
+        display: none;
+      }
+
+      #startup-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: clamp(0.85rem, 2.1vmin, 1.5rem);
+        padding: 4vmin;
+        overflow: auto;
+        background: #0a1626;
+        color: #eaf1f7;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', sans-serif;
+        text-align: center;
+        opacity: 1;
+        transition: opacity 400ms ease;
+      }
+
+      #startup-splash.is-leaving {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      #startup-splash .splash-card {
+        display: block;
+        width: min(62vmin, 440px);
+        max-width: 82vw;
+        height: auto;
+        aspect-ratio: 1;
+        border-radius: 22%;
+        box-shadow:
+          0 24px 70px rgba(0, 0, 0, 0.45),
+          0 0 0 1px rgba(255, 255, 255, 0.08);
+      }
+
+      #startup-splash .splash-title {
+        margin: 0;
+        font-size: clamp(1.1rem, 2.4vmin, 1.5rem);
+        font-weight: 650;
+        letter-spacing: 0.02em;
+      }
+
+      #startup-splash .splash-license {
+        margin: 0;
+        max-width: 36rem;
+        font-size: clamp(0.72rem, 1.35vmin, 0.84rem);
+        line-height: 1.5;
+        color: rgba(234, 241, 247, 0.74);
+      }
+
+      #startup-splash .splash-dont-show {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        margin-top: 0.15rem;
+        font-size: clamp(0.72rem, 1.3vmin, 0.8rem);
+        color: rgba(234, 241, 247, 0.85);
+        cursor: pointer;
+        user-select: none;
+      }
+
+      #startup-splash .splash-dont-show input {
+        width: 1rem;
+        height: 1rem;
+        margin: 0;
+        accent-color: #00a9e0;
+        cursor: pointer;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #startup-splash {
+          transition: none;
+        }
+      }
+    </style>
   </head>
   <body>
+    <div id="startup-splash" role="dialog" aria-modal="true" aria-label="NumTacStudio startup">
+      <img
+        class="splash-card"
+        src="/startup-card.jpg"
+        width="512"
+        height="512"
+        alt="NumTacStudio rocket illustration"
+      />
+      <h1 class="splash-title">NumTacStudio</h1>
+      <p class="splash-license">© 2026 A. R. Murali · Open source under the MIT License</p>
+      <label class="splash-dont-show">
+        <input id="startup-splash-dont-show" type="checkbox" />
+        <span>Don't show again</span>
+      </label>
+    </div>
     <div id="app"></div>
+    <script>
+      ;(() => {
+        try {
+          const splash = document.getElementById('startup-splash')
+          const box = document.getElementById('startup-splash-dont-show')
+          if (splash && box) {
+            if (localStorage.getItem('numtac.splashDontShow') === '1') box.checked = true
+            box.addEventListener('change', () => {
+              try {
+                if (box.checked) localStorage.setItem('numtac.splashDontShow', '1')
+                else localStorage.removeItem('numtac.splashDontShow')
+              } catch {
+                // Ignore storage failures; the current splash still behaves normally.
+              }
+            })
+          }
+          // Failsafe: never let the splash trap the app if module loading fails.
+          window.setTimeout(() => {
+            const current = document.getElementById('startup-splash')
+            if (!current) return
+            current.classList.add('is-leaving')
+            window.setTimeout(() => current.remove(), 500)
+          }, 6000)
+        } catch {
+          // Ignore startup-splash script failures.
+        }
+      })()
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

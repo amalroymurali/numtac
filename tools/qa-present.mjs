@@ -95,8 +95,8 @@ assert.equal(
 )
 assert.equal(
   await evaluate(`document.querySelector('.agent-trigger') ? 'yes' : 'no'`),
-  'yes',
-  'the Present editor is missing Agent at cursor',
+  'no',
+  'Agent at cursor should be removed from the Present editor',
 )
 assert.equal(
   await evaluate(`document.querySelector('.outline-toggle') ? 'yes' : 'no'`),

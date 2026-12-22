@@ -3,6 +3,7 @@ name = "numtacstudio"
 version = "0.1.0"
 description = "NumTacStudio — local macOS studio for Quarto-based computational studies"
 authors = ["NumTacStudio"]
+license = "MIT"
 edition = "2021"
 rust-version = "1.77.2"
 

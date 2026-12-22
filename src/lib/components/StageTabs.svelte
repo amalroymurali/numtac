@@ -124,7 +124,7 @@
 
   <span class="spacer" aria-hidden="true"></span>
 
-  {#each STAGE_PINNED as stage (stage)}
+  {#each STAGE_PINNED as stage, index (stage)}
     {@const isActive = study.stage === stage}
     {@const busy = running(stage)}
     <button
@@ -134,6 +134,7 @@
       aria-label={busy ? `${STAGE_LABELS[stage]} — running` : STAGE_LABELS[stage]}
       class:active={isActive}
       class:pinned={true}
+      class:pinned-first={index === 0}
       {disabled}
       data-stage={stage}
       onclick={() => study.setStage(stage)}
@@ -150,11 +151,12 @@
   .tabs {
     display: flex;
     align-items: stretch;
+    flex-wrap: wrap;
     gap: 2px;
     padding: 0.35rem 0.5rem;
     border-bottom: 1px solid var(--border);
     background: var(--panel-alt);
-    overflow-x: auto;
+    overflow: visible;
   }
 
   .spacer {
@@ -196,6 +198,10 @@
 
   button.pinned {
     border-color: var(--border);
+  }
+
+  button.pinned-first {
+    margin-left: auto;
   }
 
   button.dragging {

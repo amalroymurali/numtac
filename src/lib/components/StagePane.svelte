@@ -198,6 +198,7 @@
     flex: none;
     min-height: 0;
     min-width: 0;
+    max-width: 48%;
     overflow: hidden;
     border-left: 1px solid var(--border);
     background: var(--panel-alt);

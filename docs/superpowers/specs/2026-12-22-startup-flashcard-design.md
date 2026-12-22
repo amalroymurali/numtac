@@ -15,7 +15,11 @@ an empty WebView while the app boots.
 - Show the author and licence line: `© 2026 A. R. Murali · Open source under
   the MIT License`.
 - Show the flashcard immediately on the desktop app startup page, keep it
-  visible briefly while the app mounts, then fade it out smoothly.
+  visible for a few seconds (~3 s) while the app mounts, then fade it out
+  smoothly.
+- Include a **Don't show again** checkbox persisted in
+  `localStorage` (`numtac.splashDontShow`); when checked, future launches skip
+  the splash before first paint.
 - Add the MIT `LICENSE` file and licence metadata to the project.
 - Leave `demo.html` and the QA harness untouched.
 
@@ -55,8 +59,10 @@ an empty WebView while the app boots.
   dark navy (`#0a1626`) backdrop, centered illustration card with rounded
   corners and soft shadow, `NumTacStudio` wordmark, and the author/licence line.
 - In `main.ts`, after mounting the app, dismiss the splash after a minimum
-  visible duration (~1.2 s) with a fade (~400 ms). An inline failsafe in
-  `index.html` removes the splash after 4 s if module loading fails.
+  visible duration (3 s) with a fade (~450 ms). An inline failsafe in
+  `index.html` removes the splash after 6 s if module loading fails.
+- The checkbox binds to `numtac.splashDontShow`; a tiny head script adds
+  `html.splash-skip` before paint so a saved skip never flashes the card.
 - Add `LICENSE` at the repository root with the standard MIT text, and add
   `"license": "MIT"` to `package.json` and `license = "MIT"` to
   `src-tauri/Cargo.toml`.

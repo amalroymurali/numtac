@@ -19,6 +19,23 @@
 
   let { chapter }: { chapter: ChapterEntry } = $props()
 
+  let stageWidth = $state(0)
+  let rootRem = $state(16)
+  $effect(() => {
+    const readRootRem = () => {
+      const size = parseFloat(getComputedStyle(document.documentElement).fontSize)
+      rootRem = Number.isFinite(size) && size > 0 ? size : 16
+    }
+    readRootRem()
+    const observer = new MutationObserver(readRootRem)
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
+    return () => observer.disconnect()
+  })
+  // Below ~56rem the five-column table cannot keep every action reachable;
+  // switch to a stacked row layout driven by the available panel width, not
+  // the viewport alone (the sidebar changes the stage width too).
+  let compact = $derived(stageWidth > 0 && stageWidth < rootRem * 56)
+
   type Kind = 'surprise' | 'decision'
 
   const DECISION_ACTIONS = [
@@ -872,7 +889,7 @@
   }
 </script>
 
-<div class="decisions-stage">
+<div class="decisions-stage" class:compact bind:clientWidth={stageWidth}>
   <section class="entries" class:expanded={expandedId !== null}>
     <header class="panel-head">
       <h3>Decisions</h3>
@@ -1508,7 +1525,7 @@
   }
 
   .table-wrap {
-    overflow: auto;
+    overflow-x: auto;
     min-height: 0;
   }
 
@@ -1516,6 +1533,23 @@
     width: 100%;
     border-collapse: collapse;
     font-size: 0.76rem;
+    table-layout: fixed;
+  }
+
+  thead th:nth-child(1) {
+    width: 11.5rem;
+  }
+
+  thead th:nth-child(3) {
+    width: 11.5rem;
+  }
+
+  thead th:nth-child(4) {
+    width: 6.5rem;
+  }
+
+  thead th:nth-child(5) {
+    width: 16rem;
   }
 
   th,
@@ -1554,7 +1588,34 @@
 
   td.entry {
     white-space: normal;
-    min-width: 14rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .what {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    line-height: 1.45;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+
+  .what:hover {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  td:nth-child(3) {
+    white-space: normal;
   }
 
   .mono {
@@ -1677,7 +1738,10 @@
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
     gap: 0.25rem;
+    white-space: normal;
   }
 
   .actions button {
@@ -1794,6 +1858,81 @@
     white-space: normal;
   }
 
+  /* Narrow/rotated panel: each decision becomes a self-contained block so
+     Action buttons wrap into view instead of sitting off the right edge. */
+  .decisions-stage.compact .table-wrap {
+    overflow-x: visible;
+  }
+
+  .decisions-stage.compact table,
+  .decisions-stage.compact tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .decisions-stage.compact thead {
+    display: none;
+  }
+
+  .decisions-stage.compact tbody tr[data-decision] {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'time status exec'
+      'what what what'
+      'actions actions actions';
+    align-items: center;
+    gap: 0.35rem 0.6rem;
+    padding: 0.55rem 0.7rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .decisions-stage.compact tbody tr[data-decision] > td {
+    width: auto;
+    padding: 0;
+    border-bottom: none;
+    white-space: normal;
+    min-width: 0;
+  }
+
+  .decisions-stage.compact tbody tr[data-decision] > td:nth-child(1) {
+    grid-area: time;
+    white-space: nowrap;
+  }
+
+  .decisions-stage.compact tbody tr[data-decision] > td.entry {
+    grid-area: what;
+  }
+
+  .decisions-stage.compact tbody tr[data-decision] > td:nth-child(3) {
+    grid-area: status;
+  }
+
+  .decisions-stage.compact tbody tr[data-decision] > td.exec {
+    grid-area: exec;
+  }
+
+  .decisions-stage.compact tbody tr[data-decision] > td.actions {
+    grid-area: actions;
+    padding-top: 0.15rem;
+  }
+
+  .decisions-stage.compact tbody tr[data-decision] > td.actions button {
+    padding: 0.16rem 0.45rem;
+  }
+
+  .decisions-stage.compact .exec-row {
+    display: block;
+    border-bottom: 1px solid var(--border-strong);
+  }
+
+  .decisions-stage.compact .exec-row td {
+    display: block;
+    width: auto;
+    padding: 0;
+    white-space: normal;
+  }
+
   .error-text {
     font-size: 0.72rem;
     color: var(--danger);
@@ -1828,10 +1967,12 @@
   .compose-bar {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 0.5rem;
     padding: 0.45rem 0.6rem;
     border-top: 1px solid var(--border);
     background: var(--panel-alt);
+    flex: none;
   }
 
   .compose-bar .hint {

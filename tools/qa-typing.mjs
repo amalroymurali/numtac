@@ -606,7 +606,6 @@ if (process.env.QA_MATH === '1') {
 
 if (process.env.QA_INSTRUCT === '1') {
   const state = {}
-
   state.live = await evaluate(`JSON.stringify({
     instruct: Boolean(document.querySelector('.instruct')),
     split: Boolean(document.querySelector('.split')),
@@ -617,76 +616,12 @@ if (process.env.QA_INSTRUCT === '1') {
     math: document.querySelectorAll('.cm-lp-math').length,
     visibleText: (document.querySelector('.cm-content')?.innerText ?? '').slice(0, 120),
   })`)
-
-  // Put the caret on the "Deliverables" list (line 19) by clicking it.
-  const point = await evaluate(`(() => {
-    const lines = [...document.querySelectorAll('.cm-line')]
-    const line = lines.find((el) => el.innerText.includes('draft.qmd')) ?? lines[lines.length - 1]
-    const rect = line.getBoundingClientRect()
-    return { x: Math.round(rect.left + 60), y: Math.round(rect.top + rect.height / 2) }
-  })()`)
-  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 })
-  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 })
-  await sleep(400)
-
-  await evaluate("document.querySelector('.agent-trigger')?.click()")
-  await sleep(500)
-  state.popover = await evaluate(`JSON.stringify({
-    open: Boolean(document.querySelector('.agent-pop')),
-    title: document.querySelector('.pop-title')?.innerText,
-    anchor: (() => { const el = document.querySelector('.agent-pop'); if (!el) return null; const r = el.getBoundingClientRect(); return { left: Math.round(r.left), top: Math.round(r.top), inViewport: r.bottom <= innerHeight } })(),
-    buttonDisabled: document.querySelector('.agent-pop .primary')?.disabled,
-  })`)
-
-  const popShot = await send('Page.captureScreenshot', { format: 'png' })
-  writeFileSync(out.replace(/\.png$/, '-pop.png'), Buffer.from(popShot.data, 'base64'))
-
-  await evaluate(`(() => {
-    const el = document.querySelector('.agent-pop textarea')
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
-    setter.call(el, 'Add a short paragraph explaining why Re_tau = 180 is the baseline.')
-    el.dispatchEvent(new Event('input', { bubbles: true }))
-  })()`)
-  await sleep(250)
-  state.ready = await evaluate(`JSON.stringify({
-    buttonDisabled: document.querySelector('.agent-pop .primary')?.disabled,
-    button: document.querySelector('.agent-pop .primary')?.innerText,
-  })`)
-
-  await evaluate("document.querySelector('.agent-pop .primary')?.click()")
-  await sleep(400)
-  state.drafting = await evaluate(`JSON.stringify({
-    button: document.querySelector('.agent-pop .primary')?.innerText,
-    hint: document.querySelector('.pop-hint')?.innerText,
-    readOnly: Boolean(document.querySelector('.cm-content[contenteditable=false]')),
-  })`)
-
-  await sleep(2200)
-  state.done = await evaluate(`JSON.stringify({
-    popover: Boolean(document.querySelector('.agent-pop')),
-    notice: document.querySelector('.banner')?.innerText ?? null,
-    dirty: Boolean(document.querySelector('.dirty')),
-    inserted: (document.querySelector('.cm-content')?.innerText ?? '').includes('Why'),
-    h2: document.querySelectorAll('.cm-lp-h2').length,
-    math: document.querySelectorAll('.cm-lp-math').length,
-    bytes: document.querySelector('.docbar .meta')?.innerText,
-  })`)
-
+  state.agentAtCursorRemoved = await evaluate(
+    `JSON.stringify({ trigger: Boolean(document.querySelector('.agent-trigger')), pin: Boolean(document.querySelector('.pin-trigger')) })`,
+  )
   const shot = await send('Page.captureScreenshot', { format: 'png' })
   writeFileSync(out, Buffer.from(shot.data, 'base64'))
   console.log(JSON.stringify(state, null, 1))
-
-  // The signed decision and the insert block must be in the decisions log.
-  await evaluate("[...document.querySelectorAll('button')].find((b) => b.innerText === 'Workbench')?.click()")
-  await sleep(1200)
-  state.log = await evaluate(`JSON.stringify({
-    decisions: document.querySelector('.decisions .count')?.innerText,
-    signed: [...document.querySelectorAll('tbody .status')].filter((el) => el.innerText === 'SIGNED').length,
-    hasInsert: (document.querySelector('.log-body')?.innerText ?? '').includes('Inserted at the cursor'),
-    bytes: document.querySelector('.log .meta')?.innerText,
-  })`)
-  console.log(JSON.stringify(state.log, null, 1))
-
   socket.close()
   process.exit(0)
 }

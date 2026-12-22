@@ -364,7 +364,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem;
+    flex-wrap: wrap;
+    gap: 0.45rem 1rem;
     padding: 0.55rem 0.85rem;
     border-bottom: 1px solid var(--border);
     background: var(--panel);
@@ -376,7 +377,7 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
-    flex: 1 1 auto;
+    flex: 1 1 11rem;
     min-width: 0;
     overflow: hidden;
     font-size: 0.85rem;
@@ -420,8 +421,10 @@
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     gap: 0.4rem;
-    flex: none;
+    flex: 0 1 auto;
   }
 
   button {

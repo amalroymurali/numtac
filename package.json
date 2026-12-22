@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "description": "NumTacStudio — local macOS studio for Quarto-based computational studies",
+  "license": "MIT",
   "scripts": {
     "dev": "vite",
     "build": "svelte-check --tsconfig ./tsconfig.json && vite build",
