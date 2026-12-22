@@ -4,6 +4,7 @@
   import { billboard } from '../billboard.svelte'
   import BillboardCard from './BillboardCard.svelte'
   import CardComposer from './CardComposer.svelte'
+  import ScanBanner from './ScanBanner.svelte'
 
   let { chapter }: { chapter: ChapterEntry } = $props()
 
@@ -267,6 +268,8 @@
     </div>
   </header>
 
+  <ScanBanner />
+
   {#if billboard.error && !composer}
     <div class="banner error" role="alert">
       <span>{billboard.error}</span>
@@ -317,6 +320,7 @@
                 count={missingSection.cards.length}
                 sections={realSections}
                 signing={billboard.checking === card.title}
+                scanbusy={billboard.checking !== null}
                 onedit={openEdit}
                 onrevise={openRevise}
                 onretire={handleRetire}
@@ -375,6 +379,8 @@
                   sections={realSections}
                   duplicate={isDuplicate(card)}
                   confirmRemove={pendingDelete === card.title}
+                  signing={billboard.checking === card.title}
+                  scanbusy={billboard.checking !== null}
                   onedit={openEdit}
                   onrevise={openRevise}
                   onretire={handleRetire}

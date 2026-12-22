@@ -10,6 +10,7 @@
     duplicate = false,
     confirmRemove = false,
     signing = false,
+    scanbusy = false,
     onedit,
     onrevise,
     onretire,
@@ -27,6 +28,7 @@
     duplicate?: boolean
     confirmRemove?: boolean
     signing?: boolean
+    scanbusy?: boolean
     onedit: (card: BillboardCard) => void
     onrevise: (card: BillboardCard) => void
     onretire: (card: BillboardCard) => void
@@ -53,6 +55,7 @@
       !duplicate &&
       (card.valueErrors?.length ?? 0) === 0 &&
       !signing &&
+      !scanbusy &&
       (card.state === 'draft' || card.state === 'retired'),
   )
   let statusLabel = $derived(

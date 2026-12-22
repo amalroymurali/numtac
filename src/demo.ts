@@ -136,6 +136,11 @@ const demoRevealedPlots: string[] = []
  *  to exercise the semantic code-conflict scan and its clean re-scan. */
 const demoCodeFiles = new Map<string, string>()
 
+/** Simulated code-scan latency and cache for the sign-conflict QA. */
+let demoCodeScanDelayMs = 0
+let demoCodeScanCount = 0
+const demoCodeScanCache = new Map<string, CodeConflict[]>()
+
 /** Audit blocks the pane asked the backend to append, in order. */
 const demoAudits: Array<{
   chapterId: string
@@ -1632,6 +1637,20 @@ function demoCodeConflicts(
   return conflicts
 }
 
+function demoCodeScanCacheKey(chapterId: string, title: string, rows: CardRow[]): string {
+  const prefix = `${chapterId}::`
+  const code = [...demoCodeFiles.entries()]
+    .filter(([key]) => key.startsWith(prefix))
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([key, text]) => `${key}\u0000${text}`)
+    .join('\u0001')
+  return JSON.stringify([
+    demoNormTitle(title),
+    rows.map((row) => [demoNormVar(row.variable), row.value.trim().replace(/\s+/g, ' ')]),
+    code,
+  ])
+}
+
 function demoConflictMessage(title: string, conflicts: ProseConflict[]): string {
   const lines = conflicts.slice(0, 4).map(
     (conflict) =>
@@ -2207,7 +2226,16 @@ function demoValidateDecisionForSign(chapterId: string, decision: Decision): voi
         if (found.card.error) fail('malformedCard', found.card.error)
         const rows = demoCleanRows(found.card.rows)
         const prose = demoBlockingProseConflicts(chapterId, found.card.title, rows)
-        const code = demoCodeConflicts(chapterId, found.card.title, rows)
+        const cacheKey = demoCodeScanCacheKey(chapterId, found.card.title, rows)
+        let code = demoCodeScanCache.get(cacheKey)
+        if (!code) {
+          demoCodeScanCount += 1
+          if (demoCodeScanDelayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, demoCodeScanDelayMs))
+          }
+          code = demoCodeConflicts(chapterId, found.card.title, rows)
+          demoCodeScanCache.set(cacheKey, code)
+        }
         const clean = prose.length === 0 && code.length === 0
         return {
           title: found.card.title,
@@ -3985,6 +4013,16 @@ function demoExternalEdit(chapterId: string, stage: Stage, text: string): void {
     const key = `${chapterId}::${path}`
     if (text === null) demoCodeFiles.delete(key)
     else demoCodeFiles.set(key, text)
+  },
+  setCodeScanDelay: (ms: number) => {
+    demoCodeScanDelayMs = Math.max(0, Number(ms) || 0)
+  },
+  codeScanCount: () => demoCodeScanCount,
+  resetCodeScanCount: () => {
+    demoCodeScanCount = 0
+  },
+  clearCodeScanCache: () => {
+    demoCodeScanCache.clear()
   },
   appSave: async (chapterId: string, stage: Stage, text: string) => {
     docs.applyEdit(chapterId, stage, text)

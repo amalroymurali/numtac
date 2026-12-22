@@ -104,8 +104,12 @@ Two read-only `opencode` helpers support BillBoard:
   code/configuration that contradicts a card value, ignores comments and dead
   or superseded code, and answers one JSON object
   `{"conflicts":[{"file","line","variable","found","detail"}]}`. A chapter with
-  no files under `code/` skips the spawn. Agent failure or invalid JSON is
-  refused with `codeScanFailed`; nothing is proposed.
+  no files under `code/` skips the spawn. Successful results are cached in
+  memory by chapter, title, rows and a SHA-256 snapshot of every `code/` file's
+  path and bytes, so signing a proposal with unchanged rows and code reuses the
+  cached result without another spawn; editing any `code/` file or row
+  invalidates it. Agent failure or invalid JSON is refused with
+  `codeScanFailed` and never cached; nothing is proposed.
 
 `billboard_check_sign` combines the deterministic prose scan with the code scan
 into a `CardConflictReport { title, rows, prose, code, clean, draft }`. When

@@ -200,9 +200,11 @@ Active mandate resolution:
   For the append-only ScratchPad only each variable's latest explicit
   assignment counts, so superseded history never blocks a card; symbolic
   definitions (for example `Re_tau = u_\tau \delta / \nu`) are not value
-  conflicts. Conflicted cards are not proposed or signed. Instead the app
-  writes a prefilled `## Decision draft` into the ScratchPad
-  (`Resolve BillBoard conflicts for "<card>"`); the scientist pushes and signs
+  conflicts. Successful code scans are cached in memory by chapter, title,
+  rows and a content snapshot of `code/`; any code or row edit invalidates the
+  cache, and errors are never cached. Conflicted cards are not proposed or
+  signed. Instead the app writes a prefilled `## Decision draft` into the
+  ScratchPad (`Resolve BillBoard conflicts for "<card>"`); the scientist pushes and signs
   it, the build agent applies the resolving edit under that decision, and a
   clean re-scan afterward is enough to propose/sign the card (no backend link
   to the resolution decision is required).

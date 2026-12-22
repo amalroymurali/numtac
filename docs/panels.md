@@ -190,6 +190,13 @@ through the backend; the shared OpenCode pane never writes it.
   **latest explicit assignment of each variable** counts, so superseded
   ScratchPad history never blocks a sign. Symbolic definitions (for example
   `$\mathrm{Re}_\tau = u_\tau \delta / \nu$`) are not value conflicts.
+  While the scan runs, BillBoard and Decisions show a banner naming the card
+  and the elapsed seconds; a scan is single-flight (repeated clicks and sibling
+  Sign buttons are disabled until it finishes). Successful code-scan results
+  are cached in memory by chapter, card title, rows and a content snapshot of
+  every `code/` file, so signing a proposal whose code and rows have not changed
+  skips the OpenCode wait; any code or row edit invalidates the cache. Errors
+  and timeouts are never cached.
   Conflicted cards are **not proposed or signed** (`billboardConflict` / code
   scan errors), and the Decisions **Sign** button re-runs the same check before
   signing an existing proposal. Instead, the app writes a prefilled

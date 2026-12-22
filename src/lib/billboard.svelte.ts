@@ -29,6 +29,8 @@ class BillboardStore {
   notice = $state<string | null>(null)
   conflicts = $state<CardConflictReport | null>(null)
   checking = $state<string | null>(null)
+  /** Epoch milliseconds when the active conflict scan started. */
+  scanStartedAt = $state(0)
   chapterPath = $state<string | null>(null)
   /** A Decision to reveal when the Decisions panel mounts. */
   focusDecisionId = $state<string | null>(null)
@@ -183,16 +185,37 @@ class BillboardStore {
     }
   }
 
+  /**
+   * Runs the signing conflict scan while exposing a single shared busy state
+   * so BillBoard and Decisions can show the same banner and prevent duplicate
+   * scans. Concurrent calls return null until the active scan finishes.
+   */
+  async checkSign(
+    chapterPath: string,
+    title: string,
+  ): Promise<CardConflictReport | null> {
+    if (this.checking !== null) return null
+    this.checking = title
+    this.scanStartedAt = Date.now()
+    try {
+      return await billboardCheckSign(chapterPath, title)
+    } finally {
+      this.checking = null
+      this.scanStartedAt = 0
+    }
+  }
+
   async proposeSign(
     chapterPath: string,
     title: string,
   ): Promise<CardProposalResult | null> {
+    if (this.checking !== null) return null
     this.error = null
     this.notice = null
     this.conflicts = null
-    this.checking = title
     try {
-      const report = await billboardCheckSign(chapterPath, title)
+      const report = await this.checkSign(chapterPath, title)
+      if (!report) return null
       if (!report.clean) {
         this.openConflictDraft(report)
         return null
@@ -209,8 +232,6 @@ class BillboardStore {
     } catch (cause) {
       this.error = describeError(cause)
       return null
-    } finally {
-      this.checking = null
     }
   }
 

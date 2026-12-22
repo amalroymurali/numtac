@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
-  import { agentChat, agentRunView, billboardCheckSign, cancelAgentRun, completeDecision, decide, deleteEntry, editDecision, jobSetHost, jobStatus, listDecisions, listExecutions, proposeEntry, runDecision, startAgentQueue, submitJob, type AgentRunView, type ChapterEntry, type Decision, type ExecutionEntry, type ValuePair } from '../api'
+  import { agentChat, agentRunView, cancelAgentRun, completeDecision, decide, deleteEntry, editDecision, jobSetHost, jobStatus, listDecisions, listExecutions, proposeEntry, runDecision, startAgentQueue, submitJob, type AgentRunView, type ChapterEntry, type Decision, type ExecutionEntry, type ValuePair } from '../api'
   import { activity } from '../activity.svelte'
   import { billboard } from '../billboard.svelte'
   import { scratchDraft } from '../scratchDraft.svelte'
@@ -15,6 +15,7 @@
   import AgentPanel from './AgentPanel.svelte'
   import ExecutionList from './ExecutionList.svelte'
   import QmdPreview from './QmdPreview.svelte'
+  import ScanBanner from './ScanBanner.svelte'
 
   let { chapter }: { chapter: ChapterEntry } = $props()
 
@@ -574,7 +575,11 @@
         if (title) {
           // A conflicted card must not be signed: write the prefilled
           // resolution draft into ScratchPad instead of signing.
-          const report = await billboardCheckSign(chapter.path, title)
+          const report = await billboard.checkSign(chapter.path, title)
+          if (!report) {
+            actionError = 'A conflict scan is already running.'
+            return
+          }
           if (!report.clean) {
             billboard.openConflictDraft(report)
             return
@@ -925,6 +930,8 @@
         onclick={() => (buildOpen = true)}
       ><span class="spark" aria-hidden="true">✦</span> Build…</button>
     </header>
+
+    <ScanBanner />
 
     {#if actionError}
       <div class="banner error" role="alert">{actionError}</div>

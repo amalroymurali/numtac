@@ -18,11 +18,13 @@
 
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
+
+use sha2::{Digest, Sha256};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -476,14 +478,21 @@ pub fn insert(
     Ok((run, insertion))
 }
 
-fn collect_code_inventory(root: &Path, dir: &Path, depth: usize, out: &mut Vec<String>) {
+/// Collects the chapter's `code/` files as `(relative path, absolute path, bytes)`
+/// in deterministic path order, capped at 80 files and depth 5.
+fn collect_code_files(
+    root: &Path,
+    dir: &Path,
+    depth: usize,
+    out: &mut Vec<(String, PathBuf, u64)>,
+) {
     if out.len() >= 80 || depth > 5 {
         return;
     }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let mut paths: Vec<std::path::PathBuf> = entries
+    let mut paths: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .collect();
@@ -503,17 +512,102 @@ fn collect_code_inventory(root: &Path, dir: &Path, depth: usize, out: &mut Vec<S
             continue;
         };
         if kind.is_dir() {
-            collect_code_inventory(root, &path, depth + 1, out);
+            collect_code_files(root, &path, depth + 1, out);
         } else if kind.is_file() {
             let rel = path
                 .strip_prefix(root)
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .replace('\\', "/");
-            let size = kind.len();
-            out.push(format!("`{rel}` ({size} bytes)"));
+            out.push((rel, path, kind.len()));
         }
     }
+}
+
+fn code_inventory_lines(files: &[(String, PathBuf, u64)]) -> Vec<String> {
+    files
+        .iter()
+        .map(|(rel, _, size)| format!("`{rel}` ({size} bytes)"))
+        .collect()
+}
+
+const CODE_SCAN_CACHE_CAP: usize = 32;
+type CodeScanCacheEntry = (String, Vec<crate::billboard::CodeConflict>);
+
+static CODE_SCAN_CACHE: OnceLock<Mutex<Vec<CodeScanCacheEntry>>> = OnceLock::new();
+
+fn code_scan_cache() -> &'static Mutex<Vec<CodeScanCacheEntry>> {
+    CODE_SCAN_CACHE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn cached_code_conflicts(key: &str) -> Option<Vec<crate::billboard::CodeConflict>> {
+    let cache = code_scan_cache().lock().ok()?;
+    cache
+        .iter()
+        .find(|(cached_key, _)| cached_key == key)
+        .map(|(_, conflicts)| conflicts.clone())
+}
+
+fn cache_code_conflicts(key: String, conflicts: &[crate::billboard::CodeConflict]) {
+    let Ok(mut cache) = code_scan_cache().lock() else {
+        return;
+    };
+    if let Some(existing) = cache.iter_mut().find(|(cached_key, _)| *cached_key == key) {
+        existing.1 = conflicts.to_vec();
+        return;
+    }
+    if cache.len() >= CODE_SCAN_CACHE_CAP {
+        cache.remove(0);
+    }
+    cache.push((key, conflicts.to_vec()));
+}
+
+/// Hashes every `code/` file path and its bytes so any content change — even
+/// with the same size and timestamp — invalidates cached scan results.
+fn code_snapshot_fingerprint(files: &[(String, PathBuf, u64)]) -> String {
+    let mut hasher = Sha256::new();
+    for (rel, path, _) in files {
+        hasher.update(rel.as_bytes());
+        hasher.update(b"\0");
+        match std::fs::read(path) {
+            Ok(bytes) => hasher.update(&bytes),
+            Err(_) => hasher.update(b"<unreadable>"),
+        }
+        hasher.update(b"\0");
+    }
+    format!("{:x}", hasher.finalize())
+}
+
+fn code_scan_cache_key(
+    chapter: &Path,
+    title: &str,
+    rows: &[crate::billboard::CardRow],
+    snapshot: &str,
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(chapter.to_string_lossy().as_bytes());
+    hasher.update(b"\0");
+    let title_key = title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    hasher.update(title_key.as_bytes());
+    hasher.update(b"\0");
+    for row in rows {
+        let variable = crate::mandates::normalize_variable(&row.variable);
+        let value = row
+            .value
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        hasher.update(variable.as_bytes());
+        hasher.update(b"=");
+        hasher.update(value.as_bytes());
+        hasher.update(b"\0");
+    }
+    hasher.update(snapshot.as_bytes());
+    format!("{:x}", hasher.finalize())
 }
 
 fn build_code_conflict_prompt(
@@ -652,46 +746,72 @@ fn execute_plan(agent: &str, chapter: &Path, prompt: &str, timeout_seconds: u64)
     spawn_agent(command, chapter, agent, timeout_seconds)
 }
 
+/// Runs a read-only agent scan of `code/` for semantic conflicts with a card,
+/// caching successful results by chapter, title, rows and a content snapshot
+/// of every `code/` file. Returns an empty list without spawning when the
+/// chapter has no code files.
+fn scan_code_conflicts_with<F>(
+    chapter: &Path,
+    title: &str,
+    rows: &[crate::billboard::CardRow],
+    run_scan: F,
+) -> AppResult<Vec<crate::billboard::CodeConflict>>
+where
+    F: FnOnce(&str) -> AppResult<Vec<crate::billboard::CodeConflict>>,
+{
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let chapter = canonical(chapter)?;
+    let mut files = Vec::new();
+    collect_code_files(&chapter, &chapter.join("code"), 0, &mut files);
+    if files.is_empty() {
+        return Ok(Vec::new());
+    }
+    let inventory = code_inventory_lines(&files);
+    let snapshot = code_snapshot_fingerprint(&files);
+    let key = code_scan_cache_key(&chapter, title, rows, &snapshot);
+    if let Some(cached) = cached_code_conflicts(&key) {
+        return Ok(cached);
+    }
+    let prompt = build_code_conflict_prompt(title, rows, &inventory);
+    let conflicts = run_scan(&prompt)?;
+    cache_code_conflicts(key, &conflicts);
+    Ok(conflicts)
+}
+
 /// Runs a read-only agent scan of `code/` for semantic conflicts with a card.
-/// Returns an empty list without spawning when the chapter has no code files.
 pub fn scan_code_conflicts(
     chapter: &Path,
     title: &str,
     rows: &[crate::billboard::CardRow],
 ) -> AppResult<Vec<crate::billboard::CodeConflict>> {
-    if rows.is_empty() {
-        return Ok(Vec::new());
-    }
     let chapter = canonical(chapter)?;
-    let mut inventory = Vec::new();
-    collect_code_inventory(&chapter, &chapter.join("code"), 0, &mut inventory);
-    if inventory.is_empty() {
-        return Ok(Vec::new());
-    }
-    let prompt = build_code_conflict_prompt(title, rows, &inventory);
-    let spawned = execute_plan("opencode", &chapter, &prompt, 180)?;
-    if spawned.cancelled {
-        return Err(AppError::new("cancelled", "the code conflict scan was stopped"));
-    }
-    if spawned.timed_out {
-        return Err(AppError::new(
-            "codeScanFailed",
-            "the BillBoard code conflict scan timed out; try signing again.",
-        ));
-    }
-    if let Some(error) = spawned.parsed.error.as_deref() {
-        return Err(AppError::new(
-            "codeScanFailed",
-            format!("the BillBoard code conflict scan failed: {error}"),
-        ));
-    }
-    if spawned.parsed.text.trim().is_empty() {
-        return Err(AppError::new(
-            "codeScanFailed",
-            "the BillBoard code conflict scan returned no answer; nothing was proposed.",
-        ));
-    }
-    parse_code_conflicts(&spawned.parsed.text, rows)
+    scan_code_conflicts_with(&chapter, title, rows, |prompt| {
+        let spawned = execute_plan("opencode", &chapter, prompt, 180)?;
+        if spawned.cancelled {
+            return Err(AppError::new("cancelled", "the code conflict scan was stopped"));
+        }
+        if spawned.timed_out {
+            return Err(AppError::new(
+                "codeScanFailed",
+                "the BillBoard code conflict scan timed out; try signing again.",
+            ));
+        }
+        if let Some(error) = spawned.parsed.error.as_deref() {
+            return Err(AppError::new(
+                "codeScanFailed",
+                format!("the BillBoard code conflict scan failed: {error}"),
+            ));
+        }
+        if spawned.parsed.text.trim().is_empty() {
+            return Err(AppError::new(
+                "codeScanFailed",
+                "the BillBoard code conflict scan returned no answer; nothing was proposed.",
+            ));
+        }
+        parse_code_conflicts(&spawned.parsed.text, rows)
+    })
 }
 
 /// Asks the read-only card agent to extract a BillBoard draft card from a
@@ -3760,6 +3880,61 @@ mod tests {
         let source = include_str!("agent_bridge.rs");
         assert!(source.contains("Values only: keep each value as a concrete value"));
         assert!(source.contains("NEVER return a formula"));
+    }
+
+    #[test]
+    fn code_scan_cache_reuses_results_until_code_or_card_rows_change() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path());
+        std::fs::write(chapter.join("code/run.py"), "nfft = 8192\n").unwrap();
+        let rows = vec![crate::billboard::CardRow {
+            variable: "psd.nfft".into(),
+            value: "8192".into(),
+        }];
+        let calls = Rc::new(Cell::new(0usize));
+        let make_scan = |counter: Rc<Cell<usize>>| {
+            move |_: &str| {
+                counter.set(counter.get() + 1);
+                Ok(Vec::new())
+            }
+        };
+
+        scan_code_conflicts_with(&chapter, "Noise", &rows, make_scan(calls.clone())).unwrap();
+        assert_eq!(calls.get(), 1, "the first scan should invoke the agent");
+        scan_code_conflicts_with(&chapter, "Noise", &rows, make_scan(calls.clone())).unwrap();
+        assert_eq!(calls.get(), 1, "the unchanged scan should come from cache");
+
+        // Same byte count, different content must invalidate the cache.
+        std::fs::write(chapter.join("code/run.py"), "nfft = 4096\n").unwrap();
+        scan_code_conflicts_with(&chapter, "Noise", &rows, make_scan(calls.clone())).unwrap();
+        assert_eq!(calls.get(), 2, "changed code contents must trigger a new scan");
+
+        // A different card value must also invalidate the cache.
+        let changed_rows = vec![crate::billboard::CardRow {
+            variable: "psd.nfft".into(),
+            value: "11452".into(),
+        }];
+        scan_code_conflicts_with(&chapter, "Noise", &changed_rows, make_scan(calls.clone()))
+            .unwrap();
+        assert_eq!(calls.get(), 3, "changed card rows must trigger a new scan");
+
+        // Failed scans are never cached.
+        let fail_scan = |counter: Rc<Cell<usize>>| {
+            move |_: &str| {
+                counter.set(counter.get() + 1);
+                Err(AppError::new("codeScanFailed", "boom"))
+            }
+        };
+        let fail_rows = vec![crate::billboard::CardRow {
+            variable: "psd.nfft".into(),
+            value: "9999".into(),
+        }];
+        assert!(scan_code_conflicts_with(&chapter, "Noise", &fail_rows, fail_scan(calls.clone())).is_err());
+        assert!(scan_code_conflicts_with(&chapter, "Noise", &fail_rows, fail_scan(calls.clone())).is_err());
+        assert_eq!(calls.get(), 5, "errors must not be cached");
     }
 
 }

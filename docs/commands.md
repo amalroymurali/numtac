@@ -157,7 +157,11 @@ restorable.
   read-only `plan` agent scanning `code/` for effective values that contradict
   the card. Symbolic definitions are not prose conflicts. When `clean` is
   false, `draft` is a prefilled `## Decision draft` (`Resolve BillBoard
-  conflicts for "<card>"`) for the ScratchPad.
+  conflicts for "<card>"`) for the ScratchPad. Successful code-scan results
+  are cached in memory keyed by chapter, title, rows and a SHA-256 snapshot of
+  every `code/` file's path and bytes; unchanged rows and code reuse the cached
+  result, while any code or row change invalidates it. Errors and timeouts are
+  not cached.
 - `billboardProposeSign` creates an unsigned `sign_card` Decision carrying the
   card title in `parameters.card` and the ordered rows in `### Values`. It
   refuses formula values (`formulaValue`), conflicts with other active cards
