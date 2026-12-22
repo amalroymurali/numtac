@@ -1,0 +1,269 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <clipPath id="icon">
+      <rect width="512" height="512" rx="112" />
+    </clipPath>
+    
+    <clipPath id="below-tip">
+      <rect x="-200" y="104" width="912" height="700" />
+    </clipPath>
+
+    
+    
+    <path id="petal-soft" d="M 0,-103.50 C 9.03,-103.50 16.84,-95.39 24.98,-93.21 C 33.11,-91.03 43.93,-94.15 51.75,-89.63" />
+    
+    <path id="petal-mid" d="M 0,-106.50 C 9.29,-106.50 16.32,-92.43 24.20,-90.31 C 32.08,-88.20 45.20,-96.88 53.25,-92.23" />
+    
+    <path id="petal-deep" d="M 0,-109.50 C 9.56,-109.50 15.79,-89.46 23.42,-87.42 C 31.05,-85.37 46.47,-99.61 54.75,-94.83" />
+
+    
+    <g id="wave-soft">
+      <use href="#petal-soft" />
+      <use href="#petal-soft" transform="rotate(30)" />
+      <use href="#petal-soft" transform="rotate(60)" />
+      <use href="#petal-soft" transform="rotate(90)" />
+      <use href="#petal-soft" transform="rotate(120)" />
+      <use href="#petal-soft" transform="rotate(150)" />
+      <use href="#petal-soft" transform="rotate(180)" />
+      <use href="#petal-soft" transform="rotate(210)" />
+      <use href="#petal-soft" transform="rotate(240)" />
+      <use href="#petal-soft" transform="rotate(270)" />
+      <use href="#petal-soft" transform="rotate(300)" />
+      <use href="#petal-soft" transform="rotate(330)" />
+    </g>
+    <g id="wave-mid">
+      <use href="#petal-mid" />
+      <use href="#petal-mid" transform="rotate(30)" />
+      <use href="#petal-mid" transform="rotate(60)" />
+      <use href="#petal-mid" transform="rotate(90)" />
+      <use href="#petal-mid" transform="rotate(120)" />
+      <use href="#petal-mid" transform="rotate(150)" />
+      <use href="#petal-mid" transform="rotate(180)" />
+      <use href="#petal-mid" transform="rotate(210)" />
+      <use href="#petal-mid" transform="rotate(240)" />
+      <use href="#petal-mid" transform="rotate(270)" />
+      <use href="#petal-mid" transform="rotate(300)" />
+      <use href="#petal-mid" transform="rotate(330)" />
+    </g>
+    <g id="wave-deep">
+      <use href="#petal-deep" />
+      <use href="#petal-deep" transform="rotate(30)" />
+      <use href="#petal-deep" transform="rotate(60)" />
+      <use href="#petal-deep" transform="rotate(90)" />
+      <use href="#petal-deep" transform="rotate(120)" />
+      <use href="#petal-deep" transform="rotate(150)" />
+      <use href="#petal-deep" transform="rotate(180)" />
+      <use href="#petal-deep" transform="rotate(210)" />
+      <use href="#petal-deep" transform="rotate(240)" />
+      <use href="#petal-deep" transform="rotate(270)" />
+      <use href="#petal-deep" transform="rotate(300)" />
+      <use href="#petal-deep" transform="rotate(330)" />
+    </g>
+
+    
+    <line id="ray" x1="0" y1="0" x2="0" y2="-620" />
+
+    
+    <polygon id="n-front" points="200,286 220.8,286 294,371.6 294,286 312,286 312,396 291.2,396 218,310.4 218,396 200,396" />
+    
+    <polygon id="n-base" points="196.1,295.6 218.3,295.6 296.7,383.6 296.7,295.6 315.9,295.6 315.9,408.7 293.7,408.7 215.3,320.7 215.3,408.7 196.1,408.7" />
+
+    
+    <polygon id="t-front" points="247,204 265,204 265,254 312,254 312,272 200,272 200,254 247,254" />
+    
+    <polygon id="t-base" points="246.4,211.3 265.6,211.3 265.6,262.7 315.9,262.7 315.9,281.2 196.1,281.2 196.1,262.7 246.4,262.7" />
+
+    
+    <polygon id="head-knockout" points="256,104 308.4,210 312.1,217.5 312.1,236 306.9,236 265.6,203.1 246.4,203.1 205.1,236 199.9,236 199.9,217.5 203.6,210" />
+  </defs>
+
+  <g clip-path="url(#icon)">
+    
+    <rect width="512" height="512" fill="#0A1626" />
+
+    
+    <g transform="translate(256,256) scale(1.40) translate(-256,-256.35)">
+
+      
+      <g transform="translate(256,104)" fill="none" stroke="#3B749E" stroke-linecap="round">
+
+        
+        
+        <use href="#wave-soft" transform="scale(0.16)" stroke-width="3.63" />
+        <use href="#wave-soft" transform="scale(0.22)" stroke-width="2.64" />
+        <use href="#wave-soft" transform="scale(0.30)" stroke-width="1.93" />
+        <use href="#wave-mid" transform="scale(0.40)" stroke-width="1.45" />
+
+        
+        <use href="#wave-mid" transform="scale(0.52)" stroke-width="1.44" />
+        <use href="#wave-mid" transform="scale(0.66)" stroke-width="1.14" />
+        <use href="#wave-deep" transform="scale(0.82)" stroke-width="0.91" />
+        <use href="#wave-deep" transform="scale(1.00)" stroke-width="0.75" />
+        <use href="#wave-deep" transform="scale(1.20)" stroke-width="0.63" />
+        <use href="#wave-deep" transform="scale(1.43)" stroke-width="0.52" />
+
+        
+        <use href="#wave-mid" transform="scale(1.69)" stroke-width="0.54" />
+        <use href="#wave-mid" transform="scale(1.98)" stroke-width="0.46" />
+        <use href="#wave-mid" transform="scale(2.30)" stroke-width="0.40" />
+        <use href="#wave-deep" transform="scale(2.66)" stroke-width="0.35" />
+        <use href="#wave-deep" transform="scale(3.05)" stroke-width="0.30" />
+        <use href="#wave-deep" transform="scale(3.48)" stroke-width="0.26" />
+        <use href="#wave-mid" transform="scale(3.95)" stroke-width="0.23" />
+        <use href="#wave-mid" transform="scale(4.46)" stroke-width="0.21" />
+        <use href="#wave-mid" transform="scale(5.01)" stroke-width="0.18" />
+        <use href="#wave-mid" transform="scale(5.60)" stroke-width="0.16" />
+
+        
+        <g stroke-width="0.85">
+          <use href="#ray" />
+          <use href="#ray" transform="rotate(30)" />
+          <use href="#ray" transform="rotate(60)" />
+          <use href="#ray" transform="rotate(90)" />
+          <use href="#ray" transform="rotate(120)" />
+          <use href="#ray" transform="rotate(150)" />
+          <use href="#ray" transform="rotate(180)" />
+          <use href="#ray" transform="rotate(210)" />
+          <use href="#ray" transform="rotate(240)" />
+          <use href="#ray" transform="rotate(270)" />
+          <use href="#ray" transform="rotate(300)" />
+          <use href="#ray" transform="rotate(330)" />
+        </g>
+
+        
+        <g stroke-width="0.55">
+          <use href="#ray" transform="rotate(15)" />
+          <use href="#ray" transform="rotate(45)" />
+          <use href="#ray" transform="rotate(75)" />
+          <use href="#ray" transform="rotate(105)" />
+          <use href="#ray" transform="rotate(135)" />
+          <use href="#ray" transform="rotate(165)" />
+          <use href="#ray" transform="rotate(195)" />
+          <use href="#ray" transform="rotate(225)" />
+          <use href="#ray" transform="rotate(255)" />
+          <use href="#ray" transform="rotate(285)" />
+          <use href="#ray" transform="rotate(315)" />
+          <use href="#ray" transform="rotate(345)" />
+        </g>
+      </g>
+
+      
+      <g fill="#0A1626" stroke="#0A1626" stroke-width="8" stroke-linejoin="miter" stroke-miterlimit="2">
+        <use href="#head-knockout" clip-path="url(#below-tip)" />
+        <use href="#t-front" />
+        <use href="#t-base" />
+        <use href="#n-front" />
+        <use href="#n-base" />
+      </g>
+
+      
+      <g>
+        <g fill="#0A1626" stroke="#00A9E0" stroke-width="1.8" stroke-linejoin="miter">
+          <polygon points="312,286 312,396 315.9,408.7 315.9,295.6" />
+          <polygon points="312,396 291.2,396 293.7,408.7 315.9,408.7" />
+          <polygon points="218,396 200,396 196.1,408.7 215.3,408.7" />
+          <polygon points="291.2,396 218,310.4 215.3,320.7 293.7,408.7" />
+        </g>
+        <polygon points="200,396 200,286 196.1,295.6 196.1,408.7" fill="#EEF3F7" />
+        <use href="#n-front" fill="#00A9E0" />
+      </g>
+
+      
+      <g>
+        <g fill="#3B749E">
+          <polygon points="247,204 247,254 246.4,262.7 246.4,211.3" />
+          <polygon points="265,204 265,254 265.6,262.7 265.6,211.3" />
+          <polygon points="200,254 200,272 196.1,281.2 196.1,262.7" />
+          <polygon points="312,254 312,272 315.9,281.2 315.9,262.7" />
+          <polygon points="200,272 312,272 315.9,281.2 196.1,281.2" />
+        </g>
+        <g stroke="#0A1626" stroke-width="1.4" stroke-linecap="butt">
+          <line x1="200" y1="272" x2="196.1" y2="281.2" />
+          <line x1="312" y1="272" x2="315.9" y2="281.2" />
+        </g>
+        <use href="#t-front" fill="#EEF3F7" />
+      </g>
+
+      
+      <g>
+        
+        <polygon points="203.6,228 208.4,228 205.1,236.0 199.9,236.0" fill="#0A1626" stroke="#3B749E" stroke-width="1.0" stroke-linejoin="miter" />
+        <polygon points="203.6,210 203.6,228 199.9,236.0 199.9,217.5" fill="#EEF3F7" />
+        <rect x="203.6" y="210" width="4.8" height="18" fill="#3B749E" />
+
+        
+        <g fill="#0A1626" stroke="#3B749E" stroke-width="1.0" stroke-linejoin="miter">
+          <polygon points="308.4,210 308.4,228 312.1,236.0 312.1,217.5" />
+          <polygon points="303.6,228 308.4,228 312.1,236.0 306.9,236.0" />
+        </g>
+        <rect x="303.6" y="210" width="4.8" height="18" fill="#3B749E" />
+
+        
+        <polygon points="213.6,190 213.6,220 218.4,220 215.8,227.7 210.6,227.7 210.6,196.9" fill="#3B749E" />
+        <line x1="213.6" y1="220" x2="210.6" y2="227.7" stroke="#0A1626" stroke-width="0.9" />
+        <rect x="213.6" y="190" width="4.8" height="30" fill="#EEF3F7" />
+
+        
+        <polygon points="298.4,190 298.4,220 293.6,220 296.2,227.7 301.4,227.7 301.4,196.9" fill="#3B749E" />
+        <line x1="298.4" y1="220" x2="301.4" y2="227.7" stroke="#0A1626" stroke-width="0.9" />
+        <rect x="293.6" y="190" width="4.8" height="30" fill="#EEF3F7" />
+
+        
+        <polygon points="223.6,212 228.4,212 226.5,219.5 221.3,219.5" fill="#0A1626" stroke="#3B749E" stroke-width="1.0" stroke-linejoin="miter" />
+        <polygon points="223.6,170 223.6,212 221.3,219.5 221.3,176.3" fill="#EEF3F7" />
+        <rect x="223.6" y="170" width="4.8" height="42" fill="#3B749E" />
+
+        
+        <g fill="#0A1626" stroke="#3B749E" stroke-width="1.0" stroke-linejoin="miter">
+          <polygon points="288.4,170 288.4,212 290.7,219.5 290.7,176.3" />
+          <polygon points="283.6,212 288.4,212 290.7,219.5 285.5,219.5" />
+        </g>
+        <rect x="283.6" y="170" width="4.8" height="42" fill="#3B749E" />
+
+        
+        <polygon points="233.6,150 233.6,171 238.4,171 237.2,177.4 232.0,177.4 232.0,155.8" fill="#3B749E" />
+        <line x1="233.6" y1="171" x2="232.0" y2="177.4" stroke="#0A1626" stroke-width="0.9" />
+        <rect x="233.6" y="150" width="4.8" height="21" fill="#EEF3F7" />
+
+        <polygon points="233.6,180 233.6,204 238.4,204 237.2,211.3 232.0,211.3 232.0,186.6" fill="#0A1626" stroke="#00A9E0" stroke-width="1.0" stroke-linejoin="miter" />
+        <rect x="233.6" y="180" width="4.8" height="24" fill="#00A9E0" />
+
+        
+        <polygon points="278.4,150 278.4,171 273.6,171 274.8,177.4 280.0,177.4 280.0,155.8" fill="#3B749E" />
+        <line x1="278.4" y1="171" x2="280.0" y2="177.4" stroke="#0A1626" stroke-width="0.9" />
+        <rect x="273.6" y="150" width="4.8" height="21" fill="#EEF3F7" />
+
+        <polygon points="278.4,180 278.4,204 273.6,204 274.8,211.3 280.0,211.3 280.0,186.6" fill="#0A1626" stroke="#00A9E0" stroke-width="1.0" stroke-linejoin="miter" />
+        <rect x="273.6" y="180" width="4.8" height="24" fill="#00A9E0" />
+
+        
+        <polygon points="243.6,130 243.6,151 248.4,151 247.9,156.8 242.7,156.8 242.7,135.2" fill="#3B749E" />
+        <rect x="243.6" y="130" width="4.8" height="21" fill="#EEF3F7" />
+
+        <polygon points="243.6,196 248.4,196 247.9,203.1 242.7,203.1" fill="#0A1626" stroke="#3B749E" stroke-width="1.0" stroke-linejoin="miter" />
+        <polygon points="243.6,159 243.6,196 242.7,203.1 242.7,165.0" fill="#EEF3F7" />
+        <rect x="243.6" y="159" width="4.8" height="37" fill="#3B749E" />
+
+        
+        <polygon points="268.4,130 268.4,151 263.6,151 264.1,156.8 269.3,156.8 269.3,135.2" fill="#3B749E" />
+        <rect x="263.6" y="130" width="4.8" height="21" fill="#EEF3F7" />
+
+        <g fill="#0A1626" stroke="#3B749E" stroke-width="1.0" stroke-linejoin="miter">
+          <polygon points="268.4,159 268.4,196 269.3,203.1 269.3,165.0" />
+          <polygon points="263.6,196 268.4,196 269.3,203.1 264.1,203.1" />
+        </g>
+        <rect x="263.6" y="159" width="4.8" height="37" fill="#3B749E" />
+
+        
+        <polygon points="253.6,133 258.4,133 258.6,138.3 253.4,138.3" fill="#3B749E" />
+        <polygon points="256,104 258.4,108.2 258.4,133 253.6,133 253.6,108.2" fill="#EEF3F7" />
+
+        <polygon points="253.6,167 258.4,167 258.6,173.3 253.4,173.3" fill="#0A1626" stroke="#00A9E0" stroke-width="1.0" stroke-linejoin="miter" />
+        <rect x="253.6" y="141" width="4.8" height="26" fill="#00A9E0" />
+
+        <polygon points="253.6,194 258.4,194 258.6,201.0 253.4,201.0" fill="#0A1626" stroke="#3B749E" stroke-width="1.0" stroke-linejoin="miter" />
+        <rect x="253.6" y="175" width="4.8" height="19" fill="#3B749E" />
+      </g>
+    </g>
+  </g>
+</svg>
