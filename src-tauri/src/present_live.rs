@@ -556,6 +556,7 @@ pub async fn build(
     decision: &Decision,
 ) -> AppResult<crate::present::PresentBuild> {
     let chapter = canonical(chapter)?;
+    crate::mandates::validate_execution(&chapter, decision)?;
     let run = state.begin(&chapter, decision, "Reading present.qmd")?;
     run.lock()
         .map_err(|_| AppError::new("presentState", "the Present run is poisoned"))?
@@ -764,6 +765,7 @@ pub async fn render_full(
     decision: &Decision,
 ) -> AppResult<PresentFull> {
     let chapter = canonical(chapter)?;
+    crate::mandates::validate_execution(&chapter, decision)?;
     let run = state.begin(&chapter, decision, "Loading the generated deck")?;
     run.lock()
         .map_err(|_| AppError::new("presentState", "the Present run is poisoned"))?
@@ -989,6 +991,7 @@ pub async fn chat(
     if message.is_empty() {
         return Err(AppError::new("emptyMessage", "write a message first"));
     }
+    crate::mandates::validate_execution(&chapter, decision)?;
     let run = state.begin(&chapter, decision, "Reading the deck")?;
     {
         let mut guard = run
@@ -1653,6 +1656,12 @@ fn build_refinement_prompt(
     let present = std::fs::read_to_string(chapter.join("present.qmd")).unwrap_or_default();
     let mut prompt = String::new();
     prompt.push_str("# NumTacStudio presentation refinement\n\n");
+    if let Ok(block) = crate::mandates::prompt_block(chapter) {
+        if !block.trim().is_empty() {
+            prompt.push_str(&block);
+            prompt.push_str("\n\n");
+        }
+    }
     prompt.push_str("## The scientist's present.qmd\n\n~~~markdown\n");
     prompt.push_str(&truncate(present.trim_end(), MAX_REFINE_CHARS / 4));
     prompt.push_str("\n~~~\n\n## Current generated deck\n\n### present-master.qmd\n\n~~~markdown\n");
