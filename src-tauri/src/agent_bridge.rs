@@ -52,6 +52,39 @@ const MAX_ENTRY_CHARS: usize = 240;
 /// The presentation build and master check are bounded like an insertion.
 const PRESENT_TIMEOUT_SECONDS: u64 = 300;
 
+/// The writing contract shared by every prompt whose answer can reach the
+/// scientist's text editor. NumTacStudio is a human-machine interface: prose is
+/// typeset live in the Markdown editor, not read as a raw log dump.
+pub(crate) const EDITOR_WRITING_CONTRACT: &str = "\
+## NumTac text editor — writing contract
+
+NumTacStudio is a human-machine interface: everything written into a stage
+`.qmd` is rendered live in the scientist's Markdown editor for reading on
+screen, never shown as a raw log dump or a chat transcript.
+Write finished, typeset Markdown.
+
+- Use `##`/`###` headings with a blank line around them, one blank line
+  between paragraphs, and short paragraphs of 2–5 sentences. Do not hard-wrap
+  lines inside a paragraph.
+- Use bullet lists for parallel points, pipe tables for tabular values, and
+  fenced code blocks with a language tag for code or command output. Never
+  dump a whole file, raw JSON, logs or tool output into prose.
+- Put every symbol and equation in LaTeX math (`$...$` inline, `$$...$$` on
+  its own lines with blank lines around it). Define each symbol on first use
+  and keep notation consistent with the chapter.
+- Put file names, identifiers, commands and inline code in backticks; do not
+  bold or capitalise them for emphasis.
+- Write calm, precise scientific prose with sentence-case headings. No emoji,
+  no filler, no chatty preamble (\"Here is…\", \"Sure…\"), no walls of text.
+- Match the target document's heading levels, list style, notation and voice.
+  Preserve existing formatting and change only the requested passage.";
+
+/// Appends the shared editor writing contract with a clean paragraph break.
+fn push_editor_contract(prompt: &mut String) {
+    prompt.push_str("\n\n");
+    prompt.push_str(EDITOR_WRITING_CONTRACT);
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCall {
@@ -324,8 +357,7 @@ fn agent_run_from(
 }
 
 fn build_followup_prompt(message: &str) -> String {
-    format!(
-        "# NumTacStudio build follow-up\n\n\
+    let mut prompt = "# NumTacStudio build follow-up\n\n\
          You are continuing the build session for this chapter. The working directory is still the chapter.\n\n\
          ## Rules\n\n\
          - Read the `numtac-scratchpad` skill before you start. It defines where and how to record the code you write and run.\n\
@@ -334,10 +366,12 @@ fn build_followup_prompt(message: &str) -> String {
          - The scratchpad is an append-only log. The brief carries it in full when it fits; if the panel says it was capped, read the rest of `scratchpad.qmd` from the chapter in chunks.\n\
          - Never edit `decisions.qmd`, `instruct.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` or `present.qmd`: the scientist owns them and `decisions.qmd` is append-only.\n\
          - Do not modify anything outside the chapter directory.\n\
-         - Make the change the scientist asks for, then reply with a short summary of what you changed and why.\n\n\
-         ## The scientist's message\n\n{}",
-        message.trim()
-    )
+         - Make the change the scientist asks for, then reply with a short summary of what you changed and why."
+        .to_string();
+    push_editor_contract(&mut prompt);
+    prompt.push_str("\n\n## The scientist's message\n\n");
+    prompt.push_str(message.trim());
+    prompt
 }
 
 /// Asks the agent for a snippet to insert at the cursor.
@@ -1571,6 +1605,7 @@ fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
          - Do not modify anything outside the chapter directory.\n\
          - When you are finished, reply with a short summary of what you changed and why. Begin the final reply with `Outcome: <one paragraph>` stating what was actually achieved (results/numbers, files written, and anything still open or failed); the app records that Outcome on the decision and future briefs carry it as context. If you have anything to record before finishing, write it there.\n",
     );
+    push_editor_contract(&mut prompt);
 
     Ok(prompt)
 }
@@ -1614,6 +1649,7 @@ pub(crate) fn build_insert_prompt(
          - Never invent numerical results or citations; refer to the chapter's own data and plots.\n\
          - Do not modify any file: you are only drafting text.\n",
     );
+    push_editor_contract(&mut prompt);
 
     Ok(prompt)
 }
@@ -2360,7 +2396,8 @@ fn build_chat_prompt(chapter: &Path, message: &str, first: bool) -> AppResult<St
         prompt.push_str(&format!("- `{file}`\n"));
     }
     append_plot_inventory(&mut prompt, chapter);
-    prompt.push_str("\n## Scientist's message\n\n");
+    push_editor_contract(&mut prompt);
+    prompt.push_str("\n\n## Scientist's message\n\n");
     prompt.push_str(message);
     Ok(prompt)
 }
@@ -3259,6 +3296,42 @@ mod tests {
         assert!(prompt.contains("carries it in full when it fits"));
         assert!(prompt.contains("#### Progress"));
         assert!(prompt.contains("Never edit `decisions.qmd`, `instruct.qmd`"));
+    }
+
+    #[test]
+    fn editor_prompts_carry_the_human_machine_writing_contract() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path());
+        let insert = build_insert_prompt(
+            &chapter,
+            "results",
+            "Add a paragraph",
+            "## Results\n\n<!-- NUMTAC_INSERT -->\n",
+        )
+        .unwrap();
+        let build = build_prompt(&chapter, "Write the section").unwrap();
+        let followup = build_followup_prompt("run the azimuthal average");
+        let chat = build_chat_prompt(&chapter, "What does this mean?", true).unwrap();
+
+        for (name, prompt) in [
+            ("insert", insert.as_str()),
+            ("build", build.as_str()),
+            ("followup", followup.as_str()),
+            ("chat", chat.as_str()),
+        ] {
+            assert!(
+                prompt.contains("NumTacStudio is a human-machine interface"),
+                "{name} prompt does not name NumTacStudio as a human-machine interface"
+            );
+            assert!(
+                prompt.contains("Write finished, typeset Markdown"),
+                "{name} prompt does not require finished Markdown"
+            );
+            assert!(
+                prompt.contains("$$...$$"),
+                "{name} prompt does not mention display math"
+            );
+        }
     }
     #[test]
     fn extract_outcome_reads_the_llm_marker_or_falls_back_to_the_reply() {

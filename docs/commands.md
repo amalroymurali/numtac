@@ -437,7 +437,9 @@ The shared pane passes the chapter directory as `directory`, so the agent reads
 the chapter with ordinary relative paths. With `fresh: true` it always creates
 a new session; otherwise it reuses the session whose title matches exactly. The
 pane title is `Studio · <study> · <chapter>`; the earlier `ScratchPad · …` title
-is no longer used.
+is no longer used. On the first prompt of each session the proxy prepends the
+shared NumTac editor writing contract to the prompt text so the agent knows the
+stage files are typeset live in the scientist's Markdown editor.
 
 Errors: `opencodeWeb` (service discovery, proxy bind, session creation),
 `badProfile` (unknown profile).

@@ -138,6 +138,12 @@ additional right column.
   terminal inside the OpenCode web UI works: the proxy forwards its
   persistent-PTY API and tunnels the terminal WebSocket to the service.
   Instructions shows a **read-only file** badge while its pane is open.
+- **Writing contract** — the first prompt of each shared session is prefixed by
+  the proxy with the NumTac editor writing contract: stage files are rendered
+  live for a scientist, so replies and edits must be finished Markdown
+  (structured headings/paragraphs/lists/tables/code, LaTeX math, backticked
+  symbols), never raw dumps or chatty text. The contract is injected once per
+  session and is the same text used by the build and Agent-at-cursor prompts.
 - **Promotion** — **Add to <stage>** inserts the newest assistant reply at the
   editor cursor as an ordinary unsaved buffer edit; ⌘S writes the file. **Make
   decision** fills the Decisions composer with a one-line condensation and

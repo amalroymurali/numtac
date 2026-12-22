@@ -26,7 +26,7 @@
 //! The SPA therefore talks to the proxy as if it were its own server, and the
 //! proxy talks to the real service. No third-party cookie is involved.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::sync::Arc;
 
@@ -117,6 +117,8 @@ struct ProxyState {
     origin: String,
     client: reqwest::Client,
     profiles: Arc<tokio::sync::Mutex<HashMap<String, ChatProfile>>>,
+    /// Sessions that have already received the shared editor writing contract.
+    instructed: Arc<tokio::sync::Mutex<HashSet<String>>>,
 }
 
 /// Starts the proxy if needed and returns its handle.
@@ -327,6 +329,7 @@ async fn start(upstream: String, password: String) -> AppResult<ProxyHandle> {
         origin: origin.clone(),
         client,
         profiles: profiles.clone(),
+        instructed: Arc::new(tokio::sync::Mutex::new(HashSet::new())),
     });
     let app = Router::new().fallback(proxy).with_state(state);
 
@@ -816,6 +819,7 @@ async fn enforce(
                 if let Err(message) = constrain_session(state, session_id, profile).await {
                     return Some(error_response(StatusCode::BAD_GATEWAY, &message));
                 }
+                inject_editor_contract(state, session_id, body).await;
             }
             Some("permission") if parts.len() == 6 && parts[5] == "reply" => {
                 if let Some(next) = rewrite_permission_reply(body) {
@@ -1081,6 +1085,42 @@ fn rewrite_permission_reply(body: &[u8]) -> Option<Vec<u8>> {
     serde_json::to_vec(&value).ok()
 }
 
+/// Prefixes the user's prompt text with the NumTac editor writing contract.
+/// The OpenCode prompt body carries the visible user text in `text`; the
+/// contract is prepended once per session so the agent always knows that its
+/// output is typeset in NumTacStudio's live Markdown editor.
+fn rewrite_prompt_contract(body: &[u8], contract: &str) -> Option<Vec<u8>> {
+    let mut value = parse_object(body)?;
+    let text = value.get("text").and_then(Value::as_str)?;
+    let contract = contract.trim_end();
+    if contract.is_empty() || text.contains(contract) {
+        return None;
+    }
+    let next = format!("{contract}\n\n---\n\n{text}");
+    value
+        .as_object_mut()?
+        .insert("text".to_string(), json!(next));
+    serde_json::to_vec(&value).ok()
+}
+
+/// Injects the shared writing contract into the first prompt of each session
+/// seen by this proxy. Returns true when the body was rewritten.
+async fn inject_editor_contract(state: &ProxyState, session_id: &str, body: &mut Vec<u8>) -> bool {
+    let mut instructed = state.instructed.lock().await;
+    if instructed.contains(session_id) {
+        return false;
+    }
+    if let Some(next) =
+        rewrite_prompt_contract(body, crate::agent_bridge::EDITOR_WRITING_CONTRACT)
+    {
+        *body = next;
+        instructed.insert(session_id.to_string());
+        true
+    } else {
+        false
+    }
+}
+
 fn parse_object(body: &[u8]) -> Option<Value> {
     let value: Value = if body.is_empty() {
         json!({})
@@ -1257,6 +1297,7 @@ mod tests {
             origin: "http://127.0.0.1:1".to_string(),
             client: reqwest::Client::new(),
             profiles: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            instructed: Arc::new(tokio::sync::Mutex::new(HashSet::new())),
         }
     }
 
@@ -1635,6 +1676,46 @@ mod tests {
         let value: Value =
             serde_json::from_slice(&rewrite_permission_reply(&body).unwrap()).unwrap();
         assert_eq!(value["reply"], "reject");
+    }
+
+    #[test]
+    fn shared_prompt_body_gets_the_editor_writing_contract_once() {
+        let body = serde_json::to_vec(&json!({
+            "text": "Explain the mesh convention",
+            "metadata": { "source": "web" }
+        }))
+        .unwrap();
+        let next = rewrite_prompt_contract(&body, "CONTRACT").expect("body should be rewritten");
+        let value: Value = serde_json::from_slice(&next).unwrap();
+        let text = value["text"].as_str().unwrap();
+        assert!(text.starts_with("CONTRACT\n\n"));
+        assert!(text.ends_with("Explain the mesh convention"));
+        assert_eq!(value["metadata"]["source"], "web");
+        assert!(
+            rewrite_prompt_contract(&next, "CONTRACT").is_none(),
+            "the contract was injected twice"
+        );
+        assert!(rewrite_prompt_contract(b"{}", "CONTRACT").is_none());
+    }
+
+    #[tokio::test]
+    async fn editor_contract_is_injected_once_per_session() {
+        let state = test_proxy_state();
+        let mut first = serde_json::to_vec(&json!({ "text": "first message" })).unwrap();
+        assert!(inject_editor_contract(&state, "ses_1", &mut first).await);
+        let value: Value = serde_json::from_slice(&first).unwrap();
+        assert!(value["text"]
+            .as_str()
+            .unwrap()
+            .contains("NumTacStudio is a human-machine interface"));
+
+        let mut second = serde_json::to_vec(&json!({ "text": "second message" })).unwrap();
+        let unchanged = second.clone();
+        assert!(!inject_editor_contract(&state, "ses_1", &mut second).await);
+        assert_eq!(second, unchanged, "the contract was re-injected in the same session");
+
+        let mut other = serde_json::to_vec(&json!({ "text": "other session" })).unwrap();
+        assert!(inject_editor_contract(&state, "ses_2", &mut other).await);
     }
 
     #[test]

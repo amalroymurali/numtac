@@ -35,6 +35,14 @@ One brief, built by `agent_bridge::build_prompt`, containing:
    progress-entry layout, what to quote (the method, not the whole file), and
    the add-only rule. The ScratchPad editor reloads a clean buffer when the
    run ends; a dirty buffer is never clobbered.
+4. the shared **NumTac editor writing contract** (`EDITOR_WRITING_CONTRACT`):
+   NumTacStudio is a human-machine interface whose stage files are typeset live
+   in the Markdown editor, not a raw log dump. It requires finished Markdown
+   (headings with blank lines, short paragraphs, lists, tables, fenced code),
+   LaTeX math (`$...$`, `$$...$$`) for symbols and equations, backticks for
+   identifiers and file names, calm technical prose, and preserving the target
+   document's style. The same contract is appended to build, follow-up,
+   Agent-at-cursor insertion and chat prompts.
 
 The brief is written to a temporary file and attached with `opencode run --file`.
 The subprocess runs with the chapter as its working directory.
