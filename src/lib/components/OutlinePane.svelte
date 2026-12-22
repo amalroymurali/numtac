@@ -217,6 +217,35 @@
     padding: 0.25rem 0.2rem 0.5rem;
   }
 
+  .outline-scroll::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+
+  .outline-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .outline-scroll::-webkit-scrollbar-thumb {
+    background-color: color-mix(
+      in srgb,
+      var(--outline-muted, var(--muted)) 55%,
+      transparent
+    );
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+  }
+
+  .outline-scroll::-webkit-scrollbar-thumb:hover {
+    background-color: var(--outline-accent, var(--accent));
+    background-clip: padding-box;
+  }
+
+  .outline-scroll::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
   .outline-list {
     list-style: none;
     margin: 0;

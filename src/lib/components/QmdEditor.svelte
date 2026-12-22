@@ -359,6 +359,35 @@
     height: 100%;
   }
 
+  /* Keep a slim, theme-aware scrollbar visible on the editor's right edge.
+     Native overlay scrollbars are light-on-dark in the dark colour scheme and
+     vanish against the Paper background; in the source editor WebKit can also
+     drop a scrollbar inside a flex-centred host. */
+  .editor-host :global(.cm-scroller)::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+
+  .editor-host :global(.cm-scroller)::-webkit-scrollbar-track {
+    background: var(--cm-scrollbar-track, transparent);
+  }
+
+  .editor-host :global(.cm-scroller)::-webkit-scrollbar-thumb {
+    background-color: var(--cm-scrollbar-thumb, var(--cm-muted));
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+  }
+
+  .editor-host :global(.cm-scroller)::-webkit-scrollbar-thumb:hover {
+    background-color: var(--cm-scrollbar-thumb-hover, var(--cm-accent));
+    background-clip: padding-box;
+  }
+
+  .editor-host :global(.cm-scroller)::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
   .editor-host.live {
     background-color: var(--cm-bg);
     background-image: var(--cm-bg-image);
@@ -396,15 +425,17 @@
   }
 
   /* The source editor's text column, gutters included, is centred at the
-     configured width. The live editor constrains `.cm-content` instead. */
+     configured width. The live editor constrains `.cm-content` instead.
+     Block + auto margins (not flex centring): WebKit otherwise suppresses the
+     scrollbar inside the scroller. */
   .editor-host.source {
-    display: flex;
-    justify-content: center;
+    display: block;
   }
 
   .editor-host.source :global(.cm-editor) {
     width: var(--editor-width);
     max-width: 100%;
     height: 100%;
+    margin: 0 auto;
   }
 </style>

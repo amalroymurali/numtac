@@ -736,6 +736,21 @@ class UiStore {
         : 'none',
     )
     root.style.setProperty('--cm-border', source.border)
+    // The editor draws its own slim scrollbar: a native dark-scheme overlay
+    // thumb disappears on the light Paper surface, and WebKit can drop it in
+    // the source editor. Track/thumb follow the active editor surface.
+    root.style.setProperty(
+      '--cm-scrollbar-track',
+      paper ? 'rgba(126,99,52,0.06)' : 'transparent',
+    )
+    root.style.setProperty(
+      '--cm-scrollbar-thumb',
+      paper ? 'rgba(78,64,43,0.42)' : source.muted,
+    )
+    root.style.setProperty(
+      '--cm-scrollbar-thumb-hover',
+      paper ? 'rgba(78,64,43,0.68)' : source.accent,
+    )
     if (paper) {
       root.style.setProperty('--outline-bg', '#f0ead9')
       root.style.setProperty(
