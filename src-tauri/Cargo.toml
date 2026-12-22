@@ -20,9 +20,11 @@ tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 axum = "0.8"
+hyper = { version = "1", features = ["http1", "client"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 sha2 = "0.10"
 hmac = "0.12"
-tokio = { version = "1", features = ["net", "fs", "sync", "rt", "time"] }
+tokio = { version = "1", features = ["net", "fs", "sync", "rt", "time", "io-util"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 

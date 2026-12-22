@@ -427,9 +427,11 @@ patches.
   `write` only for `scratchpad.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd`
   and `present.qmd`. Everything else is denied: `instruct.qmd`,
   `decisions.qmd`, new chapter-root files, shell, terminal, subagent and
-  browser. The experimental file writer and persistent terminal endpoints stay
-  blocked for both profiles, and permission replies are always rewritten to
-  `reject`.
+  browser. The experimental file writer stays blocked for both profiles, and
+  permission replies are always rewritten to `reject`. The web UI's own
+  interactive terminal is user-controlled: its persistent-PTY HTTP endpoints
+  and WebSocket are proxied, while the agent's `terminal` tool permission stays
+  denied.
 
 The shared pane passes the chapter directory as `directory`, so the agent reads
 the chapter with ordinary relative paths. With `fresh: true` it always creates

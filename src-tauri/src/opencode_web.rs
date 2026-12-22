@@ -429,6 +429,13 @@ async fn proxy(State(state): State<Arc<ProxyState>>, req: Request<Body>) -> Resp
     let uri = req.uri().clone();
 
     let headers = req.headers().clone();
+    let is_websocket = headers
+        .get(header::UPGRADE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
+    if is_websocket {
+        return proxy_websocket(state, req).await;
+    }
     let mut body = match axum::body::to_bytes(req.into_body(), 16 * 1024 * 1024).await {
         Ok(bytes) => bytes.to_vec(),
         Err(_) => return error_response(StatusCode::BAD_REQUEST, "request body too large"),
@@ -578,6 +585,194 @@ async fn proxy(State(state): State<Arc<ProxyState>>, req: Request<Body>) -> Resp
     }
 }
 
+/// Tunnels the OpenCode web UI's terminal WebSocket to the shared service.
+///
+/// The browser opens `ws://<proxy>/api/experimental/persistent-pty/<id>/connect`
+/// with a single-use ticket from the proxy's `connect-token` call. The service
+/// rejects the proxy's browser Origin, so the proxy performs its own handshake
+/// without an Origin header (with the service password) and forwards raw
+/// WebSocket frames between the two upgraded connections.
+async fn proxy_websocket(state: Arc<ProxyState>, mut req: Request<Body>) -> Response<Body> {
+    let method = req.method().clone();
+    let uri = req.uri().clone();
+    let headers = req.headers().clone();
+    let path = uri.path();
+    let terminal_connect = method == Method::GET
+        && path.starts_with("/api/experimental/persistent-pty/")
+        && path.ends_with("/connect");
+    if !terminal_connect {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "WebSocket upgrades are only allowed for OpenCode terminals",
+        );
+    }
+    let Some(key) = headers
+        .get("sec-websocket-key")
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string)
+    else {
+        return error_response(StatusCode::BAD_REQUEST, "missing Sec-WebSocket-Key");
+    };
+    let parsed = match reqwest::Url::parse(&state.upstream) {
+        Ok(url) => url,
+        Err(err) => {
+            return error_response(
+                StatusCode::BAD_GATEWAY,
+                &format!("invalid OpenCode upstream URL: {err}"),
+            )
+        }
+    };
+    let host = parsed.host_str().unwrap_or("127.0.0.1").to_string();
+    let port = parsed.port_or_known_default().unwrap_or(80);
+    let mut upstream = match tokio::net::TcpStream::connect((host.as_str(), port)).await {
+        Ok(stream) => stream,
+        Err(err) => {
+            return error_response(
+                StatusCode::BAD_GATEWAY,
+                &format!("cannot reach the OpenCode terminal service: {err}"),
+            )
+        }
+    };
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let query = uri.query().map(|value| format!("?{value}")).unwrap_or_default();
+    let authorization = base64_encode(format!("opencode:{}", state.password).as_bytes());
+    let mut request = format!(
+        "GET {path}{query} HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nAuthorization: Basic {authorization}\r\n"
+    );
+    for name in ["sec-websocket-protocol", "sec-websocket-extensions"] {
+        if let Some(value) = headers.get(name).and_then(|value| value.to_str().ok()) {
+            request.push_str(&format!("{name}: {value}\r\n"));
+        }
+    }
+    request.push_str("\r\n");
+    if let Err(err) = upstream.write_all(request.as_bytes()).await {
+        return error_response(
+            StatusCode::BAD_GATEWAY,
+            &format!("cannot start the OpenCode terminal handshake: {err}"),
+        );
+    }
+
+    let mut buffer = Vec::with_capacity(1024);
+    let mut chunk = [0_u8; 1024];
+    let header_end = loop {
+        if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+            break position + 4;
+        }
+        if buffer.len() > 64 * 1024 {
+            return error_response(
+                StatusCode::BAD_GATEWAY,
+                "the OpenCode terminal handshake is too large",
+            );
+        }
+        match upstream.read(&mut chunk).await {
+            Ok(0) => {
+                return error_response(
+                    StatusCode::BAD_GATEWAY,
+                    "OpenCode closed the terminal handshake",
+                )
+            }
+            Ok(count) => buffer.extend_from_slice(&chunk[..count]),
+            Err(err) => {
+                return error_response(
+                    StatusCode::BAD_GATEWAY,
+                    &format!("cannot read the OpenCode terminal handshake: {err}"),
+                )
+            }
+        }
+    };
+    let head = String::from_utf8_lossy(&buffer[..header_end]).to_string();
+    let mut lines = head.split("\r\n");
+    let status_line = lines.next().unwrap_or("");
+    let status_code = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|value| value.parse::<u16>().ok());
+    if status_code != Some(101) {
+        return error_response(
+            StatusCode::BAD_GATEWAY,
+            &format!("OpenCode refused the terminal connection: {status_line}"),
+        );
+    }
+    let mut accept = None;
+    let mut protocol = None;
+    let mut extensions = None;
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        let value = value.trim().to_string();
+        match name.trim().to_ascii_lowercase().as_str() {
+            "sec-websocket-accept" => accept = Some(value),
+            "sec-websocket-protocol" => protocol = Some(value),
+            "sec-websocket-extensions" => extensions = Some(value),
+            _ => {}
+        }
+    }
+    let Some(accept) = accept else {
+        return error_response(
+            StatusCode::BAD_GATEWAY,
+            "OpenCode terminal handshake omitted Sec-WebSocket-Accept",
+        );
+    };
+
+    let on_upgrade = hyper::upgrade::on(&mut req);
+    let leftover = buffer[header_end..].to_vec();
+    tokio::spawn(async move {
+        let Ok(upgraded) = on_upgrade.await else {
+            return;
+        };
+        let mut client = hyper_util::rt::TokioIo::new(upgraded);
+        if !leftover.is_empty() && client.write_all(&leftover).await.is_err() {
+            return;
+        }
+        let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+    });
+
+    let mut response = Response::builder()
+        .status(StatusCode::SWITCHING_PROTOCOLS)
+        .header(header::CONNECTION, "Upgrade")
+        .header(header::UPGRADE, "websocket")
+        .header("sec-websocket-accept", accept);
+    if let Some(value) = protocol {
+        response = response.header("sec-websocket-protocol", value);
+    }
+    if let Some(value) = extensions {
+        response = response.header("sec-websocket-extensions", value);
+    }
+    response.body(Body::empty()).unwrap_or_else(|_| {
+        error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "cannot build the WebSocket upgrade response",
+        )
+    })
+}
+
+fn base64_encode(input: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
+    for chunk in input.chunks(3) {
+        let first = chunk[0] as u32;
+        let second = chunk.get(1).copied().unwrap_or(0) as u32;
+        let third = chunk.get(2).copied().unwrap_or(0) as u32;
+        let triple = (first << 16) | (second << 8) | third;
+        out.push(ALPHABET[((triple >> 18) & 63) as usize] as char);
+        out.push(ALPHABET[((triple >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[((triple >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[(triple & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
 /// Applies the session profile guard to the requests that can change a session
 /// or a file. Everything else is forwarded unchanged.
 async fn enforce(
@@ -592,12 +787,6 @@ async fn enforce(
         return Some(error_response(
             StatusCode::FORBIDDEN,
             "the OpenCode chat cannot use the experimental file writer",
-        ));
-    }
-    if path.contains("/terminal") || path.starts_with("/api/experimental/persistent-pty") {
-        return Some(error_response(
-            StatusCode::FORBIDDEN,
-            "the OpenCode chat cannot open a terminal",
         ));
     }
 
@@ -1061,6 +1250,297 @@ mod tests {
         assert_eq!(write["permissions"], stage_write_permissions());
     }
 
+    fn test_proxy_state() -> ProxyState {
+        ProxyState {
+            upstream: "http://127.0.0.1:9".to_string(),
+            password: "pw".to_string(),
+            origin: "http://127.0.0.1:1".to_string(),
+            client: reqwest::Client::new(),
+            profiles: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+        }
+    }
+
+    async fn enforced_status(state: &ProxyState, method: Method, path: &str) -> Option<StatusCode> {
+        let mut body = Vec::new();
+        enforce(state, &method, path, &mut body)
+            .await
+            .map(|response| response.status())
+    }
+
+    #[tokio::test]
+    async fn web_terminal_endpoints_are_allowed_but_agent_terminals_stay_blocked() {
+        let state = test_proxy_state();
+        for (method, path) in [
+            (Method::POST, "/api/experimental/session/ses_x/terminal"),
+            (Method::GET, "/api/experimental/session/ses_x/terminal"),
+            (
+                Method::GET,
+                "/api/experimental/session/ses_x/terminal/read",
+            ),
+            (
+                Method::POST,
+                "/api/experimental/persistent-pty/pty_x/connect-token",
+            ),
+            (Method::PUT, "/api/experimental/persistent-pty/pty_x"),
+            (Method::DELETE, "/api/experimental/persistent-pty/pty_x"),
+            (
+                Method::GET,
+                "/api/experimental/persistent-pty/pty_x/connect",
+            ),
+        ] {
+            assert_eq!(
+                enforced_status(&state, method.clone(), path).await,
+                None,
+                "{method} {path} should be allowed for the web terminal"
+            );
+        }
+        for (method, path) in [
+            (Method::POST, "/api/session/ses_x/shell"),
+            (Method::POST, "/api/session/ses_x/terminal"),
+            (Method::POST, "/api/experimental/fs/write"),
+        ] {
+            assert_eq!(
+                enforced_status(&state, method.clone(), path).await,
+                Some(StatusCode::FORBIDDEN),
+                "{method} {path} must stay blocked for the agent"
+            );
+        }
+    }
+
+    #[test]
+    fn basic_auth_base64_pads_correctly() {
+        assert_eq!(base64_encode(b"opencode:pw"), "b3BlbmNvZGU6cHc=");
+        assert_eq!(base64_encode(b"abc"), "YWJj");
+        assert_eq!(base64_encode(b"ab"), "YWI=");
+    }
+
+    #[tokio::test]
+    async fn terminal_websocket_upgrade_is_tunneled_to_upstream() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_addr = listener.local_addr().unwrap();
+        let upstream = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0_u8; 1];
+            while !head.windows(4).any(|window| window == b"\r\n\r\n") {
+                let count = socket.read(&mut byte).await.unwrap();
+                assert!(count > 0, "client handshake closed early");
+                head.push(byte[0]);
+            }
+            let request = String::from_utf8_lossy(&head).to_string();
+            assert!(
+                request.starts_with(
+                    "GET /api/experimental/persistent-pty/pty_1/connect?ticket=abc&cursor=0 HTTP/1.1\r\n"
+                ),
+                "unexpected handshake target: {request}"
+            );
+            let lower = request.to_ascii_lowercase();
+            assert!(lower.contains("authorization: basic "));
+            assert!(request.contains("Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="));
+            assert!(!lower.contains("\r\norigin:"), "Origin must be stripped");
+            socket
+                .write_all(
+                    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: test-accept\r\n\r\nHELLO",
+                )
+                .await
+                .unwrap();
+            let mut frame = [0_u8; 4];
+            socket.read_exact(&mut frame).await.unwrap();
+            assert_eq!(&frame, b"PING");
+            socket.write_all(&frame).await.unwrap();
+        });
+
+        let handle = start(format!("http://{upstream_addr}"), "pw".to_string())
+            .await
+            .unwrap();
+        let proxy = handle
+            .url
+            .trim_start_matches("http://")
+            .trim_end_matches('/')
+            .to_string();
+
+        let mut stream = tokio::net::TcpStream::connect(&proxy).await.unwrap();
+        let request = format!(
+            "GET /api/experimental/persistent-pty/pty_1/connect?ticket=abc&cursor=0 HTTP/1.1\r\nHost: {proxy}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: http://127.0.0.1:1\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+
+        let mut received = Vec::new();
+        let mut temp = [0_u8; 256];
+        let header_end = loop {
+            if let Some(position) = received
+                .windows(4)
+                .position(|window| window == b"\r\n\r\n")
+            {
+                break position + 4;
+            }
+            let count = stream.read(&mut temp).await.unwrap();
+            assert!(count > 0, "proxy closed the WebSocket handshake");
+            received.extend_from_slice(&temp[..count]);
+        };
+        let head = String::from_utf8_lossy(&received[..header_end]).to_string();
+        assert!(head.starts_with("HTTP/1.1 101"), "not upgraded: {head}");
+        assert!(
+            head.to_ascii_lowercase()
+                .contains("sec-websocket-accept: test-accept"),
+            "accept header missing: {head}"
+        );
+        let mut leftover = received[header_end..].to_vec();
+        while leftover.len() < 5 {
+            let count = stream.read(&mut temp).await.unwrap();
+            assert!(count > 0, "upstream payload never arrived");
+            leftover.extend_from_slice(&temp[..count]);
+        }
+        assert_eq!(&leftover[..5], b"HELLO");
+
+        stream.write_all(b"PING").await.unwrap();
+        let mut echo = [0_u8; 4];
+        stream.read_exact(&mut echo).await.unwrap();
+        assert_eq!(&echo, b"PING");
+        drop(stream);
+        upstream.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn non_terminal_websocket_upgrades_are_rejected() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let state = Arc::new(test_proxy_state());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = Router::new()
+            .fallback(proxy)
+            .with_state(state);
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream
+            .write_all(
+                b"GET /api/event HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        let mut temp = [0_u8; 256];
+        loop {
+            let count = stream.read(&mut temp).await.unwrap();
+            if count == 0 {
+                break;
+            }
+            response.extend_from_slice(&temp[..count]);
+            if response.windows(4).any(|window| window == b"\r\n\r\n") {
+                break;
+            }
+        }
+        assert!(
+            String::from_utf8_lossy(&response).starts_with("HTTP/1.1 403"),
+            "unexpected response: {}",
+            String::from_utf8_lossy(&response)
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "needs the local OpenCode service"]
+    async fn real_web_terminal_connects_through_the_proxy() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let (upstream, password) = discover().await.unwrap();
+        let handle = start(upstream, password).await.unwrap();
+        let client = reqwest::Client::new();
+        let sessions: Value = get_json(
+            &client,
+            &format!("{}/api/session?limit=1", handle.upstream),
+            &handle.password,
+        )
+        .await
+        .unwrap();
+        let session = sessions
+            .pointer("/data/0/id")
+            .or_else(|| sessions.pointer("/0/id"))
+            .and_then(Value::as_str)
+            .expect("the local OpenCode service has no session")
+            .to_string();
+        let base = handle.url.trim_end_matches('/');
+
+        let created = client
+            .post(format!(
+                "{base}/api/experimental/session/{session}/terminal"
+            ))
+            .json(&json!({
+                "args": [],
+                "cwd": std::env::temp_dir(),
+                "title": "NumTac terminal QA",
+                "env": {}
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert!(created.status().is_success(), "create: {}", created.status());
+        let created: Value = created.json().await.unwrap();
+        let pty = created
+            .pointer("/data/id")
+            .and_then(Value::as_str)
+            .expect("no pty id")
+            .to_string();
+
+        let ticket: Value = client
+            .post(format!(
+                "{base}/api/experimental/persistent-pty/{pty}/connect-token"
+            ))
+            .header("x-opencode-ticket", "1")
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let ticket = ticket
+            .pointer("/data/ticket")
+            .and_then(Value::as_str)
+            .expect("no terminal ticket")
+            .to_string();
+
+        let addr = handle
+            .url
+            .trim_start_matches("http://")
+            .trim_end_matches('/')
+            .to_string();
+        let mut stream = tokio::net::TcpStream::connect(&addr).await.unwrap();
+        let request = format!(
+            "GET /api/experimental/persistent-pty/{pty}/connect?ticket={ticket}&cursor=0&attachment_id=qa&takeover=true&input_protocol=1 HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: http://127.0.0.1:1\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        let mut temp = [0_u8; 512];
+        loop {
+            let count = stream.read(&mut temp).await.unwrap();
+            assert!(count > 0, "proxy closed the terminal handshake");
+            response.extend_from_slice(&temp[..count]);
+            if response.windows(4).any(|window| window == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let head = String::from_utf8_lossy(&response);
+        assert!(head.starts_with("HTTP/1.1 101"), "terminal upgrade failed: {head}");
+        drop(stream);
+
+        let removed = client
+            .delete(format!(
+                "{base}/api/experimental/persistent-pty/{pty}"
+            ))
+            .send()
+            .await
+            .unwrap();
+        assert!(
+            removed.status().is_success(),
+            "cannot remove the test terminal: {}",
+            removed.status()
+        );
+    }
+
     #[test]
     fn profiles_parse_and_default_to_read_only() {
         assert_eq!(ChatProfile::parse("").unwrap(), ChatProfile::ReadOnly);
@@ -1110,6 +1590,9 @@ mod tests {
         }));
         assert!(rules.iter().any(|rule| {
             rule["action"] == "shell" && rule["effect"] == "deny"
+        }));
+        assert!(rules.iter().any(|rule| {
+            rule["action"] == "terminal" && rule["effect"] == "deny"
         }));
     }
 

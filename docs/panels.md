@@ -134,8 +134,10 @@ additional right column.
   `results.qmd`, `draft.qmd`, `publish.qmd` and `present.qmd`. It cannot write
   `instruct.qmd` or `decisions.qmd`, cannot create a new chapter-root file, and
   cannot run shell, terminal, subagent or browser tools. The proxy also forces
-  every agent switch and session patch back to that profile. Instructions shows
-  a **read-only file** badge while its pane is open.
+  every agent switch and session patch back to that profile. The user's own
+  terminal inside the OpenCode web UI works: the proxy forwards its
+  persistent-PTY API and tunnels the terminal WebSocket to the service.
+  Instructions shows a **read-only file** badge while its pane is open.
 - **Promotion** — **Add to <stage>** inserts the newest assistant reply at the
   editor cursor as an ordinary unsaved buffer edit; ⌘S writes the file. **Make
   decision** fills the Decisions composer with a one-line condensation and
