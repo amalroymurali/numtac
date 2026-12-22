@@ -25,6 +25,7 @@ import {
 import { applyPlotFit, parseFigureSize, preparePlotFit, resetPlotFit } from '../plotFit'
 import { plotDimensions } from '../api'
 import { applyPlotDestination } from '../plotArtifact'
+import { renderInline } from '../markdown/render'
 
 const hidden = Decoration.replace({})
 
@@ -484,7 +485,7 @@ class TableWidget extends WidgetType {
     const headRow = document.createElement('tr')
     header.forEach((cell, index) => {
       const th = document.createElement('th')
-      th.textContent = cell
+      th.innerHTML = renderInline(cell)
       th.style.textAlign = alignments[index] ?? 'left'
       headRow.append(th)
     })
@@ -497,7 +498,7 @@ class TableWidget extends WidgetType {
       const row = document.createElement('tr')
       for (let index = 0; index < Math.max(header.length, cells.length); index += 1) {
         const td = document.createElement('td')
-        td.textContent = cells[index] ?? ''
+        td.innerHTML = renderInline(cells[index] ?? '')
         td.style.textAlign = alignments[index] ?? 'left'
         row.append(td)
       }
@@ -1035,6 +1036,18 @@ export const livePreviewTheme = EditorView.theme({
   '.cm-lp-table-grid th': {
     background: 'var(--cm-active-line)',
     fontWeight: '650',
+  },
+  '.cm-lp-table-grid code': {
+    fontFamily: 'var(--cm-font)',
+    fontSize: '0.9em',
+    color: 'var(--cm-text)',
+    background: 'var(--cm-inline-code-bg, var(--cm-code-bg))',
+    borderRadius: '4px',
+    padding: '0.06em 0.3em',
+    boxShadow: 'var(--cm-code-gloss, none)',
+  },
+  '.cm-lp-table-grid br': {
+    display: 'block',
   },
   '.cm-lp-math': {
     fontSize: '1.02em',

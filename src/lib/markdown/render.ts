@@ -133,6 +133,14 @@ function slugify(text: string): string {
     .slice(0, 64)
 }
 
+/** Renders inline Markdown (e.g. a table cell) to sanitised HTML. */
+export function renderInline(source: string): string {
+  const raw = md.renderInline(source)
+  return DOMPurify.sanitize(raw, {
+    USE_PROFILES: { html: true, mathMl: true },
+  })
+}
+
 /** Renders one stage document to sanitised HTML. */
 export function renderQmd(source: string, options: RenderOptions = {}): string {
   const prepared = encodeFigureAttributes(stripChunkOptions(stripFrontmatter(source)))
