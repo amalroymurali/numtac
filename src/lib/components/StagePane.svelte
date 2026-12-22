@@ -1,10 +1,12 @@
 <script lang="ts">
   import type { Violation } from '../api'
+  import { agentPin } from '../agentPin.svelte'
   import { startColumnDrag } from '../drag'
-  import { isProseStage } from '../stages'
+  import { agentPinKey, isPinnedStage, isProseStage } from '../stages'
   import { study } from '../study.svelte'
   import { ui } from '../ui.svelte'
   import { webEditAudit } from '../webEditAudit.svelte'
+  import AgentPinBrace from './AgentPinBrace.svelte'
   import DashboardStage from './DashboardStage.svelte'
   import DecisionsStage from './DecisionsStage.svelte'
   import OpenCodePane from './OpenCodePane.svelte'
@@ -18,6 +20,14 @@
     chapter && chapter.status.state === 'invalid' ? chapter.status.violations : [],
   )
   let showChat = $derived(Boolean(chapter) && isProseStage(study.stage))
+  let currentPinKey = $derived(
+    chapter && isPinnedStage(study.stage)
+      ? agentPinKey(chapter.path, study.stage)
+      : null,
+  )
+  let pinned = $derived(
+    Boolean(currentPinKey && agentPin.view?.key === currentPinKey),
+  )
 
   // The audit watcher is shell-level on purpose: it must keep watching while
   // Decisions or Dashboard is showing, because that is when agents write.
@@ -137,6 +147,9 @@
           onclick={() => ui.setOpencodeOpen(true)}
         >«</button>
         <span class="rail-label">OpenCode</span>
+        {#if pinned}
+          <span class="rail-pin" title="OpenCode is pinned in this editor" aria-label="OpenCode is pinned in this editor">✦</span>
+        {/if}
       </aside>
     {/if}
     <!-- Kept mounted while collapsed so the web UI keeps its scroll position;
@@ -152,6 +165,7 @@
         stage={study.stage}
         oncollapse={() => ui.setOpencodeOpen(false)}
       />
+      <AgentPinBrace pinKey={currentPinKey} />
     </aside>
   {/if}
 </div>
@@ -174,6 +188,7 @@
   }
 
   .chat-pane {
+    position: relative;
     flex: none;
     min-height: 0;
     min-width: 0;
@@ -224,6 +239,15 @@
     letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--muted);
+  }
+
+  .rail-pin {
+    flex: none;
+    padding-bottom: 0.5rem;
+    color: var(--accent);
+    font-size: 0.78rem;
+    line-height: 1;
+    text-shadow: 0 0 5px color-mix(in srgb, var(--accent) 55%, transparent);
   }
 
   .gutter {

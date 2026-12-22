@@ -107,6 +107,9 @@
   }
 
   let studyName = $derived(study.index?.name ?? 'No study open')
+  let chapterName = $derived(
+    study.selected ? (study.selected.title ?? study.selected.id) : null,
+  )
   let settingsOpen = $state(false)
   let shortcutsOpen = $state(false)
   let newChapterOpen = $state(false)
@@ -213,6 +216,10 @@
       <span class="product">NumTacStudio</span>
       <span class="sep">/</span>
       <span class="study" title={study.index?.root ?? ''}>{studyName}</span>
+      {#if chapterName}
+        <span class="sep">/</span>
+        <span class="chapter" title={study.selected?.path ?? ''}>{chapterName}</span>
+      {/if}
     </div>
 
     <div class="actions">
@@ -346,7 +353,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    padding: 0.55rem 0.85rem 0.55rem 5.2rem; /* room for macOS traffic lights */
+    padding: 0.55rem 0.85rem;
     border-bottom: 1px solid var(--border);
     background: var(--panel);
     -webkit-user-select: none;
@@ -357,7 +364,9 @@
     display: flex;
     align-items: center;
     gap: 0.5rem;
+    flex: 1 1 auto;
     min-width: 0;
+    overflow: hidden;
     font-size: 0.85rem;
   }
 
@@ -379,7 +388,19 @@
   }
 
   .study {
+    flex: 0 1 auto;
+    min-width: 0;
     color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .chapter {
+    flex: 0 2 auto;
+    min-width: 0;
+    color: var(--text);
+    font-weight: 500;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

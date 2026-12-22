@@ -144,6 +144,15 @@ additional right column.
   (structured headings/paragraphs/lists/tables/code, LaTeX math, backticked
   symbols), never raw dumps or chatty text. The contract is injected once per
   session and is the same text used by the build and Agent-at-cursor prompts.
+- **Agent pin** — each pinned prose stage (ScratchPad, Results, Present, Draft,
+  Publish) keeps an OpenCode pin as a document offset. The docbar **✦ Pin**
+  button or an Option-click on a line places it; the editor scrollbar shows a
+  `✦` at the pin's document position, and clicking it scrolls the pin line to
+  the centre without moving the selection. A thin curly brace overlays the
+  OpenCode pane's left edge, its point following the pinned line as the editor
+  scrolls and clamping to the top or bottom with `▲`/`▼` when off-screen. The
+  collapsed rail keeps a small `✦`; the OpenCode pane layout is unchanged.
+  The **live** editor and the split **source** editor both carry the pin.
 - **Promotion** — **Add to <stage>** inserts the newest assistant reply at the
   editor cursor as an ordinary unsaved buffer edit; ⌘S writes the file. **Make
   decision** fills the Decisions composer with a one-line condensation and

@@ -45,6 +45,24 @@ export function isTextStage(value: Stage): value is TextStage {
   return (TEXT_STAGES as readonly string[]).includes(value)
 }
 
+/** The prose stages that carry a shared OpenCode pin. */
+export const PINNED_STAGES = [
+  'scratchpad',
+  'results',
+  'draft',
+  'publish',
+  'present',
+] as const
+
+export function isPinnedStage(stage: Stage): boolean {
+  return (PINNED_STAGES as readonly Stage[]).includes(stage)
+}
+
+/** Stable per-chapter, per-stage key for an OpenCode pin. */
+export function agentPinKey(chapterPath: string, stage: Stage): string {
+  return `${chapterPath}::${stage}`
+}
+
 /** The prose stages the shared pane may write, and therefore must audit. */
 export const AUDITED_STAGES = [
   'scratchpad',

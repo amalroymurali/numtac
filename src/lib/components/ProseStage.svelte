@@ -12,6 +12,7 @@
     type PlotEntry,
   } from '../api'
   import { activeEditor } from '../activeEditor.svelte'
+  import { agentPin } from '../agentPin.svelte'
   import { decisionTemplate, draftAt, findDrafts, whatLine, whatOffset } from '../decisionDraft'
   import { docs } from '../docs.svelte'
   import { startColumnDrag } from '../drag'
@@ -38,7 +39,7 @@
     setTableHandler,
     type MathTarget,
   } from '../editor/livePreview'
-  import type { Stage } from '../stages'
+  import { agentPinKey, isPinnedStage, type Stage } from '../stages'
   import { scratchDraft } from '../scratchDraft.svelte'
   import { study } from '../study.svelte'
   import { ui } from '../ui.svelte'
@@ -95,6 +96,7 @@
   let input = $state<HTMLTextAreaElement>()
 
   let activeOffset = $state(0)
+  let pinKey = $derived(isPinnedStage(stage) ? agentPinKey(chapter.path, stage) : null)
 
   let mathTarget = $state<MathTarget | null>(null)
   let mathAnchor = $state({ left: 16, top: 16 })
@@ -642,6 +644,11 @@
     ui.setOutlineOpen(!ui.outlineOpen)
   }
 
+  function pinAtCursor(): void {
+    if (!pinKey || !handle) return
+    agentPin.set(pinKey, handle.cursorOffset(), handle.text().length)
+  }
+
   function startOutlineDrag(event: PointerEvent): void {
     const startX = event.clientX
     const startWidth = ui.outlineWidth
@@ -733,6 +740,8 @@
         docKey={entry?.key ?? ''}
         revision={entry?.revision ?? 0}
         mode="live"
+        pinKey={pinKey}
+        pinFile={`${stage}.qmd`}
         onAgentKey={openAgent}
         onMathKey={insertMath}
         onTableKey={formatAllTables}
@@ -789,6 +798,16 @@
       >
         <span class="spark" aria-hidden="true">✦</span> Agent at cursor <kbd>⌘⏎</kbd>
       </button>
+    {/if}
+    {#if pinKey}
+      <button
+        type="button"
+        class="pin-trigger"
+        disabled={!entry?.file || !handle}
+        title="Move the OpenCode pin to the cursor line (⌥-click a line to place it)"
+        aria-label="Move the OpenCode pin to the cursor line"
+        onclick={pinAtCursor}
+      >✦ Pin</button>
     {/if}
     <button
       type="button"
@@ -1487,6 +1506,27 @@
     color: var(--accent);
     font-size: 0.9em;
     margin-right: 0.1rem;
+  }
+
+  .pin-trigger {
+    font: inherit;
+    font-size: 0.7rem;
+    line-height: 1;
+    color: var(--accent);
+    background: none;
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border-strong));
+    border-radius: 5px;
+    padding: 0.17rem 0.45rem;
+    cursor: pointer;
+  }
+
+  .pin-trigger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+
+  .pin-trigger:disabled {
+    opacity: 0.45;
+    cursor: default;
   }
 
   .outline-toggle {

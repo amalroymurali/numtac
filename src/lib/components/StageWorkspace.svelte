@@ -2,11 +2,12 @@
   import { untrack } from 'svelte'
   import type { ChapterEntry } from '../api'
   import { activeEditor } from '../activeEditor.svelte'
+  import { agentPin } from '../agentPin.svelte'
   import { startColumnDrag } from '../drag'
   import { docs } from '../docs.svelte'
   import { formatTables } from '../editor/tableFormat'
   import type { EditorHandle } from '../editor/handle'
-  import type { Stage } from '../stages'
+  import { agentPinKey, isPinnedStage, type Stage } from '../stages'
   import { ui } from '../ui.svelte'
   import OutlinePane from './OutlinePane.svelte'
   import PreviewPane from './PreviewPane.svelte'
@@ -19,6 +20,12 @@
   let handle = $state<EditorHandle | null>(null)
   let activeOffset = $state(0)
   let notice = $state<string | null>(null)
+  let pinKey = $derived(isPinnedStage(stage) ? agentPinKey(chapter.path, stage) : null)
+
+  function pinAtCursor(): void {
+    if (!pinKey || !handle) return
+    agentPin.set(pinKey, handle.cursorOffset(), handle.text().length)
+  }
 
   $effect(() => {
     const current = handle
@@ -145,6 +152,16 @@
     {#if entry?.status === 'ready'}
       <span class="meta">{formatBytes(byteLength(entry.buffer))}</span>
     {/if}
+    {#if pinKey}
+      <button
+        type="button"
+        class="pin-trigger"
+        disabled={!entry?.file || !handle}
+        title="Move the OpenCode pin to the cursor line (⌥-click a line to place it)"
+        aria-label="Move the OpenCode pin to the cursor line"
+        onclick={pinAtCursor}
+      >✦ Pin</button>
+    {/if}
     <button
       type="button"
       class="outline-toggle"
@@ -228,6 +245,8 @@
               text={entry.buffer}
               docKey={entry.key}
               revision={entry.revision}
+              pinKey={pinKey}
+              pinFile={`${stage}.qmd`}
               onChange={onEdit}
               onSelection={setActiveOffset}
               onTableKey={formatAllTables}
@@ -300,6 +319,27 @@
 
   .muted {
     color: var(--muted);
+  }
+
+  .pin-trigger {
+    font: inherit;
+    font-size: 0.7rem;
+    line-height: 1;
+    color: var(--accent);
+    background: none;
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border-strong));
+    border-radius: 5px;
+    padding: 0.17rem 0.45rem;
+    cursor: pointer;
+  }
+
+  .pin-trigger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+
+  .pin-trigger:disabled {
+    opacity: 0.45;
+    cursor: default;
   }
 
   .outline-toggle {

@@ -5,6 +5,7 @@
   import { redo, undo } from '@codemirror/commands'
   import { basicSetup } from 'codemirror'
   import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
+  import { agentPin } from '../agentPin.svelte'
   import { editorBridge } from '../editor/bridge'
   import { editorCache } from '../editor/cache'
   import {
@@ -33,6 +34,8 @@
     onAgentKey,
     onMathKey,
     onTableKey,
+    pinKey = null,
+    pinFile = '',
     handle = $bindable(null),
   }: {
     text: string
@@ -50,6 +53,10 @@
     onMathKey?: () => void
     /** ⌥⇧F inside the editor. */
     onTableKey?: () => void
+    /** Chapter+stage key of the shared OpenCode pin; null for unpinned docs. */
+    pinKey?: string | null
+    /** File name shown in the pin tooltip, e.g. `results.qmd`. */
+    pinFile?: string
     handle?: EditorHandle | null
   } = $props()
 
@@ -57,8 +64,13 @@
   let view: EditorView | null = null
   let appliedKey = ''
   let appliedRevision = -1
+  let pinFrame = 0
   const readOnly = new Compartment()
   const wrap = new Compartment()
+
+  let activePin = $derived(
+    pinKey && agentPin.view?.key === pinKey ? agentPin.view : null,
+  )
 
   $effect(() => {
     editorBridge.setHandler(onChange)
@@ -178,10 +190,32 @@
           }
           return false
         },
+        mousedown(event, targetView) {
+          const key = pinKey
+          if (!key || !event.altKey || event.button !== 0) return false
+          const pos = targetView.posAtCoords({ x: event.clientX, y: event.clientY })
+          if (pos === null) return false
+          agentPin.set(key, pos, targetView.state.doc.length)
+          event.preventDefault()
+          return true
+        },
       }),
       wrap.of(ui.wordWrap ? EditorView.lineWrapping : []),
       EditorView.updateListener.of((update) => {
-        if (update.docChanged) editorBridge.notify(update.state.doc.toString())
+        if (update.docChanged) {
+          const key = pinKey
+          if (key) {
+            agentPin.map(
+              key,
+              (position, assoc) => update.changes.mapPos(position, assoc ?? 1),
+              update.state.doc.length,
+            )
+          }
+          editorBridge.notify(update.state.doc.toString())
+          schedulePinMeasure()
+        } else if (update.viewportChanged || update.geometryChanged) {
+          schedulePinMeasure()
+        }
         if (update.docChanged || update.selectionSet) {
           onSelection?.(update.state.selection.main.head)
         }
@@ -197,6 +231,69 @@
 
   function onScroll() {
     if (view) editorCache.rememberScrollTop(appliedKey, view.scrollDOM.scrollTop)
+    schedulePinMeasure()
+  }
+
+  /** Measures the pinned line and publishes the brace/scrollbar geometry. */
+  function measurePin(): void {
+    const current = view
+    const key = pinKey
+    if (!current || !key) return
+
+    const docLength = current.state.doc.length
+    const offset = agentPin.ensure(key, docLength)
+    const line = current.state.doc.lineAt(offset)
+    const block = current.lineBlockAt(offset)
+    const lineTop = current.documentTop + block.top
+    const lineBottom = lineTop + block.height
+    const rect = current.scrollDOM.getBoundingClientRect()
+    const scrollState: 'visible' | 'above' | 'below' =
+      lineBottom <= rect.top ? 'above' : lineTop >= rect.bottom ? 'below' : 'visible'
+    const contentHeight = Math.max(1, current.contentHeight)
+    const fraction = Math.min(
+      1,
+      Math.max(0, (block.top + block.height / 2) / contentHeight),
+    )
+    const trackHeight = Math.max(1, rect.height)
+    const markerPad = 11
+    const scrollbarTop = Math.min(
+      trackHeight - markerPad,
+      Math.max(markerPad, fraction * trackHeight),
+    )
+
+    agentPin.setView({
+      key,
+      file: pinFile,
+      offset,
+      line: line.number,
+      state: scrollState,
+      top: lineTop,
+      bottom: lineBottom,
+      scrollbarTop,
+    })
+  }
+
+  function schedulePinMeasure(): void {
+    if (!view || !pinKey || pinFrame) return
+    pinFrame = requestAnimationFrame(() => {
+      pinFrame = 0
+      measurePin()
+    })
+  }
+
+  function jumpToPin(): void {
+    const current = view
+    const key = pinKey
+    if (!current || !key) return
+    const offset = agentPin.ensure(key, current.state.doc.length)
+    const block = current.lineBlockAt(offset)
+    const scroller = current.scrollDOM
+    const target = block.top + block.height / 2 - scroller.clientHeight / 2
+    scroller.scrollTop = Math.max(
+      0,
+      Math.min(target, Math.max(0, scroller.scrollHeight - scroller.clientHeight)),
+    )
+    schedulePinMeasure()
   }
 
   onMount(() => {
@@ -215,7 +312,12 @@
     })
     view.scrollDOM.scrollTop = editorCache.scrollTop(initial.docKey)
     view.scrollDOM.addEventListener('scroll', onScroll, { passive: true })
+    const observer = new ResizeObserver(() => schedulePinMeasure())
+    observer.observe(host)
+    window.addEventListener('resize', schedulePinMeasure)
     onSelection?.(view.state.selection.main.head)
+    if (pinKey) agentPin.ensure(pinKey, view.state.doc.length)
+    schedulePinMeasure()
 
     handle = {
       insert(offset: number, insertText: string): number {
@@ -291,7 +393,12 @@
 
     return () => {
       if (view) editorCache.rememberState(appliedKey, view.state)
+      if (pinFrame) cancelAnimationFrame(pinFrame)
+      pinFrame = 0
+      observer.disconnect()
+      window.removeEventListener('resize', schedulePinMeasure)
       view?.scrollDOM.removeEventListener('scroll', onScroll)
+      if (pinKey) agentPin.clearView(pinKey)
       view?.destroy()
       view = null
       handle = null
@@ -324,6 +431,20 @@
 
     view.scrollDOM.scrollTop = editorCache.scrollTop(key)
     onSelection?.(view.state.selection.main.head)
+    if (pinKey) agentPin.ensure(pinKey, view.state.doc.length)
+    schedulePinMeasure()
+  })
+
+  // A pin move or a stage/chapter swap must refresh the brace and scrollbar
+  // marker immediately, without waiting for the next scroll.
+  $effect(() => {
+    const key = pinKey
+    if (!view) return
+    if (key) {
+      void agentPin.anchors[key]
+      agentPin.ensure(key, view.state.doc.length)
+    }
+    schedulePinMeasure()
   })
 
   // Word wrap is the one editor preference CodeMirror cannot express in CSS.
@@ -335,17 +456,70 @@
   })
 </script>
 
-<div
-  class="editor-host"
-  class:live={mode === 'live'}
-  class:source={mode === 'source'}
-  data-cursor={ui.cursorStyle}
-  data-blink={ui.cursorBlink ? 'on' : 'off'}
-  data-gutters={ui.lineNumbers ? 'on' : 'off'}
-  bind:this={host}
-></div>
+<div class="qmd-editor">
+  <div
+    class="editor-host"
+    class:live={mode === 'live'}
+    class:source={mode === 'source'}
+    data-cursor={ui.cursorStyle}
+    data-blink={ui.cursorBlink ? 'on' : 'off'}
+    data-gutters={ui.lineNumbers ? 'on' : 'off'}
+    bind:this={host}
+  ></div>
+  {#if activePin}
+    <button
+      type="button"
+      class="editor-pin"
+      data-pin-state={activePin.state}
+      style="top: {activePin.scrollbarTop}px"
+      title="OpenCode pin · {activePin.file || 'editor'} line {activePin.line}"
+      aria-label="Jump to the OpenCode pin at {activePin.file || 'editor'} line {activePin.line}"
+      onclick={jumpToPin}
+    >✦</button>
+  {/if}
+</div>
 
 <style>
+  .qmd-editor {
+    position: relative;
+    height: 100%;
+    min-height: 0;
+  }
+
+  .editor-pin {
+    position: absolute;
+    right: 0;
+    z-index: 5;
+    width: 12px;
+    height: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--accent);
+    font: inherit;
+    font-size: 0.6rem;
+    line-height: 1;
+    cursor: pointer;
+    transform: translateY(-50%);
+    text-shadow: 0 0 4px color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+
+  .editor-pin:hover,
+  .editor-pin:focus-visible {
+    outline: none;
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent);
+  }
+
+  .editor-pin[data-pin-state='above'],
+  .editor-pin[data-pin-state='below'] {
+    opacity: 0.72;
+  }
+
   .editor-host {
     height: 100%;
     min-height: 0;
