@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    CODE_HIGHLIGHT_OPTIONS,
     CURSOR_STYLES,
     EDITOR_BACKGROUNDS,
     EDITOR_FONTS,
@@ -19,13 +20,18 @@
     SPLIT_MIN,
     WIDTH_MAX,
     WIDTH_MIN,
+    resolveCodeHighlight,
     ui,
+    type CodeHighlightId,
     type CursorStyle,
     type EditorBackgroundId,
     type EditorPaletteId,
   } from '../ui.svelte'
 
   let { open = $bindable(false) }: { open: boolean } = $props()
+  let highlight = $derived(
+    resolveCodeHighlight(ui.codeHighlight, ui.codeHighlightTop, ui.codeHighlightBottom),
+  )
 
   function close(): void {
     open = false
@@ -240,6 +246,55 @@
                     : EDITOR_PALETTES.find((p) => p.id === ui.editorPalette)?.bg}`}
             ></span>
           </label>
+
+          <label class="row">
+            <span class="label">Code highlight</span>
+            <select
+              aria-label="Code highlight"
+              value={ui.codeHighlight}
+              onchange={(event) => ui.setCodeHighlight(text(event) as CodeHighlightId)}
+            >
+              {#each CODE_HIGHLIGHT_OPTIONS as option (option.id)}
+                <option value={option.id}>{option.label}</option>
+              {/each}
+            </select>
+            <span class="swatch" style="background: {highlight.block}"></span>
+          </label>
+
+          {#if ui.codeHighlight === 'custom'}
+            <div class="row">
+              <span class="label">Highlight top</span>
+              <div class="colour">
+                <input
+                  type="color"
+                  aria-label="Highlight top colour"
+                  value={ui.codeHighlightTop}
+                  oninput={(event) => ui.setCodeHighlightTop(text(event))}
+                />
+                <span class="hint">{ui.codeHighlightTop}</span>
+              </div>
+              <span class="value"></span>
+            </div>
+            <div class="row">
+              <span class="label">Highlight bottom</span>
+              <div class="colour">
+                <input
+                  type="color"
+                  aria-label="Highlight bottom colour"
+                  value={ui.codeHighlightBottom}
+                  oninput={(event) => ui.setCodeHighlightBottom(text(event))}
+                />
+                <span class="hint">{ui.codeHighlightBottom}</span>
+              </div>
+              <span class="value"></span>
+            </div>
+          {/if}
+          <p class="hint highlight-hint">
+            Applied to inline code and fenced code blocks on the Paper background.
+            <button type="button" class="link" onclick={() => ui.resetCodeHighlight()}>
+              Reset highlight
+            </button>
+          </p>
 
           <div class="row">
             <span class="label">Cursor</span>
@@ -607,6 +662,10 @@
     justify-self: end;
     border: 1px solid var(--border-strong);
     border-radius: 4px;
+  }
+
+  .highlight-hint {
+    margin: 0.1rem 0 0.35rem 7.8rem;
   }
 
   .link {

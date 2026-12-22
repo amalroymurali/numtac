@@ -24,6 +24,9 @@ const CURSOR_BLINK_KEY = 'numtac.cursorBlink'
 const SELECTION_COLOR_KEY = 'numtac.selectionColor'
 const EDITOR_PALETTE_KEY = 'numtac.editorPalette'
 const EDITOR_BACKGROUND_KEY = 'numtac.editorBackground'
+const CODE_HIGHLIGHT_KEY = 'numtac.codeHighlight'
+const CODE_HIGHLIGHT_TOP_KEY = 'numtac.codeHighlightTop'
+const CODE_HIGHLIGHT_BOTTOM_KEY = 'numtac.codeHighlightBottom'
 const LINE_NUMBERS_KEY = 'numtac.editorLineNumbers'
 const ACTIVE_LINE_KEY = 'numtac.editorActiveLine'
 const WORD_WRAP_KEY = 'numtac.editorWordWrap'
@@ -87,6 +90,131 @@ export const EDITOR_BACKGROUNDS: { id: EditorBackgroundId; label: string }[] = [
   { id: 'palette', label: 'Palette' },
   { id: 'paper', label: 'Paper (CERFACS)' },
 ]
+
+export type CodeHighlightId =
+  | 'parchment'
+  | 'sage'
+  | 'sky'
+  | 'rose'
+  | 'lavender'
+  | 'graphite'
+  | 'custom'
+
+export const CODE_HIGHLIGHT_DEFAULT: CodeHighlightId = 'parchment'
+export const CODE_HIGHLIGHT_DEFAULT_TOP = '#fff6c9'
+export const CODE_HIGHLIGHT_DEFAULT_BOTTOM = '#f5dd8f'
+
+interface CodeHighlightPreset {
+  top: string
+  bottom: string
+  border: string
+  shadow: string
+}
+
+const CODE_HIGHLIGHT_PRESETS: Record<
+  Exclude<CodeHighlightId, 'custom'>,
+  CodeHighlightPreset
+> = {
+  parchment: {
+    top: CODE_HIGHLIGHT_DEFAULT_TOP,
+    bottom: CODE_HIGHLIGHT_DEFAULT_BOTTOM,
+    border: 'rgba(132, 92, 24, 0.38)',
+    shadow: 'rgba(82, 62, 32, 0.14)',
+  },
+  sage: {
+    top: '#f1f8e2',
+    bottom: '#cfe3b6',
+    border: 'rgba(74, 108, 54, 0.38)',
+    shadow: 'rgba(50, 70, 35, 0.14)',
+  },
+  sky: {
+    top: '#eef7ff',
+    bottom: '#bfdcf2',
+    border: 'rgba(46, 98, 142, 0.38)',
+    shadow: 'rgba(35, 60, 85, 0.14)',
+  },
+  rose: {
+    top: '#fff0f3',
+    bottom: '#f3c3cd',
+    border: 'rgba(146, 66, 84, 0.38)',
+    shadow: 'rgba(90, 40, 50, 0.13)',
+  },
+  lavender: {
+    top: '#f5f1ff',
+    bottom: '#d8c9f2',
+    border: 'rgba(92, 72, 146, 0.38)',
+    shadow: 'rgba(60, 45, 90, 0.13)',
+  },
+  graphite: {
+    top: '#f3f5f7',
+    bottom: '#cbd2da',
+    border: 'rgba(70, 82, 96, 0.38)',
+    shadow: 'rgba(45, 55, 65, 0.14)',
+  },
+}
+
+export const CODE_HIGHLIGHT_OPTIONS: { id: CodeHighlightId; label: string }[] = [
+  { id: 'parchment', label: 'Parchment' },
+  { id: 'sage', label: 'Sage' },
+  { id: 'sky', label: 'Sky' },
+  { id: 'rose', label: 'Rose' },
+  { id: 'lavender', label: 'Lavender' },
+  { id: 'graphite', label: 'Graphite' },
+  { id: 'custom', label: 'Custom' },
+]
+
+export interface ResolvedCodeHighlight {
+  inline: string
+  block: string
+  gloss: string
+  border: string
+  blockShadow: string
+}
+
+function normaliseHex(value: string, fallback: string): string {
+  const trimmed = value.trim()
+  return /^#[0-9a-f]{6}$/i.test(trimmed) ? trimmed.toLowerCase() : fallback
+}
+
+function hexRgb(hex: string): [number, number, number] {
+  const clean = normaliseHex(hex, CODE_HIGHLIGHT_DEFAULT_TOP).slice(1)
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ]
+}
+
+function rgba(hex: string, alpha: number): string {
+  const [r, g, b] = hexRgb(hex)
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`
+}
+
+/** Builds the Paper highlight CSS strings for a preset or the two Custom colours. */
+export function resolveCodeHighlight(
+  id: CodeHighlightId,
+  top: string,
+  bottom: string,
+): ResolvedCodeHighlight {
+  const preset =
+    id === 'custom'
+      ? null
+      : (CODE_HIGHLIGHT_PRESETS[id as Exclude<CodeHighlightId, 'custom'>] ??
+        CODE_HIGHLIGHT_PRESETS.parchment)
+  const topHex = preset ? preset.top : normaliseHex(top, CODE_HIGHLIGHT_DEFAULT_TOP)
+  const bottomHex = preset
+    ? preset.bottom
+    : normaliseHex(bottom, CODE_HIGHLIGHT_DEFAULT_BOTTOM)
+  const border = preset ? preset.border : 'rgba(108, 88, 56, 0.38)'
+  const shadow = preset ? preset.shadow : 'rgba(70, 55, 35, 0.14)'
+  return {
+    inline: `linear-gradient(180deg, ${rgba(topHex, 0.97)} 0%, ${rgba(bottomHex, 0.82)} 100%)`,
+    block: `linear-gradient(180deg, ${rgba(topHex, 0.99)} 0%, ${rgba(bottomHex, 0.86)} 100%)`,
+    gloss: `inset 0 1px 0 rgba(255, 255, 255, 0.82), inset 0 0 0 1px ${border}, 0 1px 2px ${shadow}`,
+    border,
+    blockShadow: `inset 0 1px 0 rgba(255, 255, 255, 0.80), 0 2px 6px ${shadow}`,
+  }
+}
 
 export interface EditorPalette {
   id: EditorPaletteId
@@ -368,6 +496,9 @@ class UiStore {
   selectionColor = $state('')
   editorPalette = $state<EditorPaletteId>(PALETTE_DEFAULT)
   editorBackground = $state<EditorBackgroundId>(BACKGROUND_DEFAULT)
+  codeHighlight = $state<CodeHighlightId>(CODE_HIGHLIGHT_DEFAULT)
+  codeHighlightTop = $state(CODE_HIGHLIGHT_DEFAULT_TOP)
+  codeHighlightBottom = $state(CODE_HIGHLIGHT_DEFAULT_BOTTOM)
   lineNumbers = $state(true)
   activeLine = $state(true)
   wordWrap = $state(true)
@@ -426,6 +557,14 @@ class UiStore {
       BACKGROUND_DEFAULT,
       EDITOR_BACKGROUNDS.map((background) => background.id),
     )
+    this.codeHighlight = readChoice(
+      CODE_HIGHLIGHT_KEY,
+      CODE_HIGHLIGHT_DEFAULT,
+      CODE_HIGHLIGHT_OPTIONS.map((option) => option.id),
+    )
+    this.codeHighlightTop = readColor(CODE_HIGHLIGHT_TOP_KEY) || CODE_HIGHLIGHT_DEFAULT_TOP
+    this.codeHighlightBottom =
+      readColor(CODE_HIGHLIGHT_BOTTOM_KEY) || CODE_HIGHLIGHT_DEFAULT_BOTTOM
     this.lineNumbers = readFlag(LINE_NUMBERS_KEY, true)
     this.activeLine = readFlag(ACTIVE_LINE_KEY, true)
     this.wordWrap = readFlag(WORD_WRAP_KEY, true)
@@ -615,6 +754,36 @@ class UiStore {
     this.applyEditor()
   }
 
+  setCodeHighlight(value: CodeHighlightId): void {
+    this.codeHighlight = CODE_HIGHLIGHT_OPTIONS.some((option) => option.id === value)
+      ? value
+      : CODE_HIGHLIGHT_DEFAULT
+    writeString(CODE_HIGHLIGHT_KEY, this.codeHighlight)
+    this.applyEditor()
+  }
+
+  setCodeHighlightTop(value: string): void {
+    this.codeHighlightTop = normaliseHex(value, CODE_HIGHLIGHT_DEFAULT_TOP)
+    writeString(CODE_HIGHLIGHT_TOP_KEY, this.codeHighlightTop)
+    this.applyEditor()
+  }
+
+  setCodeHighlightBottom(value: string): void {
+    this.codeHighlightBottom = normaliseHex(value, CODE_HIGHLIGHT_DEFAULT_BOTTOM)
+    writeString(CODE_HIGHLIGHT_BOTTOM_KEY, this.codeHighlightBottom)
+    this.applyEditor()
+  }
+
+  resetCodeHighlight(): void {
+    this.codeHighlight = CODE_HIGHLIGHT_DEFAULT
+    this.codeHighlightTop = CODE_HIGHLIGHT_DEFAULT_TOP
+    this.codeHighlightBottom = CODE_HIGHLIGHT_DEFAULT_BOTTOM
+    writeString(CODE_HIGHLIGHT_KEY, this.codeHighlight)
+    writeString(CODE_HIGHLIGHT_TOP_KEY, this.codeHighlightTop)
+    writeString(CODE_HIGHLIGHT_BOTTOM_KEY, this.codeHighlightBottom)
+    this.applyEditor()
+  }
+
   setLineNumbers(value: boolean): void {
     this.lineNumbers = value
     write(LINE_NUMBERS_KEY, value)
@@ -641,6 +810,7 @@ class UiStore {
     this.setSelectionColor('')
     this.setEditorPalette(PALETTE_DEFAULT)
     this.setEditorBackground(BACKGROUND_DEFAULT)
+    this.resetCodeHighlight()
     this.setLineNumbers(true)
     this.setActiveLine(true)
     this.setWordWrap(true)
@@ -721,33 +891,30 @@ class UiStore {
       this.activeLine ? source.activeLine : 'transparent',
     )
     root.style.setProperty('--cm-code-bg', source.codeBg)
+    const highlight = resolveCodeHighlight(
+      this.codeHighlight,
+      this.codeHighlightTop,
+      this.codeHighlightBottom,
+    )
     root.style.setProperty(
       '--cm-inline-code-bg',
-      paper
-        ? 'linear-gradient(180deg, rgba(255,252,235,0.94) 0%, rgba(246,231,183,0.68) 100%)'
-        : source.codeBg,
+      paper ? highlight.inline : source.codeBg,
     )
     root.style.setProperty(
       '--cm-codeblock-bg',
-      paper
-        ? 'linear-gradient(180deg, rgba(255,252,238,0.95) 0%, rgba(241,227,187,0.62) 100%)'
-        : source.codeBg,
+      paper ? highlight.block : source.codeBg,
     )
     root.style.setProperty(
       '--cm-code-gloss',
-      paper
-        ? 'inset 0 1px 0 rgba(255,255,255,0.78), inset 0 0 0 1px rgba(126,99,52,0.14), 0 1px 2px rgba(80,60,30,0.08)'
-        : 'none',
+      paper ? highlight.gloss : 'none',
     )
     root.style.setProperty(
       '--cm-codeblock-border',
-      paper ? 'rgba(126,99,52,0.22)' : source.border,
+      paper ? highlight.border : source.border,
     )
     root.style.setProperty(
       '--cm-codeblock-shadow',
-      paper
-        ? 'inset 0 1px 0 rgba(255,255,255,0.75), 0 2px 6px rgba(82,62,32,0.08)'
-        : 'none',
+      paper ? highlight.blockShadow : 'none',
     )
     root.style.setProperty('--cm-border', source.border)
     // The editor draws its own slim scrollbar: a native dark-scheme overlay
