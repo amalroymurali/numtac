@@ -104,22 +104,7 @@ const GREEK: [(&str, &str); 18] = [
 /// Normalises a variable name: strips markdown wrappers, expands common LaTeX
 /// Greek commands and case-folds.
 pub fn normalize_variable(name: &str) -> String {
-    let mut text = name.trim().to_string();
-    loop {
-        let trimmed = text.trim();
-        let stripped = if (trimmed.starts_with('$') && trimmed.ends_with('$'))
-            || (trimmed.starts_with('`') && trimmed.ends_with('`'))
-            || (trimmed.starts_with('*') && trimmed.ends_with('*'))
-        {
-            trimmed[1..trimmed.len() - 1].to_string()
-        } else {
-            trimmed.to_string()
-        };
-        if stripped == text {
-            break;
-        }
-        text = stripped;
-    }
+    let mut text = strip_md_wrappers(name).to_string();
     for (ascii, _) in GREEK {
         let pattern = format!("\\{ascii}");
         text = text.replace(&pattern, ascii);
@@ -1030,6 +1015,38 @@ mod tests {
                 CardRow { variable: "domain.length".into(), value: "25 mm".into() },
             ]
         ));
+    }
+
+    #[test]
+    fn comparison_survives_lone_markdown_wrappers() {
+        assert_eq!(normalize_variable("`"), "`");
+        assert_eq!(normalize_variable("$"), "$");
+        assert_eq!(normalize_variable("*"), "*");
+        assert_eq!(normalize_variable("$$"), "");
+        assert_eq!(normalize_variable("***"), "*");
+    }
+
+    #[test]
+    fn sign_proposal_scan_survives_pipes_inside_inline_code() {
+        with_test_key();
+        let tmp = tempfile::tempdir().unwrap();
+        let ch = chapter(tmp.path());
+        std::fs::write(
+            ch.join("scratchpad.qmd"),
+            "`|name = expr;` declarations are not in dependency order.\n\n| Re_tau | 395 |\n",
+        )
+        .unwrap();
+        billboard::add_card(
+            &ch,
+            "Domain",
+            "Domain baseline",
+            &[CardRow { variable: "Re_tau".into(), value: "180".into() }],
+            None,
+        )
+        .unwrap();
+        let result = billboard::propose_sign(&ch, "Domain baseline").unwrap();
+        assert_eq!(result.advisories.len(), 1);
+        assert_eq!(result.advisories[0].variable, "Re_tau");
     }
 
     #[test]
