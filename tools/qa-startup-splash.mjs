@@ -103,18 +103,28 @@ assert.equal(splash.imageSrc, '/startup-card.jpg', 'the startup splash uses the 
 assert.match(splash.text, /© 2026 A\. R\. Murali/, 'the author/licence line is missing or wrong')
 assert.match(splash.text, /Open source under the MIT License/, 'the MIT licence line is missing')
 assert.equal(splash.box, true, "the Don't show again checkbox is missing")
+assert.equal(
+  await evaluate(`document.querySelector('#startup-splash-close')?.innerText.trim() ?? null`),
+  'Enter NumTacStudio',
+  'the startup splash close button is missing',
+)
 assert.equal(splash.docWidth, splash.viewport, 'the startup splash caused horizontal overflow')
 assert.ok(splash.cardWidth > 100 && splash.rect.left >= -1 && splash.rect.right <= splash.viewport + 1, 'the splash card is outside the viewport')
 
 const shot = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(shot.data, 'base64'))
 
-// Still visible after the initial paint: it is a stay-a-few-seconds splash.
-await sleep(900)
+// It must stay open until the scientist closes it, while the app loads behind it.
+await sleep(3300)
 assert.equal(
   await evaluate(`Boolean(document.querySelector('#startup-splash') && !document.querySelector('#startup-splash').classList.contains('is-leaving'))`),
   true,
-  'the splash left too early to read',
+  'the splash closed automatically instead of waiting for the close button',
+)
+assert.equal(
+  await evaluate(`Boolean(document.querySelector('.app'))`),
+  true,
+  'the app did not mount behind the splash',
 )
 
 // The checkbox persists and can be toggled back off.
@@ -125,7 +135,8 @@ assert.equal(await evaluate(`localStorage.getItem('numtac.splashDontShow')`), nu
 await evaluate(`document.querySelector('#startup-splash-dont-show')?.click()`)
 assert.equal(await evaluate(`localStorage.getItem('numtac.splashDontShow')`), '1', "re-checking Don't show again did not persist")
 
-await waitFor(`!document.querySelector('#startup-splash')`, 6_000, 'the splash to fade out')
+await evaluate(`document.querySelector('#startup-splash-close')?.click()`)
+await waitFor(`!document.querySelector('#startup-splash')`, 2_000, 'the splash to close')
 
 // Next launch with the checkbox set skips the splash.
 await send('Page.navigate', { url: `${base}/` })
@@ -152,7 +163,7 @@ assert.equal(
 )
 
 console.log('startup-splash: image, author/licence line and checkbox render on the desktop entry')
-console.log("startup-splash: stays for a few seconds; Don't show again persists and skips the next launch")
+console.log("startup-splash: stays until Enter NumTacStudio is clicked; Don't show again persists and skips the next launch")
 console.log('startup-splash: demo/QA harness is unaffected')
 console.log(`screenshot: ${out}`)
 socket.close()

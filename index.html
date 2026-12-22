@@ -88,6 +88,31 @@
         cursor: pointer;
       }
 
+      #startup-splash .splash-close {
+        appearance: none;
+        margin-top: 0.2rem;
+        padding: 0.55rem 1.15rem;
+        border: none;
+        border-radius: 8px;
+        background: #00a9e0;
+        color: #06121f;
+        font: inherit;
+        font-size: clamp(0.8rem, 1.4vmin, 0.92rem);
+        font-weight: 650;
+        letter-spacing: 0.01em;
+        cursor: pointer;
+        box-shadow: 0 8px 24px rgba(0, 169, 224, 0.25);
+      }
+
+      #startup-splash .splash-close:hover {
+        filter: brightness(1.08);
+      }
+
+      #startup-splash .splash-close:focus-visible {
+        outline: 2px solid #eaf1f7;
+        outline-offset: 3px;
+      }
+
       @media (prefers-reduced-motion: reduce) {
         #startup-splash {
           transition: none;
@@ -110,6 +135,9 @@
         <input id="startup-splash-dont-show" type="checkbox" />
         <span>Don't show again</span>
       </label>
+      <button id="startup-splash-close" type="button" class="splash-close">
+        Enter NumTacStudio
+      </button>
     </div>
     <div id="app"></div>
     <script>
@@ -117,7 +145,14 @@
         try {
           const splash = document.getElementById('startup-splash')
           const box = document.getElementById('startup-splash-dont-show')
-          if (splash && box) {
+          const closeButton = document.getElementById('startup-splash-close')
+          const closeSplash = () => {
+            const current = document.getElementById('startup-splash')
+            if (!current) return
+            current.classList.add('is-leaving')
+            window.setTimeout(() => current.remove(), 300)
+          }
+          if (box) {
             if (localStorage.getItem('numtac.splashDontShow') === '1') box.checked = true
             box.addEventListener('change', () => {
               try {
@@ -128,13 +163,12 @@
               }
             })
           }
-          // Failsafe: never let the splash trap the app if module loading fails.
-          window.setTimeout(() => {
-            const current = document.getElementById('startup-splash')
-            if (!current) return
-            current.classList.add('is-leaving')
-            window.setTimeout(() => current.remove(), 500)
-          }, 6000)
+          closeButton?.addEventListener('click', closeSplash)
+          window.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && document.getElementById('startup-splash')) {
+              closeSplash()
+            }
+          })
         } catch {
           // Ignore startup-splash script failures.
         }

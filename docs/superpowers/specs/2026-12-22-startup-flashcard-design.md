@@ -14,9 +14,9 @@ an empty WebView while the app boots.
   flashcard.
 - Show the author and licence line: `© 2026 A. R. Murali · Open source under
   the MIT License`.
-- Show the flashcard immediately on the desktop app startup page, keep it
-  visible for a few seconds (~3 s) while the app mounts, then fade it out
-  smoothly.
+- Show the flashcard immediately on the desktop app startup page while the app
+  loads in the background; keep it visible until the scientist closes it with
+  **Enter NumTacStudio** (or Esc).
 - Include a **Don't show again** checkbox persisted in
   `localStorage` (`numtac.splashDontShow`); when checked, future launches skip
   the splash before first paint.
@@ -58,9 +58,8 @@ an empty WebView while the app boots.
 - Add `#startup-splash` markup and inline styles to `index.html`: full-window
   dark navy (`#0a1626`) backdrop, centered illustration card with rounded
   corners and soft shadow, `NumTacStudio` wordmark, and the author/licence line.
-- In `main.ts`, after mounting the app, dismiss the splash after a minimum
-  visible duration (3 s) with a fade (~450 ms). An inline failsafe in
-  `index.html` removes the splash after 6 s if module loading fails.
+- The app mounts and loads behind the splash; `index.html` handles the close
+  button and Esc key, fading the overlay out (~300 ms) only on user action.
 - The checkbox binds to `numtac.splashDontShow`; a tiny head script adds
   `html.splash-skip` before paint so a saved skip never flashes the card.
 - Add `LICENSE` at the repository root with the standard MIT text, and add
