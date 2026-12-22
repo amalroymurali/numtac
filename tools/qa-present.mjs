@@ -1,4 +1,5 @@
-// QA helper: checks the Present panel in the demo harness.
+// QA helper: checks the Present panel and its separate preview window in the
+// demo harness.
 //
 //   npm run dev
 //   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
@@ -9,114 +10,92 @@
 // Dev tooling only; not part of the app.
 
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import {
+  cleanupPopupTargets,
+  cdpBase,
+  connectMain,
+  openPreviewFromMain,
+  sleep,
+} from './qa-present-helper.mjs'
 
-const out = process.argv[2] ?? 'qa-present.png'
-const port = process.env.QA_PORT ?? '9222'
+const out = process.argv[2] ?? '/tmp/qa-present.png'
 const base = process.env.QA_BASE ?? 'http://localhost:1420'
+const cdp = cdpBase()
 
-const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json()
-const page = pages.find((candidate) => candidate.type === 'page')
-if (!page) throw new Error('no page target; is Chrome running with --remote-debugging-port?')
-
-const socket = new WebSocket(page.webSocketDebuggerUrl)
-await new Promise((resolve, reject) => {
-  socket.addEventListener('open', resolve, { once: true })
-  socket.addEventListener('error', reject, { once: true })
-})
-
-let nextId = 1
-const pending = new Map()
-
-socket.addEventListener('message', (event) => {
-  const message = JSON.parse(event.data)
-  if (message.id && pending.has(message.id)) {
-    const { resolve, reject } = pending.get(message.id)
-    pending.delete(message.id)
-    if (message.error) reject(new Error(JSON.stringify(message.error)))
-    else resolve(message.result)
-  }
-})
-
-function send(method, params = {}) {
-  const id = nextId++
-  socket.send(JSON.stringify({ id, method, params }))
-  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }))
+async function closeConsole(client) {
+  await client.evaluate(`(() => {
+    const panel = document.querySelector('.panel[aria-label="Present build console"]')
+    if (!panel) return
+    const close = [...panel.querySelectorAll('button')]
+      .find((candidate) => candidate.textContent.trim() === 'Close')
+    close?.click()
+  })()`)
+  await sleep(200)
 }
 
-const evaluate = async (expression) => {
-  const result = await send('Runtime.evaluate', {
-    expression,
-    returnByValue: true,
-    awaitPromise: true,
-  })
-  if (result.exceptionDetails) {
-    throw new Error(result.exceptionDetails.text ?? 'evaluation failed')
-  }
-  return result.result?.value
-}
+await cleanupPopupTargets(cdp)
+const main = await connectMain(cdp, base)
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-
-async function waitFor(expression, timeout = 12_000, label = expression) {
-  const started = Date.now()
-  while (Date.now() - started < timeout) {
-    if (await evaluate(expression)) return
-    await sleep(150)
-  }
-  throw new Error(`timed out waiting for ${label}`)
-}
-
-const clickButton = (label) => `(() => {
-  const button = [...document.querySelectorAll('button')]
-    .find((candidate) => candidate.textContent.trim() === ${JSON.stringify(label)})
-  if (!button) throw new Error('button not found: ' + ${JSON.stringify(label)})
-  button.click()
-})()`
-
-await send('Page.enable')
-await send('Runtime.enable')
-await send('Page.navigate', {
-  url: `${base}/demo.html?chapter=chapter-01&stage=present`,
-})
-await sleep(2500)
-
+// The Present tab stays editor + OpenCode; the slide tree and preview live in
+// the preview window opened by the Preview button.
 assert.equal(
-  await evaluate(`document.querySelector('.present') ? 'present' : 'missing'`),
+  await main.evaluate(`document.querySelector('.present') ? 'present' : 'missing'`),
   'present',
   'the Present panel did not mount',
 )
-
-// The editor must be the full ProseStage suite, not the plain StageWorkspace.
 assert.equal(
-  await evaluate(`document.querySelector('.formatbar') ? 'yes' : 'no'`),
+  await main.evaluate(`document.querySelector('.formatbar') ? 'yes' : 'no'`),
   'yes',
   'the Present editor is missing the format bar',
 )
 assert.equal(
-  await evaluate(`document.querySelector('.agent-trigger') ? 'yes' : 'no'`),
+  await main.evaluate(`document.querySelector('.agent-trigger') ? 'yes' : 'no'`),
   'no',
   'Agent at cursor should be removed from the Present editor',
 )
 assert.equal(
-  await evaluate(`document.querySelector('.outline-toggle') ? 'yes' : 'no'`),
+  await main.evaluate(`document.querySelector('.outline-toggle') ? 'yes' : 'no'`),
   'yes',
   'the Present editor is missing the outline toggle',
 )
+assert.equal(
+  await main.evaluate(`document.querySelectorAll('.present .slides, .present .preview').length`),
+  0,
+  'the Present tab should not show the slide tree or preview inline',
+)
+assert.ok(
+  await main.evaluate(`Boolean(document.querySelector('.chat-pane'))`),
+  'the Present tab should keep the OpenCode pane',
+)
 
-const initial = await evaluate(`document.querySelector('.side-state')?.innerText ?? ''`)
-assert.ok(initial.includes('No deck yet'), 'the panel should start without a deck')
+const opened = await openPreviewFromMain(cdp, main)
+const popup = opened.client
+assert.ok(
+  await popup.evaluate(`Boolean(document.querySelector('.slides'))`),
+  'the preview window is missing the slide tree',
+)
+assert.ok(
+  await popup.evaluate(`Boolean(document.querySelector('.preview'))`),
+  'the preview window is missing the Present preview',
+)
 
-await evaluate(`document.querySelector('.side-foot .build').click()`)
-await waitFor(
+const initial = await popup.evaluate(`document.querySelector('.side-state')?.innerText ?? ''`)
+assert.ok(initial.includes('No deck yet'), 'the preview should start without a deck')
+
+await popup.evaluate(`document.querySelector('.side-foot .build').click()`)
+await popup.waitFor(
+  `document.querySelector('.panel[aria-label="Present build console"] .status')?.textContent.trim() === 'running'`,
+  3_000,
+  'the Present build to start',
+)
+await popup.waitFor(
   `document.querySelector('.panel[aria-label="Present build console"] .status')?.textContent.trim() === 'done'`,
   12_000,
   'the Present build to finish',
 )
-await evaluate(clickButton('Close'))
-await sleep(250)
+await closeConsole(popup)
 
-const titles = await evaluate(
+const titles = await popup.evaluate(
   `[...document.querySelectorAll('.slide-item')].map((item) => item.innerText.replace(/\\s+/g, ' ').trim())`,
 )
 assert.ok(titles.some((title) => title.includes('Full deck')), 'Full deck entry is missing')
@@ -126,28 +105,28 @@ assert.ok(titles.some((title) => title.includes('Thank you')), 'Thank you slide 
 
 // Selecting a slide must not render it: the first slide has no render yet.
 assert.equal(
-  await evaluate(`document.querySelector('iframe.deck') ? 'iframe' : 'none'`),
+  await popup.evaluate(`document.querySelector('iframe.deck') ? 'iframe' : 'none'`),
   'none',
   'selecting a slide rendered it automatically',
 )
 assert.ok(
-  (await evaluate(`document.querySelector('.slide-state')?.innerText ?? ''`)).includes(
+  (await popup.evaluate(`document.querySelector('.slide-state')?.innerText ?? ''`)).includes(
     'not been rendered',
   ),
   'the not-rendered state is missing',
 )
 
 // Rendering is explicit.
-await evaluate(clickButton('Render slide'))
-await waitFor(
+await popup.clickButton('Render slide')
+await popup.waitFor(
   `document.querySelector('iframe.deck')?.src.includes('title=Overview')`,
   10_000,
   'the Overview Quarto preview',
 )
 
 // Saving present.qmd must rebuild the deck through the saveEpoch hook.
-const buildsBefore = await evaluate(`window.__NUMTAC_DEMO__.presentBuilds()`)
-await evaluate(`(() => {
+const buildsBefore = await main.evaluate(`window.__NUMTAC_DEMO__.presentBuilds()`)
+await main.evaluate(`(() => {
   const content = document.querySelector('.cm-content')
   if (!content) throw new Error('the editor is missing')
   content.focus()
@@ -155,39 +134,38 @@ await evaluate(`(() => {
   document.execCommand('insertText', false, '# Auto build title\\n\\nA sentence for the auto build.')
 })()`)
 await sleep(300)
-await evaluate(`document.querySelector('.save').click()`)
-await waitFor(
+await main.evaluate(`document.querySelector('.save').click()`)
+await main.waitFor(
   `window.__NUMTAC_DEMO__.presentBuilds() === ${buildsBefore + 1}`,
   5_000,
   'the save-triggered rebuild to start',
 )
-await waitFor(
+await popup.waitFor(
   `!document.querySelector('.run-strip')`,
   12_000,
   'the save-triggered rebuild to finish',
 )
-const buildsAfter = await evaluate(`window.__NUMTAC_DEMO__.presentBuilds()`)
+const buildsAfter = await main.evaluate(`window.__NUMTAC_DEMO__.presentBuilds()`)
 assert.equal(
   buildsAfter,
   buildsBefore + 1,
   'saving present.qmd did not rebuild the deck',
 )
-
 // The rebuild keeps the previous render but marks it stale; it must stay open
 // and selecting another slide still must not run Quarto.
-await waitFor(
+await popup.waitFor(
   `document.querySelector('.badge.stale')?.textContent.includes('render stale')`,
   5_000,
   'the stale render marker',
 )
 assert.ok(
-  (await evaluate(`document.querySelector('iframe.deck')?.src ?? ''`)).includes(
+  (await popup.evaluate(`document.querySelector('iframe.deck')?.src ?? ''`)).includes(
     'title=Overview',
   ),
   'the stale render should stay open',
 )
 
-await evaluate(`(() => {
+await popup.evaluate(`(() => {
   const row = [...document.querySelectorAll('.slide-row')]
     .find((candidate) => candidate.innerText.includes('Details'))
   if (!row) throw new Error('Details slide is missing')
@@ -195,50 +173,40 @@ await evaluate(`(() => {
 })()`)
 await sleep(250)
 assert.equal(
-  await evaluate(`document.querySelector('iframe.deck') ? 'iframe' : 'none'`),
+  await popup.evaluate(`document.querySelector('iframe.deck') ? 'iframe' : 'none'`),
   'none',
   'selecting Details rendered it automatically',
 )
-await evaluate(clickButton('Render slide'))
-await waitFor(
+await popup.clickButton('Render slide')
+await popup.waitFor(
   `document.querySelector('iframe.deck')?.src.includes('title=Details')`,
   10_000,
   'the Details Quarto preview',
 )
 
 // Full screen must present the preview and leave again.
-await evaluate(`(() => {
-  const button = [...document.querySelectorAll('button')]
-    .find((candidate) => candidate.textContent.trim() === 'Full screen')
-  if (!button) throw new Error('Full screen button is missing')
-  button.click()
-})()`)
-await waitFor(
+await popup.clickButton('Full screen')
+await popup.waitFor(
   `[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Exit full screen')`,
   3_000,
   'the full screen mode',
 )
-await evaluate(`(() => {
-  const button = [...document.querySelectorAll('button')]
-    .find((candidate) => candidate.textContent.trim() === 'Exit full screen')
-  if (!button) throw new Error('Exit full screen button is missing')
-  button.click()
-})()`)
-await waitFor(
+await popup.clickButton('Exit full screen')
+await popup.waitFor(
   `[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Full screen')`,
   3_000,
   'leaving full screen',
 )
 
 // The preview source toggle exposes the generated slide qmd.
-await evaluate(`(() => {
+await popup.evaluate(`(() => {
   const button = [...document.querySelectorAll('.preview .head button')]
     .find((candidate) => candidate.textContent.trim() === 'Source')
   if (!button) throw new Error('Source button is missing')
   button.click()
 })()`)
 await sleep(300)
-const slideSource = await evaluate(
+const slideSource = await popup.evaluate(
   `document.querySelector('pre.source')?.innerText ?? ''`,
 )
 assert.ok(
@@ -250,7 +218,7 @@ assert.ok(
     slideSource.includes('embed-resources: false'),
   'the slide qmd is not a complete standalone document with the deck template',
 )
-await evaluate(`(() => {
+await popup.evaluate(`(() => {
   const button = [...document.querySelectorAll('.preview .head button')]
     .find((candidate) => candidate.textContent.trim() === 'Source')
   if (!button) throw new Error('Source button is missing')
@@ -265,56 +233,62 @@ const thanksToggle = `(() => {
   if (!row) throw new Error('Thank you row is missing')
   return row.querySelector('.include')
 })()`
-await evaluate(`${thanksToggle}.click()`)
-await waitFor(
+await popup.evaluate(`${thanksToggle}.click()`)
+await popup.waitFor(
   `${thanksToggle}.getAttribute('aria-checked') === 'false'`,
   3_000,
   'the Thank you slide to be excluded',
 )
 assert.ok(
-  (await evaluate(`document.querySelector('.slide-item.full')?.innerText ?? ''`)).includes(
+  (await popup.evaluate(`document.querySelector('.slide-item.full')?.innerText ?? ''`)).includes(
     '2/3',
   ),
   'the Full deck row does not show the subset',
 )
-await evaluate(`${thanksToggle}.click()`)
-await waitFor(
+await popup.evaluate(`${thanksToggle}.click()`)
+await popup.waitFor(
   `${thanksToggle}.getAttribute('aria-checked') === 'true'`,
   3_000,
   'the Thank you slide to be included again',
 )
 
 // Render-Full must produce the full-deck iframe.
-await evaluate(`(() => {
-  const button = [...document.querySelectorAll('button')]
-    .find((candidate) => candidate.textContent.includes('Render-Full'))
-  if (!button) throw new Error('Render-Full button is missing')
-  button.click()
-})()`)
-await waitFor(
+await popup.clickButton('Render-Full')
+await popup.waitFor(
   `document.querySelector('iframe.deck')?.src.includes('/demo-present.html')`,
   12_000,
   'the full deck iframe',
 )
-
-const fullSrc = await evaluate(`document.querySelector('iframe.deck')?.src ?? ''`)
+const fullSrc = await popup.evaluate(`document.querySelector('iframe.deck')?.src ?? ''`)
 assert.ok(fullSrc.includes('/demo-present.html'), `the full deck iframe did not load: ${fullSrc}`)
 assert.equal(
-  await evaluate(`document.querySelector('.position')?.innerText ?? ''`),
+  await popup.evaluate(`document.querySelector('.position')?.innerText ?? ''`),
   'Full deck',
   'the preview did not switch to Full deck',
 )
 assert.equal(
-  await evaluate(
+  await popup.evaluate(
     `document.querySelector('.slide-item.full .mark')?.classList.contains('latest') ?? false`,
   ),
   true,
   'the full deck is not marked current',
 )
+// Render-Full opens the console; close it before continuing in the preview.
+await popup.waitFor(
+  `document.querySelector('.panel[aria-label="Present build console"]') ? true : false`,
+  5_000,
+  'the Render-Full console',
+)
+await popup.waitFor(
+  `document.querySelector('.panel[aria-label="Present build console"] .status')?.textContent.trim() === 'done'`,
+  12_000,
+  'the Render-Full run to finish',
+)
+await closeConsole(popup)
 
 // Every slide included in the fresh full deck was rendered with it, even if
 // its isolated preview predates the rebuild.
-const slideMarkers = await evaluate(
+const slideMarkers = await popup.evaluate(
   `[...document.querySelectorAll('.slide-row')].map((row) => ({
     title: row.querySelector('.slide-item .label')?.textContent ?? '',
     latest: row.querySelector('.slide-item .mark')?.classList.contains('latest') ?? false,
@@ -329,8 +303,8 @@ assert.deepEqual(
 )
 
 // PDF full: the export runs against the rendered deck and reports its file.
-await evaluate(clickButton('PDF full'))
-await waitFor(
+await popup.clickButton('PDF full')
+await popup.waitFor(
   `(document.querySelector('.banner.ok')?.innerText ?? '').includes('PDF written')`,
   5_000,
   'the full PDF notice',
@@ -339,56 +313,59 @@ console.log('PDF full: exports the rendered deck')
 
 // Selecting a slide opens its isolated preview and keeps Render slide
 // available; the full deck is only the Full deck row.
-await evaluate(`(() => {
+await popup.evaluate(`(() => {
   const row = [...document.querySelectorAll('.slide-row')]
     .find((candidate) => candidate.innerText.includes('Details'))
   if (!row) throw new Error('Details row is missing')
   row.querySelector('.slide-item').click()
 })()`)
-await waitFor(
+await popup.waitFor(
   `document.querySelector('iframe.deck')?.src.includes('title=Details')`,
   5_000,
   'the isolated Details preview',
 )
 assert.equal(
-  await evaluate(`document.querySelector('.position')?.innerText ?? ''`),
+  await popup.evaluate(`document.querySelector('.position')?.innerText ?? ''`),
   'Slide 2 of 3',
   'the preview did not switch to the Details slide',
 )
 assert.ok(
-  await evaluate(
+  await popup.evaluate(
     `[...document.querySelectorAll('button')].some((button) => button.textContent.trim() === 'Render slide')`,
   ),
   'the Render slide button is missing',
 )
 
-
-// The left Builder/Source tabs expose the generated qmds: the main qmd with
-// its outline, the title slide and each slide qmd; editing a slide view saves
-// back into the single master.
-await evaluate(`(() => {
+// The left Builder/Source tabs expose the generated qmds in the main editor.
+await main.evaluate(`(() => {
   const tab = [...document.querySelectorAll('.pane-tabs .pane-tab')]
     .find((candidate) => candidate.textContent.trim() === 'Source')
   if (!tab) throw new Error('Source tab is missing')
   tab.click()
 })()`)
-await waitFor(
+await main.waitFor(
   `document.querySelector('.source .file-row') ? true : false`,
   5_000,
   'the Source tab file list',
 )
 assert.equal(
-  await evaluate(`document.querySelectorAll('.source .outline').length > 0`),
+  await main.evaluate(`document.querySelectorAll('.source .outline').length > 0`),
   true,
   'the main presentation qmd has no outline',
 )
-const sourceFiles = await evaluate(
+const sourceFiles = await main.evaluate(
   `[...document.querySelectorAll('.source .file-row')].map((row) => row.innerText.replace(/\\s+/g, ' ').trim())`,
 )
-assert.ok(sourceFiles[0].includes('present-master.qmd'), `first source file is not the master: ${sourceFiles[0]}`)
-assert.ok(sourceFiles.some((row) => row.toLowerCase().includes('title slide')), 'the title slide is missing from Source')
+assert.ok(
+  sourceFiles[0].includes('present-master.qmd'),
+  `first source file is not the master: ${sourceFiles[0]}`,
+)
+assert.ok(
+  sourceFiles.some((row) => row.toLowerCase().includes('title slide')),
+  'the title slide is missing from Source',
+)
 assert.ok(sourceFiles.some((row) => row.includes('Details')), 'the slide qmds are missing from Source')
-await evaluate(`(() => {
+await main.evaluate(`(() => {
   const row = [...document.querySelectorAll('.source .file-row')]
     .find((candidate) => candidate.innerText.includes('Details'))
   if (!row) throw new Error('Details source row is missing')
@@ -396,32 +373,27 @@ await evaluate(`(() => {
 })()`)
 await sleep(250)
 assert.ok(
-  await evaluate(`document.querySelector('.source .cm-content')?.innerText.includes('Details')`),
+  await main.evaluate(`document.querySelector('.source .cm-content')?.innerText.includes('Details')`),
   'selecting a slide source row did not open its qmd',
 )
-await evaluate(`(() => {
+await main.evaluate(`(() => {
   const content = document.querySelector('.source .cm-content')
   content.focus()
   document.execCommand('selectAll')
   document.execCommand('insertText', false, '---\\nformat: revealjs\\nembed-resources: false\\n---\\n\\n## Details\\n\\nEdited in Source.')
 })()`)
 await sleep(200)
-await evaluate(`document.querySelector('.source .save').click()`)
-await waitFor(
+await main.evaluate(`document.querySelector('.source .save').click()`)
+await main.waitFor(
   `(document.querySelector('.source .ok')?.innerText ?? '').includes('Saved')`,
   5_000,
   'saving the edited slide source',
 )
-await waitFor(
-  `window.__NUMTAC_DEMO__.presentBuilds() >= 1`,
-  3_000,
-  'the saved master to update the deck',
-)
-console.log('source tab: main qmd outline, title slide and slide qmds; edits save into the master')
+await popup.screenshot(out)
+await popup.clickButton('Close preview')
 
-const shot = await send('Page.captureScreenshot', { format: 'png' })
-writeFileSync(out, Buffer.from(shot.data, 'base64'))
-console.log('present: full ProseStage editor (format bar, agent, outline)')
+console.log('present: full ProseStage editor (format bar, outline) in the main tab')
+console.log('present: slide tree + Present Preview live in the separate window')
 console.log('build deck: 3 slides + Full deck entry')
 console.log('selecting a slide: opens the last render, never renders')
 console.log('render slide: explicit Quarto render')
@@ -431,5 +403,7 @@ console.log('full screen: enters and leaves the preview')
 console.log('source toggle: shows the slide qmd')
 console.log('Render-Full: iframe loads the full deck')
 console.log('slide selection: opens the isolated preview and keeps Render slide')
+console.log('source tab: main qmd outline, title slide and slide qmds; edits save into the master')
 console.log(`screenshot: ${out}`)
-socket.close()
+popup.close()
+main.close()

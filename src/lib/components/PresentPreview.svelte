@@ -5,6 +5,7 @@
     PresentSlide,
     PresentSlideView,
   } from '../api'
+  import { isRealTauri } from '../presentDetach'
 
   let {
     deck,
@@ -25,18 +26,14 @@
     slideRenderError,
     exportingPdf,
     pdfError,
-    detachError,
     canRenderFull,
-    detached,
     onrebuild,
     onrenderfull,
     onsliderender,
-    ondetach,
-    onreattach,
-    onfocusdetached,
     onexportpdf,
     onopenconsole,
     oncancel,
+    onclose,
   }: {
     deck: PresentDeck | null
     slide: PresentSlide | null
@@ -56,18 +53,14 @@
     slideRenderError: string | null
     exportingPdf: string | null
     pdfError: string | null
-    detachError: string | null
     canRenderFull: boolean
-    detached: boolean
     onrebuild: () => void
     onrenderfull: () => void
     onsliderender: () => void
-    ondetach: () => void
-    onreattach: () => void
-    onfocusdetached: () => void
     onexportpdf: (which: 'full' | number) => void
     onopenconsole: () => void
     oncancel: () => void
+    onclose: () => void
   } = $props()
 
   let showSource = $state(false)
@@ -75,11 +68,12 @@
   let previewEl = $state<HTMLDivElement>()
   let isFullscreen = $state(false)
   let maximized = $state(false)
+  let nativeFullscreen = $state(false)
 
   let canFullscreen = $derived(
     !showSource && Boolean(fullUrl || slidePreviewUrl),
   )
-  let fullscreen = $derived(isFullscreen || maximized)
+  let fullscreen = $derived(isFullscreen || maximized || nativeFullscreen)
 
   // The Full deck row is the presentation surface. An individual slide always
   // opens its isolated preview, so Render slide stays available even after a
@@ -102,14 +96,40 @@
     frame?.focus()
   }
 
+  async function exitFullscreen(): Promise<void> {
+    if (nativeFullscreen) {
+      nativeFullscreen = false
+      if (isRealTauri()) {
+        try {
+          const { getCurrentWindow } = await import('@tauri-apps/api/window')
+          await getCurrentWindow().setFullscreen(false)
+        } catch {
+          // The window may already have left full screen.
+        }
+      }
+    }
+    maximized = false
+    isFullscreen = false
+    if (document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {})
+    }
+  }
+
   async function toggleFullscreen(): Promise<void> {
     if (fullscreen) {
-      maximized = false
-      isFullscreen = false
-      if (document.fullscreenElement) {
-        await document.exitFullscreen().catch(() => {})
-      }
+      await exitFullscreen()
       return
+    }
+    if (isRealTauri()) {
+      try {
+        const { getCurrentWindow } = await import('@tauri-apps/api/window')
+        await getCurrentWindow().setFullscreen(true)
+        nativeFullscreen = true
+        focusDeck()
+        return
+      } catch {
+        // Fall through to element fullscreen / the CSS fallback.
+      }
     }
     if (!previewEl) return
     try {
@@ -143,11 +163,18 @@
 
 <svelte:window
   onkeydown={(event) => {
-    if (event.key === 'Escape' && maximized) maximized = false
+    if (event.key === 'Escape' && fullscreen) {
+      event.preventDefault()
+      void toggleFullscreen()
+    }
   }}
 />
 
-<div class="preview" class:maximized bind:this={previewEl}>
+<div
+  class="preview"
+  class:maximized={maximized || nativeFullscreen}
+  bind:this={previewEl}
+>
   <header class="head">
     <div class="title">
       <span class="name">Present preview</span>
@@ -189,30 +216,15 @@
         onclick={onsliderender}
       >{renderingSlide ? 'Rendering…' : 'Render slide'}</button>
     {/if}
-    {#if detached}
-      <button
-        type="button"
-        class="ghost"
-        title="Bring the preview back into this window"
-        onclick={onreattach}
-      >Re-attach</button>
-    {:else}
-      <button
-        type="button"
-        class="ghost"
-        title="Open the preview in its own window on another display"
-        onclick={ondetach}
-      >Detach</button>
-      <button
-        type="button"
-        class="ghost"
-        disabled={!canFullscreen}
-        title={fullscreen
-          ? 'Leave full screen (Esc)'
-          : 'Show the preview full screen for presenting'}
-        onclick={() => void toggleFullscreen()}
-      >{fullscreen ? 'Exit full screen' : 'Full screen'}</button>
-    {/if}
+    <button
+      type="button"
+      class="ghost"
+      disabled={!canFullscreen}
+      title={fullscreen
+        ? 'Leave full screen (Esc)'
+        : 'Show the preview full screen for presenting'}
+      onclick={() => void toggleFullscreen()}
+    >{fullscreen ? 'Exit full screen' : 'Full screen'}</button>
     <button
       type="button"
       class="ghost"
@@ -246,6 +258,12 @@
         onclick={() => typeof selected === 'number' && onexportpdf(selected)}
       >{exportingPdf === slide?.file ? 'PDF…' : 'PDF slide'}</button>
     {/if}
+    <button
+      type="button"
+      class="ghost close-preview"
+      title="Close the preview window"
+      onclick={onclose}
+    >Close preview</button>
   </header>
 
   {#if run?.status === 'running'}
@@ -273,29 +291,10 @@
   {#if pdfError}
     <div class="banner error" role="alert">{pdfError}</div>
   {/if}
-  {#if detachError}
-    <div class="banner error" role="alert">{detachError}</div>
-  {/if}
 
   <div class="body">
     {#if showSource}
       <pre class="source">{source || 'No generated source yet.'}</pre>
-    {:else if detached}
-      <div class="empty detached">
-        <h3>Preview is in another window</h3>
-        <p>
-          Move that window to another display, or bring the preview back into
-          this window.
-        </p>
-        <div class="detached-actions">
-          <button type="button" class="primary" onclick={onfocusdetached}>
-            Show window
-          </button>
-          <button type="button" class="ghost" onclick={onreattach}>
-            Bring back
-          </button>
-        </div>
-      </div>
     {:else if showingFull}
       <iframe
         class="deck"
@@ -640,19 +639,6 @@
   .empty code {
     font-family: var(--mono);
     font-size: 0.9em;
-  }
-
-  .detached-actions {
-    display: flex;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-  }
-
-  .detached-actions .primary,
-  .detached-actions .ghost {
-    font-size: 0.74rem;
-    padding: 0.3rem 0.7rem;
   }
 
   .banner {

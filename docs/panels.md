@@ -11,7 +11,7 @@ order survives restarts; pinned tabs stay put.
 | Instructions | `instruct.qmd` | live Markdown editor + shared OpenCode pane (file read-only) |
 | ScratchPad | `scratchpad.qmd` | live Markdown editor + shared OpenCode pane; build runs add code progress |
 | Results | `results.qmd` | live Markdown editor + provenance report + shared OpenCode pane |
-| Present | `present.qmd` | slides list + full live editor + generated preview + shared OpenCode pane |
+| Present | `present.qmd` | full live editor + shared OpenCode pane; **Preview** opens the slides list + generated preview in a separate window |
 | Draft | `draft.qmd` | split source editor + preview + shared OpenCode pane |
 | Publish | `publish.qmd` | split source editor + preview + shared OpenCode pane |
 | Dashboard | `dashboard.html` | `dashboard.html` in an iframe — no shared pane |
@@ -505,9 +505,15 @@ publish remains an authoring surface until the site render pipeline lands.
 
 ## Present
 
-The Present panel is a two-part workspace: the `present.qmd` editor on the
-left, and the preview area on the right. The preview area is itself split, with
-the slide list as its left pane and the rendered deck beside it.
+The Present tab is the `present.qmd` editor (with the shared OpenCode pane on
+its right) plus a **Preview** button in the editor tab bar. The slides tree and
+the Present preview live in a separate resizable preview window opened by
+**Preview** (or the Present console shortcut); clicking **Preview** again
+focuses that window if it is already open. The preview window holds the slide
+list on the left and the Present preview toolbar and rendered deck on the
+right, with its own build console; it can be dragged to another display at that
+display's resolution. Closing it leaves the editor and OpenCode in the main
+window, and **Preview** reopens it with the current deck state.
 
 - **Left — Builder / Source tabs** — **Builder** is `present.qmd`: the full
   `ProseStage` editor, exactly like the ScratchPad editor (live Markdown, the
@@ -518,35 +524,36 @@ the slide list as its left pane and the rendered deck beside it.
   and each slide/section qmd view. A slide view is the deck template plus that
   slide's extracted section; saving writes the body back into that section of
   the single master. The `</>` button on a slide row opens its qmd in Source.
-- **Right, left pane — Slides** — the generated slide list, with a **Full deck**
-  entry. Clicking a slide **never runs Quarto**. The **Full deck** row loads the
-  Reveal.js deck; clicking an individual slide opens that slide's isolated
-  preview and keeps **Render slide** available, even after a Render-Full. The
-  status dot shows whether the isolated preview is current (green), stale
-  (amber, the slide or the master changed since it was rendered) or absent
-  (hollow). A current full deck marks every included slide green even when its
-  isolated preview is older, because Render-Full rendered that slide too. The
-  **Render slide** button renders the selected slide explicitly by extracting
-  its section from the single presentation qmd; the result is cached under
+- **Preview window, left pane — Slides** — the generated slide list, with a
+  **Full deck** entry and the deck build footer. Clicking a slide **never runs
+  Quarto**. The **Full deck** row loads the Reveal.js deck; clicking an
+  individual slide opens that slide's isolated preview and keeps **Render
+  slide** available, even after a Render-Full. The status dot shows whether the
+  isolated preview is current (green), stale (amber, the slide or the master
+  changed since it was rendered) or absent (hollow). A current full deck marks
+  every included slide green even when its isolated preview is older, because
+  Render-Full rendered that slide too. The **Render slide** button renders the
+  selected slide explicitly by extracting its section from the single
+  presentation qmd; the result is cached under
   `_site/<chapter>/present-preview-N.html`. The
   checkbox on each row includes or excludes the slide from **Render-Full**, so
-  a scientist can iterate on a subset without rendering the whole deck.
-- **Right, main pane — Preview** — the selected slide's isolated render, or the
-  rendered Reveal.js deck for the **Full deck** row, in a single iframe. A
-  **stale** full deck is not loaded at all: the pane asks for Render-Full
-  instead, because an old embedded render can be ~100 MB and blocks the window.
-  A manual/agent `quarto render` can overwrite `present-master.html` without the
-  app's bridge; the preview server injects `numtac-reveal-bridge` on the way out
-  when it is missing, so the deck still accepts slide navigation. **Full screen**
-  presents it full screen; Esc leaves it. **Detach** moves the preview into its
-  own resizable window, so it can be dragged to another display at that
-  display's own resolution; the main pane shows a placeholder with **Show
-  window** and **Bring back**, while the detached window keeps the current
-  slide/full deck in sync, follows slide selection both ways and offers its own
-  slide picker, previous/next buttons, **Full screen** and **Re-attach**.
-  Closing the detached window (or leaving the Present panel) restores the inline
-  preview. The main window remains the single owner of rendering: Render slide,
-  Render-Full and PDF export stay in its toolbar while detached.
+  a scientist can iterate on a subset without rendering the whole deck. The
+  `</>` button opens that slide's generated qmd in the main window's Source
+  tab.
+- **Preview window, right pane — Present preview** — the selected slide's
+  isolated render, or the rendered Reveal.js deck for the **Full deck** row, in
+  a single iframe with the full toolbar (**Console**, **Source**, **Render
+  slide**, **Full screen**, **Rebuild**, **Render-Full**, **PDF full/slide** and
+  **Close**). A **stale** full deck is not loaded at all: the pane asks for
+  Render-Full instead, because an old embedded render can be ~100 MB and blocks
+  the window. A manual/agent `quarto render` can overwrite
+  `present-master.html` without the app's bridge; the preview server injects
+  `numtac-reveal-bridge` on the way out when it is missing, so the deck still
+  accepts slide navigation. **Full screen** presents it full screen; Esc or
+  **Exit full screen** leaves it. The main Present panel remains the single
+  owner of rendering state and backend calls; the preview window mirrors that
+  state and sends actions back (selection, build/render, include toggles, PDF
+  and chat), so closing it and pressing **Preview** again restores everything.
 - **PDF slide / PDF full** export the already-rendered slide or deck to
   `_site/<chapter>/present-preview-N.pdf` / `present-master.pdf` and open it.
   The export runs Playwright against the loopback preview server (so the theme

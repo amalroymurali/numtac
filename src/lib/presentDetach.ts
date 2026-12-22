@@ -1,10 +1,13 @@
 // Shared plumbing for the detached Present preview window.
 //
 // The main window stays the single owner of the deck and sends a small state
-// snapshot to the preview window. The preview window only draws the current
-// slide / full deck and asks the main window to change selection. In the real
-// Tauri app the messages travel over Tauri events; in the browser demo harness
-// they use a same-origin BroadcastChannel.
+// snapshot to the preview window. The preview window draws the slide tree and
+// the Present preview toolbar, and asks the main window to perform actions.
+// In the real Tauri app the messages travel over Tauri events (and a same-origin
+// BroadcastChannel as a fallback); in the browser demo harness they use the
+// BroadcastChannel.
+
+import type { PresentDeck, PresentRunView } from './api'
 
 export const PRESENT_PREVIEW_CHANNEL = 'numtac-present-preview'
 export const PRESENT_PREVIEW_LABEL = 'present-preview'
@@ -13,31 +16,100 @@ export const PRESENT_PREVIEW_PATH = '/index.html?present-preview=1'
 const PRESENT_STATE_EVENT = 'numtac-present-preview-state'
 const PRESENT_REQUEST_EVENT = 'numtac-present-preview-request'
 
-export interface DetachedPresentSlide {
-  title: string
-  file: string
-}
-
 export interface DetachedPresentState {
+  chapterId: string
   chapterPath: string
   chapterTitle: string
-  deckTitle: string
   selected: number | 'full'
-  slides: DetachedPresentSlide[]
-  hasDeck: boolean
+  deck: PresentDeck | null
   fullUrl: string | null
   fullStale: boolean
+  fullExists: boolean
   slidePreviewUrl: string | null
-  slidePreviewStale: boolean
-  slideEmbedded: boolean
-  busy: string | null
+  loading: boolean
+  building: boolean
+  fullBuilding: boolean
+  renderingSlide: boolean
+  exportingPdf: string | null
   dirty: boolean
+  error: string | null
+  fullError: string | null
+  notice: string | null
+  slideRenderError: string | null
+  pdfError: string | null
+  run: PresentRunView | null
+  canRenderFull: boolean
+  enabledCount: number
+  consoleRequested: boolean
 }
 
 export type PresentPreviewRequest =
   | { type: 'ready' }
-  | { type: 'select'; selected: number | 'full' }
   | { type: 'closed' }
+  | { type: 'select'; selected: number | 'full' }
+  | { type: 'toggleRender'; file: string }
+  | { type: 'openSource'; file: string }
+  | { type: 'build' }
+  | { type: 'rebuild' }
+  | { type: 'renderSlide' }
+  | { type: 'renderFull' }
+  | { type: 'exportPdf'; which: 'full' | number }
+  | { type: 'cancelRun' }
+  | { type: 'chat'; message: string }
+  | { type: 'console'; open: boolean }
+  | { type: 'consoleAck' }
+
+const SIMPLE_REQUESTS = [
+  'ready',
+  'closed',
+  'build',
+  'rebuild',
+  'renderSlide',
+  'renderFull',
+  'cancelRun',
+  'consoleAck',
+] as const
+
+function parseRequest(data: Record<string, unknown> | null | undefined): PresentPreviewRequest | null {
+  if (!data || typeof data.type !== 'string') return null
+  const type = data.type
+  if ((SIMPLE_REQUESTS as readonly string[]).includes(type)) {
+    return { type } as PresentPreviewRequest
+  }
+  if (type === 'select') {
+    const selected = data.selected
+    if (selected === 'full' || typeof selected === 'number') {
+      return { type: 'select', selected }
+    }
+    return null
+  }
+  if (type === 'toggleRender' || type === 'openSource') {
+    if (typeof data.file === 'string') {
+      return { type, file: data.file }
+    }
+    return null
+  }
+  if (type === 'exportPdf') {
+    const which = data.which
+    if (which === 'full' || typeof which === 'number') {
+      return { type: 'exportPdf', which }
+    }
+    return null
+  }
+  if (type === 'chat') {
+    if (typeof data.message === 'string') {
+      return { type: 'chat', message: data.message }
+    }
+    return null
+  }
+  if (type === 'console') {
+    if (typeof data.open === 'boolean') {
+      return { type: 'console', open: data.open }
+    }
+    return null
+  }
+  return null
+}
 
 function isDemoHarness(): boolean {
   return Boolean((window as unknown as { __NUMTAC_DEMO__?: unknown }).__NUMTAC_DEMO__)
@@ -72,16 +144,9 @@ function subscribeBroadcastRequests(
 ): () => void {
   if (typeof BroadcastChannel === 'undefined') return () => {}
   const ch = new BroadcastChannel(PRESENT_PREVIEW_CHANNEL)
-  ch.onmessage = (
-    event: MessageEvent<{ type?: string; selected?: number | 'full' }>,
-  ) => {
-    const data = event.data
-    if (!data?.type) return
-    if (data.type === 'select' && data.selected !== undefined) {
-      handler({ type: 'select', selected: data.selected })
-    } else if (data.type === 'ready' || data.type === 'closed') {
-      handler({ type: data.type })
-    }
+  ch.onmessage = (event: MessageEvent<Record<string, unknown>>) => {
+    const request = parseRequest(event.data)
+    if (request) handler(request)
   }
   return () => ch.close()
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte'
-  import type { ChapterEntry, PresentRunView, PresentTurn } from '../api'
+  import type { PresentRunView, PresentTurn } from '../api'
 
   let {
     open = $bindable(false),
@@ -16,7 +16,7 @@
     onsend,
   }: {
     open: boolean
-    chapter: ChapterEntry
+    chapter: { id: string }
     run: PresentRunView | null
     building: boolean
     fullBuilding: boolean

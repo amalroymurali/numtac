@@ -1,472 +1,335 @@
-// QA helper: checks the detached Present preview window in the demo harness.
+// QA helper: checks the Present tab layout and the separate preview window
+// (slides tree + Present Preview + console) in the demo harness.
 //
 //   npm run dev
 //   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
 //     --headless=new --remote-debugging-port=9222 --window-size=1600,1000 \
 //     "http://localhost:1420/demo.html?chapter=chapter-01&stage=present" &
-//   node tools/qa-present-detach.mjs /tmp/present-detach.png /tmp/present-detach-window.png
+//   node tools/qa-present-detach.mjs /tmp/present-main.png /tmp/present-window.png
 //
 // Dev tooling only; not part of the app.
 
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import {
+  cleanupPopupTargets,
+  closeTarget,
+  cdpBase,
+  connectMain,
+  listPages,
+  openPreviewFromMain,
+  sleep,
+  waitForPopupGone,
+  waitForPopupTarget,
+} from './qa-present-helper.mjs'
 
-const outMain = process.argv[2] ?? 'qa-present-detach.png'
-const outPopup = process.argv[3] ?? '/tmp/qa-present-detach-window.png'
-const port = process.env.QA_PORT ?? '9222'
+const outMain = process.argv[2] ?? '/tmp/qa-present-main.png'
+const outPopup = process.argv[3] ?? '/tmp/qa-present-window.png'
 const base = process.env.QA_BASE ?? 'http://localhost:1420'
-const cdp = `http://127.0.0.1:${port}`
+const cdp = cdpBase()
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-
-async function listPages() {
-  const pages = await (await fetch(`${cdp}/json`)).json()
-  return pages.filter((candidate) => candidate.type === 'page')
+async function closeConsole(client) {
+  await client.evaluate(`(() => {
+    const panel = document.querySelector('.panel[aria-label="Present build console"]')
+    if (!panel) return
+    const close = [...panel.querySelectorAll('button')]
+      .find((candidate) => candidate.textContent.trim() === 'Close')
+    close?.click()
+  })()`)
+  await sleep(200)
 }
 
-async function closeTarget(id) {
-  try {
-    await fetch(`${cdp}/json/close/${id}`)
-  } catch {
-    // Already gone.
-  }
-}
+await cleanupPopupTargets(cdp)
+const main = await connectMain(cdp, base)
 
-async function cleanupPopupTargets() {
-  for (const page of await listPages()) {
-    if (page.url.includes('present-preview=1')) await closeTarget(page.id)
-  }
-  const started = Date.now()
-  while (Date.now() - started < 3000) {
-    if (!(await listPages()).some((page) => page.url.includes('present-preview=1'))) return
-    await sleep(100)
-  }
-}
-
-class Cdp {
-  constructor(socket) {
-    this.socket = socket
-    this.nextId = 1
-    this.pending = new Map()
-    this.closed = false
-    socket.addEventListener('message', (event) => {
-      const message = JSON.parse(event.data)
-      if (message.id && this.pending.has(message.id)) {
-        const { resolve, reject } = this.pending.get(message.id)
-        this.pending.delete(message.id)
-        if (message.error) reject(new Error(JSON.stringify(message.error)))
-        else resolve(message.result)
-      }
-    })
-    socket.addEventListener('close', () => {
-      this.closed = true
-      for (const { reject } of this.pending.values()) {
-        reject(new Error('CDP target closed'))
-      }
-      this.pending.clear()
-    })
-  }
-
-  send(method, params = {}) {
-    const id = this.nextId++
-    this.socket.send(JSON.stringify({ id, method, params }))
-    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }))
-  }
-
-  async evaluate(expression) {
-    const result = await this.send('Runtime.evaluate', {
-      expression,
-      returnByValue: true,
-      awaitPromise: true,
-    })
-    if (result.exceptionDetails) {
-      throw new Error(
-        result.exceptionDetails.exception?.description ??
-          result.exceptionDetails.text ??
-          'evaluation failed',
-      )
-    }
-    return result.result?.value
-  }
-
-  async waitFor(expression, timeout = 12_000, label = expression) {
-    const started = Date.now()
-    while (Date.now() - started < timeout) {
-      try {
-        if (await this.evaluate(expression)) return
-      } catch {
-        // Target may be mid-navigation; retry until the timeout.
-      }
-      await sleep(120)
-    }
-    throw new Error(`timed out waiting for ${label}`)
-  }
-
-  clickButton(label) {
-    return this.evaluate(`(() => {
-      const button = [...document.querySelectorAll('button')]
-        .find((candidate) => candidate.textContent.trim() === ${JSON.stringify(label)})
-      if (!button) throw new Error('button not found: ' + ${JSON.stringify(label)})
-      button.click()
-    })()`)
-  }
-
-  async clickButtonTrusted(label) {
-    const point = await this.evaluate(`(() => {
-      const button = [...document.querySelectorAll('button')]
-        .find((candidate) => candidate.textContent.trim() === ${JSON.stringify(label)})
-      if (!button) throw new Error('button not found: ' + ${JSON.stringify(label)})
-      button.scrollIntoView({ block: 'center', inline: 'center' })
-      const rect = button.getBoundingClientRect()
-      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-    })()`)
-    await this.send('Input.dispatchMouseEvent', {
-      type: 'mousePressed',
-      x: point.x,
-      y: point.y,
-      button: 'left',
-      clickCount: 1,
-    })
-    await this.send('Input.dispatchMouseEvent', {
-      type: 'mouseReleased',
-      x: point.x,
-      y: point.y,
-      button: 'left',
-      clickCount: 1,
-    })
-  }
-
-  async screenshot(path) {
-    const shot = await this.send('Page.captureScreenshot', { format: 'png' })
-    writeFileSync(path, Buffer.from(shot.data, 'base64'))
-  }
-
-  close() {
-    try {
-      this.socket.close()
-    } catch {
-      // Ignore.
-    }
-  }
-}
-
-async function connectTarget(page) {
-  const socket = new WebSocket(page.webSocketDebuggerUrl)
-  await new Promise((resolve, reject) => {
-    socket.addEventListener('open', resolve, { once: true })
-    socket.addEventListener('error', reject, { once: true })
-  })
-  const client = new Cdp(socket)
-  await client.send('Page.enable')
-  await client.send('Runtime.enable')
-  return client
-}
-
-async function waitForPopupTarget(timeout = 10_000) {
-  const started = Date.now()
-  while (Date.now() - started < timeout) {
-    const page = (await listPages()).find((candidate) =>
-      candidate.url.includes('present-preview=1'),
-    )
-    if (page) {
-      const client = await connectTarget(page)
-      await client.waitFor(
-        `document.querySelector('.detached-preview') ? true : false`,
-        10_000,
-        'the detached preview to mount',
-      )
-      return { page, client }
-    }
-    await sleep(120)
-  }
-  throw new Error('the detached preview window did not open')
-}
-
-await cleanupPopupTargets()
-
-const mainPage = (await listPages()).find(
-  (candidate) => !candidate.url.includes('present-preview=1'),
-)
-if (!mainPage) throw new Error('no page target; is Chrome running with --remote-debugging-port?')
-const main = await connectTarget(mainPage)
-await main.send('Page.navigate', {
-  url: `${base}/demo.html?chapter=chapter-01&stage=present`,
-})
-await sleep(2500)
 assert.equal(
   await main.evaluate(`document.querySelector('.present') ? 'present' : 'missing'`),
   'present',
   'the Present panel did not mount',
 )
+assert.ok(
+  await main.evaluate(`Boolean(document.querySelector('.present .formatbar'))`),
+  'the Present editor is missing',
+)
+assert.equal(
+  await main.evaluate(`document.querySelectorAll('.present .slides, .present .preview').length`),
+  0,
+  'the Present tab should not keep the slide tree or preview inline',
+)
+assert.ok(
+  await main.evaluate(`Boolean(document.querySelector('.chat-pane'))`),
+  'the Present tab should keep the OpenCode pane',
+)
+assert.ok(
+  await main.evaluate(
+    `[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Preview')`,
+  ),
+  'the Preview button is missing from the Present tab',
+)
+console.log('layout: Present tab has only the editor and OpenCode, with a Preview button')
 
-// Detach before a deck exists: the detached window waits for the main window.
-// A trusted click supplies the user gesture that allows window.open.
-await main.clickButtonTrusted('Detach')
-const first = await waitForPopupTarget()
+const first = await openPreviewFromMain(cdp, main)
 let popup = first.client
 assert.equal(
-  await popup.evaluate(
-    `getComputedStyle(document.getElementById('startup-splash')).display`,
-  ),
+  await popup.evaluate(`getComputedStyle(document.getElementById('startup-splash')).display`),
   'none',
-  'the startup splash should not appear in the detached preview',
+  'the startup splash should not appear in the preview window',
 )
 assert.equal(
-  await popup.evaluate(`document.querySelector('.position')?.textContent.trim()`),
-  'No deck',
-  'the detached preview should start with no deck',
+  await popup.evaluate(`Boolean(document.querySelector('.detached-workspace .slides'))`),
+  true,
+  'the preview window is missing the slide tree',
 )
+assert.equal(
+  await popup.evaluate(`Boolean(document.querySelector('.detached-workspace .preview'))`),
+  true,
+  'the preview window is missing the Present preview',
+)
+const toolbar = await popup.evaluate(
+  `[...document.querySelectorAll('.preview .head button')].map((b) => b.textContent.trim())`,
+)
+for (const label of [
+  'Console',
+  'Source',
+  'Render slide',
+  'Full screen',
+  'Rebuild',
+  'Render-Full',
+  'PDF slide',
+  'Close preview',
+]) {
+  assert.ok(toolbar.includes(label), `the preview toolbar is missing ${label}: ${JSON.stringify(toolbar)}`)
+}
 assert.ok(
-  (await popup.evaluate(`document.querySelector('.empty p')?.textContent ?? ''`)).includes(
-    'No deck yet',
-  ),
-  'the detached preview should explain that the deck is not built yet',
+  await main.evaluate(`document.querySelector('.preview-open')?.classList.contains('active') ?? false`),
+  'the main Preview button should show the window as open',
 )
 assert.equal(
-  await main.evaluate(
-    `document.querySelector('.empty.detached')?.textContent.includes('Preview is in another window') ?? false`,
-  ),
-  true,
-  'the main preview should show the detached placeholder',
+  await main.evaluate(`document.querySelectorAll('.present .slides, .present .preview').length`),
+  0,
+  'opening the preview window must not duplicate the slide tree or preview in main',
 )
-assert.equal(
-  await main.evaluate(
-    `[...document.querySelectorAll('.preview .head button')].some((b) => b.textContent.trim() === 'Re-attach')`,
-  ),
-  true,
-  'the main preview toolbar should offer Re-attach while detached',
-)
-assert.equal(
-  await main.evaluate(`document.querySelector('.preview-body iframe.deck') ? 'iframe' : 'none'`),
-  'none',
-  'the main preview should not duplicate the detached iframe',
-)
-console.log('detach: opens a separate window and shows the detached placeholder in main')
+console.log('preview window: slides tree, Present Preview toolbar and slide list footer')
 
-// Building the deck in the main window updates the detached preview live.
-await main.evaluate(`document.querySelector('.side-foot .build').click()`)
-await main.waitFor(
+// Build from the preview window opens its own console and updates the slides.
+await popup.evaluate(`document.querySelector('.side-foot .build').click()`)
+await popup.waitFor(
+  `document.querySelector('.panel[aria-label="Present build console"] .status')?.textContent.trim() === 'running'`,
+  3_000,
+  'the preview console to start building',
+)
+await popup.waitFor(
   `document.querySelector('.panel[aria-label="Present build console"] .status')?.textContent.trim() === 'done'`,
   12_000,
-  'the Present build to finish',
+  'the build in the preview console to finish',
 )
-await main.evaluate(`(() => {
-  const panel = document.querySelector('.panel[aria-label="Present build console"]')
-  const close = [...panel.querySelectorAll('button')]
-    .find((candidate) => candidate.textContent.trim() === 'Close')
-  close?.click()
-})()`)
+await closeConsole(popup)
+await popup.waitFor(
+  `document.querySelectorAll('.slide-row').length === 3`,
+  5_000,
+  'the three slides in the preview window',
+)
 await popup.waitFor(
   `document.querySelector('.position')?.textContent.trim() === 'Slide 1 of 3'`,
-  8_000,
-  'the detached preview to show the built deck position',
+  5_000,
+  'the preview position after build',
 )
 assert.ok(
-  (await popup.evaluate(`document.querySelector('.empty p')?.textContent ?? ''`)).includes(
-    'not been rendered',
-  ),
-  'the detached preview should show the not-rendered state for a new slide',
+  (await main.evaluate(`Boolean(document.querySelector('.present .formatbar'))`)) &&
+    !(await main.evaluate(`Boolean(document.querySelector('.present .slides'))`)),
+  'the main Present tab should remain editor-only while the preview window builds',
 )
-console.log('detach: building a deck updates the detached preview')
+console.log('build: Build deck and the console live in the preview window')
 
-// Rendering a slide in main appears in the detached window.
-await main.clickButton('Render slide')
+// Render the selected slide and check the slide tree include toggle.
+await popup.clickButton('Render slide')
 await popup.waitFor(
   `document.querySelector('iframe.deck')?.src.includes('title=Overview')`,
   10_000,
-  'the Overview preview in the detached window',
+  'the Overview slide preview',
 )
+const thanksToggle = `(() => {
+  const row = [...document.querySelectorAll('.slide-row')]
+    .find((candidate) => candidate.innerText.includes('Thank you'))
+  if (!row) throw new Error('Thank you row is missing')
+  return row.querySelector('.include')
+})()`
+await popup.evaluate(`${thanksToggle}.click()`)
+await popup.waitFor(
+  `${thanksToggle}.getAttribute('aria-checked') === 'false'`,
+  3_000,
+  'the Thank you slide to be excluded',
+)
+assert.ok(
+  (await popup.evaluate(`document.querySelector('.slide-item.full')?.innerText ?? ''`)).includes('2/3'),
+  'the Full deck row does not show the subset',
+)
+await popup.evaluate(`${thanksToggle}.click()`)
+await popup.waitFor(
+  `${thanksToggle}.getAttribute('aria-checked') === 'true'`,
+  3_000,
+  'the Thank you slide to be included again',
+)
+console.log('slides: render slide and Render-Full include toggles work from the preview window')
 
-// Navigation from the detached window drives the main selection and render.
-await popup.evaluate(`document.querySelector('button[aria-label="Next slide"]').click()`)
-await popup.waitFor(
-  `document.querySelector('.position')?.textContent.trim() === 'Slide 2 of 3'`,
-  5_000,
-  'the detached preview to move to the Details slide',
-)
-await main.waitFor(
-  `document.querySelectorAll('.slide-row')[1]?.classList.contains('active')`,
-  5_000,
-  'the main slide list to follow the detached window',
-)
-await popup.waitFor(
-  `document.querySelector('iframe.deck') ? false : true`,
-  5_000,
-  'the unrendered Details slide to hide the old preview',
-)
-await main.clickButton('Render slide')
-await popup.waitFor(
-  `document.querySelector('iframe.deck')?.src.includes('title=Details')`,
-  10_000,
-  'the Details preview in the detached window',
-)
-
-// The detached slide picker also updates the main selection.
+// The </> button opens the slide source in the main window's Source tab.
 await popup.evaluate(`(() => {
-  const select = document.querySelector('.slide-select')
-  select.value = '0'
-  select.dispatchEvent(new Event('change', { bubbles: true }))
+  const row = [...document.querySelectorAll('.slide-row')]
+    .find((candidate) => candidate.innerText.includes('Details'))
+  row.querySelector('.source-btn').click()
 })()`)
-await popup.waitFor(
-  `document.querySelector('.position')?.textContent.trim() === 'Slide 1 of 3'`,
+await main.waitFor(
+  `document.querySelector('.pane-tab.active')?.textContent.trim() === 'Source'`,
   5_000,
-  'the detached picker to select Overview',
+  'the main Source tab after </> in the preview window',
 )
 await main.waitFor(
-  `document.querySelectorAll('.slide-row')[0]?.classList.contains('active')`,
-  5_000,
-  'the main slide list to select Overview',
-)
-await popup.waitFor(
-  `document.querySelector('iframe.deck')?.src.includes('title=Overview')`,
-  5_000,
-  'the Overview preview after picking it from the detached window',
-)
-console.log('detach: slide navigation and rendering stay in sync both ways')
-
-// Render-Full from the main window fills the detached preview.
-await main.evaluate(`document.querySelector('.slide-item.full').click()`)
-await popup.waitFor(
-  `document.querySelector('.position')?.textContent.trim() === 'Full deck'`,
-  5_000,
-  'the detached preview to switch to Full deck',
-)
-assert.ok(
-  (await popup.evaluate(`document.querySelector('.empty p')?.textContent ?? ''`)).includes(
-    'Render-Full',
-  ),
-  'the detached full deck should prompt for Render-Full',
-)
-await main.clickButton('Render-Full')
-await popup.waitFor(
-  `document.querySelector('iframe.deck')?.src.includes('/demo-present.html')`,
-  12_000,
-  'the full deck in the detached window',
-)
-assert.equal(
-  await main.evaluate(
-    `document.querySelector('.empty.detached')?.textContent.includes('Preview is in another window') ?? false`,
-  ),
-  true,
-  'the main window should keep the detached placeholder while Render-Full runs',
-)
-// Close the build console so the preview toolbar is uncovered for later clicks.
-await main.evaluate(`(() => {
-  const panel = document.querySelector('.panel[aria-label="Present build console"]')
-  if (!panel) return
-  const close = [...panel.querySelectorAll('button')]
-    .find((candidate) => candidate.textContent.trim() === 'Close')
-  close?.click()
-})()`)
-await sleep(200)
-console.log('detach: Render-Full updates the detached window')
-
-// Full screen must enter and leave inside the detached window.
-await popup.clickButton('Full screen')
-await popup.waitFor(
-  `[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Exit full screen')`,
-  3_000,
-  'the detached full screen mode',
-)
-await popup.clickButton('Exit full screen')
-await popup.waitFor(
-  `[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Full screen')`,
-  3_000,
-  'leaving detached full screen mode',
-)
-console.log('detach: full screen works inside the detached window')
-
-// Re-attach from the detached window restores the inline preview.
-await popup.clickButton('Re-attach')
-await main.waitFor(
-  `document.querySelector('.empty.detached') ? false : true`,
-  5_000,
-  'the main inline preview to return after Re-attach',
-)
-await main.waitFor(
-  `document.querySelector('.preview-body iframe.deck')?.src.includes('/demo-present.html')`,
-  5_000,
-  'the inline full deck after Re-attach',
-)
-await main.waitFor(
-  `[...document.querySelectorAll('.preview .head button')].some((b) => b.textContent.trim() === 'Detach')`,
-  5_000,
-  'the Detach button to return to the main toolbar',
-)
-popup.close()
-await sleep(300)
-assert.equal(
-  (await listPages()).some((page) => page.url.includes('present-preview=1')),
-  false,
-  'the detached window should close after Re-attach',
-)
-console.log('reattach: Re-attach restores the inline preview and closes the window')
-
-// Closing the detached window from its own window chrome also restores main.
-await main.clickButtonTrusted('Detach')
-const second = await waitForPopupTarget()
-popup = second.client
-await popup.waitFor(
-  `document.querySelector('iframe.deck')?.src.includes('/demo-present.html')`,
+  `document.querySelector('.source .cm-content')?.innerText.includes('Details')`,
   8_000,
-  'the reopened detached full deck',
+  'the Details qmd in the main Source tab',
 )
-// Simulate another display resolution: the detached preview should fill it.
+await main.evaluate(`document.querySelector('.pane-tab[role="tab"]')?.click()`)
+await main.waitFor(
+  `Boolean(document.querySelector('.present .formatbar'))`,
+  5_000,
+  'the main Builder tab to return',
+)
+console.log('slides: </> opens the slide qmd in the main window Source tab')
+
+// Clicking Preview while already open focuses the same window (no duplicate).
+await main.clickButton('Preview')
+await sleep(500)
+assert.equal(
+  (await listPages(cdp)).filter((page) => page.url.includes('present-preview=1')).length,
+  1,
+  'clicking Preview again should not open a second preview window',
+)
+console.log('preview: clicking Preview again focuses the existing window')
+
+// Another display resolution: the slides tree and preview fill the window.
 await popup.send('Emulation.setDeviceMetricsOverride', {
-  width: 960,
-  height: 540,
+  width: 1024,
+  height: 640,
   deviceScaleFactor: 1,
   mobile: false,
 })
-await sleep(250)
-const deckBox = await popup.evaluate(`(() => {
+await sleep(300)
+const boxes = await popup.evaluate(`(() => {
+  const slides = document.querySelector('.slides')?.getBoundingClientRect()
+  const preview = document.querySelector('.preview')?.getBoundingClientRect()
   const frame = document.querySelector('iframe.deck')?.getBoundingClientRect()
-  return frame ? { width: frame.width, height: frame.height } : null
+  return {
+    slides: slides ? { width: slides.width, height: slides.height } : null,
+    preview: preview ? { width: preview.width, height: preview.height } : null,
+    frame: frame ? { width: frame.width, height: frame.height } : null,
+  }
 })()`)
 assert.ok(
-  deckBox && deckBox.width > 800 && deckBox.height > 400,
-  `the detached preview did not fill the resized window: ${JSON.stringify(deckBox)}`,
+  boxes.slides && boxes.slides.width > 170 && boxes.slides.height > 500,
+  `the slide tree did not fill the preview window: ${JSON.stringify(boxes)}`,
+)
+assert.ok(
+  boxes.preview && boxes.preview.width > 700 && boxes.preview.height > 500,
+  `the preview did not fill the preview window: ${JSON.stringify(boxes)}`,
+)
+assert.ok(
+  boxes.frame && boxes.frame.width > 600 && boxes.frame.height > 300,
+  `the slide iframe did not scale to the window: ${JSON.stringify(boxes)}`,
 )
 await popup.screenshot(outPopup)
-await closeTarget(second.page.id)
+console.log('resolution: the preview window lays out at another display size')
+
+// Closing the preview window leaves the editor and OpenCode in main.
+await popup.clickButton('Close preview')
+assert.equal(await waitForPopupGone(cdp), true, 'Close preview did not close the window')
 await main.waitFor(
-  `document.querySelector('.empty.detached') ? false : true`,
+  `document.querySelector('.preview-open')?.classList.contains('active') ? false : true`,
   5_000,
-  'the main inline preview to return after closing the detached window',
+  'the Preview button to leave its active state',
 )
-await main.waitFor(
-  `document.querySelector('.preview-body iframe.deck')?.src.includes('/demo-present.html')`,
-  5_000,
-  'the inline full deck after closing the detached window',
+assert.ok(
+  await main.evaluate(`Boolean(document.querySelector('.present .formatbar'))`),
+  'the main editor should remain after closing the preview window',
+)
+assert.ok(
+  await main.evaluate(`Boolean(document.querySelector('.chat-pane'))`),
+  'the OpenCode pane should remain after closing the preview window',
 )
 popup.close()
-console.log('detach: closing the window restores the inline preview at any resolution')
+console.log('close: closing the preview window leaves the editor and OpenCode in main')
 
-// Bring back from the main placeholder closes the detached window.
-await sleep(300)
-await main.clickButtonTrusted('Detach')
-const third = await waitForPopupTarget()
+// Reopening restores the slides tree and preview state.
+const second = await openPreviewFromMain(cdp, main)
+popup = second.client
+await popup.waitFor(
+  `document.querySelectorAll('.slide-row').length === 3`,
+  5_000,
+  'the deck in the reopened preview window',
+)
+await popup.waitFor(
+  `document.querySelector('iframe.deck')?.src.includes('title=Overview')`,
+  8_000,
+  'the rendered Overview preview in the reopened window',
+)
+console.log('reopen: the preview window returns with the current deck state')
+
+// Simulate closing the window from its title bar; main must notice.
+popup.close()
+await closeTarget(cdp, second.page.id)
+assert.equal(await waitForPopupGone(cdp), true, 'the preview window target is still open')
+await main.waitFor(
+  `document.querySelector('.preview-open')?.classList.contains('active') ? false : true`,
+  5_000,
+  'the Preview button to clear after the window is closed externally',
+)
+assert.equal(await waitForPopupGone(cdp), true, 'the preview window target is still open')
+console.log('close: closing the preview window externally clears the Preview button')
+
+// The Present console shortcut opens the preview window with its console.
+await main.evaluate(
+  `(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'P',
+      code: 'KeyP',
+      metaKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    }))
+  })()`,
+  true,
+)
+const third = await waitForPopupTarget(cdp)
 popup = third.client
 await popup.waitFor(
-  `document.querySelector('iframe.deck')?.src.includes('/demo-present.html')`,
-  8_000,
-  'the detached full deck on the third open',
-)
-await main.clickButton('Bring back')
-await main.waitFor(
-  `document.querySelector('.empty.detached') ? false : true`,
+  `document.querySelector('.panel[aria-label="Present build console"]') ? true : false`,
   5_000,
-  'the main inline preview to return after Bring back',
+  'the console from the Present console shortcut',
 )
-await sleep(500)
-assert.equal(
-  (await listPages()).some((page) => page.url.includes('present-preview=1')),
-  false,
-  'Bring back should close the detached window',
-)
+await closeConsole(popup)
+await popup.clickButton('Close preview')
+assert.equal(await waitForPopupGone(cdp), true, 'the preview window did not close')
 popup.close()
-console.log('reattach: Bring back in the main window closes the detached window')
+console.log('shortcut: Open Present build console opens the preview window with its console')
 
+// Leaving the Present stage closes the preview window.
+const fourth = await openPreviewFromMain(cdp, main)
+await main.waitFor(
+  `document.querySelector('[data-stage="instruct"]') ? true : false`,
+  3_000,
+  'the Instructions tab',
+)
+await main.evaluate(`document.querySelector('[data-stage="instruct"]').click()`)
+assert.equal(await waitForPopupGone(cdp), true, 'leaving Present did not close the preview window')
+fourth.client.close()
+console.log('leave: switching away from Present closes the preview window')
+
+await main.evaluate(`document.querySelector('[data-stage="present"]').click()`)
+await main.waitFor(
+  `document.querySelector('.present .preview-open') ? true : false`,
+  5_000,
+  'the Present tab to return',
+)
+await sleep(300)
 await main.screenshot(outMain)
 console.log(`screenshots: ${outMain}, ${outPopup}`)
 main.close()
