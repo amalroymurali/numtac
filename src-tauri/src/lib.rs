@@ -14,11 +14,13 @@
 pub mod agent_bridge;
 pub mod agent_live;
 pub mod agent_runner;
+pub mod billboard;
 pub mod chapter_index;
 pub mod decision_log;
 pub mod error;
 pub mod fs_guard;
 pub mod insert_live;
+pub mod mandates;
 pub mod opencode_web;
 pub mod param_index;
 pub mod present;
@@ -156,6 +158,17 @@ pub fn run() {
             commands::create_chapter,
             commands::save_stage_file,
             commands::read_stage_file,
+            commands::billboard_read,
+            commands::billboard_add_card,
+            commands::billboard_update_card,
+            commands::billboard_remove_card,
+            commands::billboard_restore_card,
+            commands::billboard_move_card,
+            commands::billboard_move_section,
+            commands::billboard_propose_sign,
+            commands::billboard_propose_retire,
+            commands::billboard_generate_card,
+            commands::billboard_mandates,
             commands::audit_web_edit,
             commands::present_export_pdf,
             commands::start_preview_server,

@@ -7,6 +7,7 @@
   import { ui } from '../ui.svelte'
   import { webEditAudit } from '../webEditAudit.svelte'
   import AgentPinBrace from './AgentPinBrace.svelte'
+  import BillboardStage from './BillboardStage.svelte'
   import DashboardStage from './DashboardStage.svelte'
   import DecisionsStage from './DecisionsStage.svelte'
   import OpenCodePane from './OpenCodePane.svelte'
@@ -74,9 +75,12 @@
     <div class="empty">
       <h2>Open a study root</h2>
       <p>
-        A study root contains <code>chapter-*</code> folders, each holding exactly
-        eight files — seven <code>.qmd</code> panels plus <code>dashboard.html</code>
-        — and the <code>code/</code>, <code>data/</code> and <code>plots/</code>
+        A study root contains <code>chapter-*</code> folders, each holding the
+        stage files (<code>instruct.qmd</code>, <code>decisions.qmd</code>,
+        <code>scratchpad.qmd</code>, <code>results.qmd</code>, <code>draft.qmd</code>,
+        <code>publish.qmd</code>, <code>present.qmd</code> and
+        <code>dashboard.html</code>), an optional <code>billboard.qmd</code>, and
+        the <code>code/</code>, <code>data/</code> and <code>plots/</code>
         folders.
       </p>
       <p class="muted">Use <kbd>⌘O</kbd> or the button in the toolbar.</p>
@@ -109,6 +113,8 @@
     <ProseStage {chapter} stage={study.stage} />
   {:else if study.stage === 'scratchpad'}
     <ScratchpadStage {chapter} />
+  {:else if study.stage === 'billboard'}
+    <BillboardStage {chapter} />
   {:else if study.stage === 'decisions'}
     <DecisionsStage {chapter} />
   {:else if study.stage === 'dashboard'}

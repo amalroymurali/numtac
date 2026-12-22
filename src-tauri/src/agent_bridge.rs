@@ -85,6 +85,16 @@ fn push_editor_contract(prompt: &mut String) {
     prompt.push_str(EDITOR_WRITING_CONTRACT);
 }
 
+/// Prepends the chapter's signed BillBoard mandates, when any card is in force.
+fn push_mandates(prompt: &mut String, chapter: &Path) {
+    if let Ok(block) = crate::mandates::prompt_block(chapter) {
+        if !block.trim().is_empty() {
+            prompt.push_str(&block);
+            prompt.push_str("\n\n");
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCall {
@@ -134,7 +144,7 @@ pub fn run(
     decision: &Decision,
     task_override: Option<String>,
 ) -> AppResult<AgentRun> {
-    let (id, parameters) = authorise(decision)?;
+    let (id, parameters) = authorise(chapter, decision)?;
     let agent = allowed_agent(&parameters)?;
 
     let task = task_override
@@ -203,7 +213,7 @@ pub fn run_live(
     cancel: Arc<AtomicBool>,
     stop: Option<Arc<AtomicBool>>,
 ) -> AppResult<AgentRun> {
-    let (id, parameters) = authorise(decision)?;
+    let (id, parameters) = authorise(chapter, decision)?;
     let agent = allowed_agent(&parameters)?;
 
     let task = parameters
@@ -290,10 +300,10 @@ pub fn chat_live(
     observer: StreamObserver,
     cancel: Arc<AtomicBool>,
 ) -> AppResult<AgentRun> {
-    let (id, parameters) = authorise(decision)?;
+    let (id, parameters) = authorise(chapter, decision)?;
     let agent = allowed_agent(&parameters)?;
     let chapter = canonical(chapter)?;
-    let prompt = build_followup_prompt(message);
+    let prompt = build_followup_prompt(&chapter, message);
     let spawned = execute_session_streaming(
         &chapter,
         &agent,
@@ -356,9 +366,11 @@ fn agent_run_from(
     }
 }
 
-fn build_followup_prompt(message: &str) -> String {
-    let mut prompt = "# NumTacStudio build follow-up\n\n\
-         You are continuing the build session for this chapter. The working directory is still the chapter.\n\n\
+fn build_followup_prompt(chapter: &Path, message: &str) -> String {
+    let mut prompt = "# NumTacStudio build follow-up\n\n".to_string();
+    push_mandates(&mut prompt, chapter);
+    prompt.push_str(
+        "You are continuing the build session for this chapter. The working directory is still the chapter.\n\n\
          ## Rules\n\n\
          - Read the `numtac-scratchpad` skill before you start. It defines where and how to record the code you write and run.\n\
          - You may write inside `code/`, `data/`, `plots/` and to the chapter's `dashboard.html`.\n\
@@ -366,8 +378,8 @@ fn build_followup_prompt(message: &str) -> String {
          - The scratchpad is an append-only log. The brief carries it in full when it fits; if the panel says it was capped, read the rest of `scratchpad.qmd` from the chapter in chunks.\n\
          - Never edit `decisions.qmd`, `instruct.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd` or `present.qmd`: the scientist owns them and `decisions.qmd` is append-only.\n\
          - Do not modify anything outside the chapter directory.\n\
-         - Make the change the scientist asks for, then reply with a short summary of what you changed and why."
-        .to_string();
+         - Make the change the scientist asks for, then reply with a short summary of what you changed and why.",
+    );
     push_editor_contract(&mut prompt);
     prompt.push_str("\n\n## The scientist's message\n\n");
     prompt.push_str(message.trim());
@@ -396,7 +408,7 @@ pub fn insert(
         ));
     }
 
-    let (id, parameters) = authorise(decision)?;
+    let (id, parameters) = authorise(chapter, decision)?;
     let agent = allowed_agent(&parameters)?;
 
     let instruction = parameters
@@ -430,6 +442,7 @@ pub fn insert(
             ),
         ));
     }
+    crate::mandates::validate_prose(&chapter, &insertion)?;
 
     let label = outcome_label(&spawned);
     append_insert_log(
@@ -462,6 +475,116 @@ pub fn insert(
     Ok((run, insertion))
 }
 
+/// Asks the read-only card agent to extract a BillBoard draft card from a
+/// selected passage. Nothing is written; the caller shows the draft for
+/// confirmation before adding it to the canvas.
+pub fn generate_billboard_card(
+    chapter: &Path,
+    stage: &str,
+    selection: &str,
+    before: &str,
+    after: &str,
+) -> AppResult<crate::billboard::CardDraft> {
+    if selection.trim().is_empty() {
+        return Err(AppError::new(
+            "emptySelection",
+            "select a passage or place the cursor on a line before creating a card",
+        ));
+    }
+    let chapter = canonical(chapter)?;
+    let mut prompt = String::new();
+    prompt.push_str("# NumTacStudio BillBoard card request\n\n");
+    push_mandates(&mut prompt, &chapter);
+    prompt.push_str(&format!("## Source stage\n\n{stage}.qmd\n\n"));
+    prompt.push_str("## Selected passage\n\n~~~markdown\n");
+    prompt.push_str(selection.trim());
+    prompt.push_str("\n~~~\n\n## Surrounding context (before)\n\n~~~markdown\n");
+    prompt.push_str(before.trim());
+    prompt.push_str("\n~~~\n\n## Surrounding context (after)\n\n~~~markdown\n");
+    prompt.push_str(after.trim());
+    prompt.push_str(
+        "\n~~~\n\n## Rules\n\n\
+         - Extract the variables and their values from the selected passage into one BillBoard card.\n\
+         - Answer with ONE JSON object and nothing else, no code fence, no commentary.\n\
+         - Shape: {\"title\":\"Short user-facing card title\",\"rows\":[{\"variable\":\"name\",\"value\":\"value as written\"}]}.\n\
+         - Keep variable names in the chapter's notation (dotted names like `mesh.dx`, math symbols like `Re_tau`).\n\
+         - Keep values exactly as written, including units (`1.0 mm`, `180`, `8pi`).\n\
+         - Omit prose, explanations and quantities that are not asserted in the passage.\n\
+         - If the passage does not state a variable/value pair, return {\"title\":\"\",\"rows\":[]}.\n",
+    );
+    let id = signing::new_id();
+    let spawned = execute(
+        &chapter,
+        "opencode",
+        None,
+        &prompt,
+        &format!("numtac-billboard-card-{id}.md"),
+        false,
+        120,
+        "Answer the attached BillBoard card request with one JSON object and nothing else.",
+    )?;
+    if spawned.cancelled {
+        return Err(AppError::new("cancelled", "the card generation was stopped"));
+    }
+    if let Some(error) = spawned.parsed.error.as_deref() {
+        return Err(AppError::new(
+            "cardAgentError",
+            format!("the card agent failed: {error}"),
+        ));
+    }
+    let draft = parse_card_draft(&spawned.parsed.text)?;
+    Ok(crate::billboard::CardDraft {
+        title: draft.0,
+        rows: draft.1,
+        source: Some(format!("{stage}.qmd")),
+    })
+}
+
+fn parse_card_draft(answer: &str) -> AppResult<(String, Vec<crate::billboard::CardRow>)> {
+    let cleaned = clean_insertion(answer);
+    let value: Value = serde_json::from_str(&cleaned).map_err(|err| {
+        AppError::new(
+            "badCardDraft",
+            format!("the card agent did not return valid JSON: {err}"),
+        )
+    })?;
+    let title = value
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mut rows = Vec::new();
+    if let Some(items) = value.get("rows").and_then(Value::as_array) {
+        for item in items {
+            let variable = item
+                .get("variable")
+                .or_else(|| item.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let value = item
+                .get("value")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| item.get("value").and_then(Value::as_number).map(|n| n.to_string()))
+                .unwrap_or_default();
+            let value = value.trim().to_string();
+            if !variable.is_empty() && !value.is_empty() {
+                rows.push(crate::billboard::CardRow { variable, value });
+            }
+        }
+    }
+    if title.is_empty() && rows.is_empty() {
+        return Err(AppError::new(
+            "emptyCardDraft",
+            "the card agent found no variable/value pair in the selection",
+        ));
+    }
+    Ok((title, rows))
+}
+
 /// Asks the agent for a one-line surprise or decision entry.
 ///
 /// Runs without `--auto`: the drafting agent can only answer with text. The
@@ -473,7 +596,7 @@ pub fn draft(
     kind: &str,
     instruction: &str,
 ) -> AppResult<(AgentRun, String)> {
-    let (id, parameters) = authorise(decision)?;
+    let (id, parameters) = authorise(chapter, decision)?;
     let agent = allowed_agent(&parameters)?;
     if kind != "surprise" && kind != "decision" {
         return Err(AppError::new(
@@ -540,7 +663,7 @@ pub fn draft(
 /// writes `present-master.qmd` plus `present-slides-N.qmd` under `_site/`.
 /// The model never touches the chapter itself.
 pub fn present_build(chapter: &Path, decision: &Decision) -> AppResult<(AgentRun, String)> {
-    let (id, parameters) = authorise(decision)?;
+    let (id, parameters) = authorise(chapter, decision)?;
     let agent = allowed_agent(&parameters)?;
     let chapter = canonical(chapter)?;
     let prompt = build_present_prompt(&chapter)?;
@@ -607,10 +730,10 @@ pub fn present_master(
     master: &str,
     slides: &[(String, String)],
 ) -> AppResult<(AgentRun, String)> {
-    let (id, parameters) = authorise(decision)?;
+    let (id, parameters) = authorise(chapter, decision)?;
     let agent = allowed_agent(&parameters)?;
     let chapter = canonical(chapter)?;
-    let prompt = build_master_prompt(master, slides);
+    let prompt = build_master_prompt(&chapter, master, slides);
     let spawned = execute(
         &chapter,
         &agent,
@@ -774,6 +897,7 @@ fn build_index_prompt(chapter: &Path, blocks: &[Decision], known: &[String]) -> 
         .unwrap_or("chapter");
     let mut prompt = String::new();
     prompt.push_str("# NumTacStudio parameter index\n\n");
+    push_mandates(&mut prompt, chapter);
     prompt.push_str(&format!("Chapter: {chapter_name}\n\n"));
     prompt.push_str(
         "You read a scientific-computing decision log. For every block, name the quantities it chose a value for.\n\n",
@@ -891,7 +1015,7 @@ fn normalise_depends(names: &[String]) -> Vec<String> {
     out
 }
 
-fn authorise(decision: &Decision) -> AppResult<(String, AgentParameters)> {
+fn authorise(chapter: &Path, decision: &Decision) -> AppResult<(String, AgentParameters)> {
     let id = decision
         .id
         .clone()
@@ -912,6 +1036,7 @@ fn authorise(decision: &Decision) -> AppResult<(String, AgentParameters)> {
             format!("the signature on decision {id} does not verify"),
         ));
     }
+    crate::mandates::validate_execution(chapter, decision)?;
 
     let parameters: AgentParameters =
         serde_json::from_str(decision.parameters.as_deref().unwrap_or("{}")).unwrap_or_default();
@@ -1577,7 +1702,9 @@ fn truncate_chars(text: &str, limit: usize) -> String {
 /// The brief handed to the agent: the task, the prose documents, the rules.
 fn build_prompt(chapter: &Path, task: &str) -> AppResult<String> {
     let mut prompt = String::new();
-    prompt.push_str("# NumTacStudio chapter brief\n\n## Task\n\n");
+    prompt.push_str("# NumTacStudio chapter brief\n\n");
+    push_mandates(&mut prompt, chapter);
+    prompt.push_str("## Task\n\n");
     prompt.push_str(task.trim());
     prompt.push_str("\n\n## Chapter documents\n\n");
 
@@ -1618,7 +1745,9 @@ pub(crate) fn build_insert_prompt(
     document: &str,
 ) -> AppResult<String> {
     let mut prompt = String::new();
-    prompt.push_str("# NumTacStudio insertion request\n\n## Stage\n\n");
+    prompt.push_str("# NumTacStudio insertion request\n\n");
+    push_mandates(&mut prompt, chapter);
+    prompt.push_str("## Stage\n\n");
     prompt.push_str(stage);
     prompt.push_str(".qmd\n\n## Instruction\n\n");
     prompt.push_str(instruction.trim());
@@ -1662,6 +1791,7 @@ pub(crate) fn build_present_prompt(chapter: &Path) -> AppResult<String> {
 
     let mut prompt = String::new();
     prompt.push_str("# NumTacStudio presentation build\n\n");
+    push_mandates(&mut prompt, chapter);
     prompt.push_str("## The scientist's present.qmd\n\n");
     prompt.push_str("~~~markdown\n");
     prompt.push_str(present.trim_end());
@@ -1714,9 +1844,10 @@ pub(crate) fn build_present_prompt(chapter: &Path) -> AppResult<String> {
 }
 
 /// The brief for the Render-Full master check.
-pub(crate) fn build_master_prompt(master: &str, slides: &[(String, String)]) -> String {
+pub(crate) fn build_master_prompt(chapter: &Path, master: &str, slides: &[(String, String)]) -> String {
     let mut prompt = String::new();
     prompt.push_str("# NumTacStudio presentation master check\n\n");
+    push_mandates(&mut prompt, chapter);
     prompt.push_str("## Current present-master.qmd\n\n~~~markdown\n");
     prompt.push_str(master.trim_end());
     prompt.push_str("\n~~~\n\n## Slide files\n\n");
@@ -1764,7 +1895,9 @@ fn append_plot_inventory(prompt: &mut String, chapter: &Path) {
 /// The brief for a one-line surprise/decision entry.
 fn build_draft_prompt(chapter: &Path, kind: &str, instruction: &str) -> AppResult<String> {
     let mut prompt = String::new();
-    prompt.push_str("# NumTacStudio entry draft\n\n## Kind\n\n");
+    prompt.push_str("# NumTacStudio entry draft\n\n");
+    push_mandates(&mut prompt, chapter);
+    prompt.push_str("## Kind\n\n");
     prompt.push_str(kind);
     prompt.push_str("\n\n## Instruction\n\n");
     prompt.push_str(instruction.trim());
@@ -2299,7 +2432,7 @@ pub fn chat(
     session_id: Option<&str>,
     message: &str,
 ) -> AppResult<(AgentRun, String)> {
-    let (id, parameters) = authorise(decision)?;
+    let (id, parameters) = authorise(chapter, decision)?;
     let agent = allowed_agent(&parameters)?;
     if agent != "opencode" {
         return Err(AppError::new(
@@ -2378,11 +2511,16 @@ pub fn chat(
 fn build_chat_prompt(chapter: &Path, message: &str, first: bool) -> AppResult<String> {
     let message = message.trim();
     if !first {
-        return Ok(message.to_string());
+        let mandates = crate::mandates::prompt_block(chapter).unwrap_or_default();
+        if mandates.trim().is_empty() {
+            return Ok(message.to_string());
+        }
+        return Ok(format!("{}\n\n---\n\n{message}", mandates.trim_end()));
     }
 
     let mut prompt = String::new();
     prompt.push_str("# NumTacStudio chat — read-only\n\n");
+    push_mandates(&mut prompt, chapter);
     prompt.push_str("You are in the chapter directory. The chapter files are listed below; read the ones you need.\n\n");
     prompt.push_str("## Rules\n\n");
     prompt.push_str("- This chat is **read-only**. Never create, edit, move or delete a file.\n");
@@ -3290,7 +3428,9 @@ mod tests {
 
     #[test]
     fn the_followup_prompt_allows_only_the_scratchpad() {
-        let prompt = build_followup_prompt("run the azimuthal average");
+        let tmp = tempfile::tempdir().unwrap();
+        let chapter = valid_chapter(tmp.path());
+        let prompt = build_followup_prompt(&chapter, "run the azimuthal average");
         assert!(prompt.contains("numtac-scratchpad"));
         assert!(prompt.contains("You may add to `scratchpad.qmd` only"));
         assert!(prompt.contains("carries it in full when it fits"));
@@ -3310,7 +3450,7 @@ mod tests {
         )
         .unwrap();
         let build = build_prompt(&chapter, "Write the section").unwrap();
-        let followup = build_followup_prompt("run the azimuthal average");
+        let followup = build_followup_prompt(&chapter, "run the azimuthal average");
         let chat = build_chat_prompt(&chapter, "What does this mean?", true).unwrap();
 
         for (name, prompt) in [

@@ -74,7 +74,7 @@ pub fn open_study(root: &str) -> AppResult<StudyIndex> {
         )
     })?;
 
-    let mut warnings = Vec::new();
+    let warnings = Vec::new();
     let mut candidates: Vec<(String, PathBuf)> = Vec::new();
 
     let read_dir = fs::read_dir(&root).map_err(|err| {
@@ -248,7 +248,7 @@ pub fn create_chapter(
             "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{0}</title>\n</head>\n<body>\n<main><h1>{0}</h1></main>\n</body>\n</html>\n",
             html_escape(&title)
         );
-        let files: [(&str, &str); 8] = [
+        let files: [(&str, &str); 9] = [
             ("instruct.qmd", &instruct),
             ("decisions.qmd", ""),
             ("scratchpad.qmd", "# ScratchPad\n\n"),
@@ -257,6 +257,7 @@ pub fn create_chapter(
             ("publish.qmd", "# Publish\n\n"),
             ("present.qmd", "# Present\n\n"),
             ("dashboard.html", &dashboard),
+            ("billboard.qmd", "# BillBoard\n\n"),
         ];
         for (name, content) in files {
             fs::write(target.join(name), content)

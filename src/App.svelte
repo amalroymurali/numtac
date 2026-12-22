@@ -47,7 +47,7 @@
     await study.reload()
   }
 
-  /** The eight panels in the order the tab strip shows them. */
+  /** The nine panels in the order the tab strip shows them. */
   function stageAt(index: number): Stage | null {
     const order: Stage[] = [...ui.stageOrder, 'dashboard', 'decisions']
     return order[index] ?? null
@@ -57,7 +57,7 @@
     if (!event.metaKey) return
     const key = event.key.toLowerCase()
 
-    if (/^[1-8]$/.test(key)) {
+    if (/^[1-9]$/.test(key)) {
       const stage = stageAt(Number(key) - 1)
       if (stage) {
         event.preventDefault()

@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { agentChat, agentRunView, cancelAgentRun, completeDecision, decide, deleteEntry, editDecision, jobSetHost, jobStatus, listDecisions, listExecutions, proposeEntry, runDecision, startAgentQueue, submitJob, type AgentRunView, type ChapterEntry, type Decision, type ExecutionEntry, type ValuePair } from '../api'
   import { activity } from '../activity.svelte'
+  import { billboard } from '../billboard.svelte'
   import { scratchDraft } from '../scratchDraft.svelte'
   import { study } from '../study.svelte'
   import { docs } from '../docs.svelte'
@@ -255,8 +256,14 @@
    * Editable until an execution record exists, whatever the current answer is:
    * a rejected or postponed decision can be rewritten and proposed again.
    */
+  function isMandateDecision(item: Decision): boolean {
+    const action = (item.action ?? '').trim()
+    return action === 'sign_card' || action === 'retire_card'
+  }
+
   function canEdit(item: Decision): boolean {
     if (!item.id || locked) return false
+    if (isMandateDecision(item)) return false
     if (executionsFor(item.id).length > 0) return false
     return !activity.isRunning('decisions')
   }
@@ -432,6 +439,36 @@
     untrack(() => {
       void docs.load(target, 'decisions')
     })
+  })
+
+  onMount(() => {
+    const pending = billboard.takeNotice()
+    if (pending) notice = pending
+  })
+
+  // A BillBoard proposal link lands on the exact Decision row in this panel.
+  $effect(() => {
+    const nonce = billboard.focusNonce
+    const id = billboard.focusDecisionId
+    if (!nonce || !id) return
+    let cancelled = false
+    void (async () => {
+      await tick()
+      if (cancelled) return
+      if (!all.some((item) => item.id === id)) await refresh()
+      if (cancelled) return
+      if (!all.some((item) => item.id === id)) return
+      selectedId = id
+      await tick()
+      if (cancelled) return
+      const rows = [...document.querySelectorAll<HTMLElement>('tr[data-decision]')]
+      const row = rows.find((element) => element.dataset.decision === id)
+      row?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      if (billboard.focusDecisionId === id) billboard.focusDecisionId = null
+    })()
+    return () => {
+      cancelled = true
+    }
   })
 
   let logFingerprint = $derived(entry?.file?.fingerprint ?? '')
@@ -863,6 +900,26 @@
       <div class="banner error" role="alert">{actionError}</div>
     {:else if notice}
       <div class="banner ok" role="status">{notice}</div>
+    {/if}
+
+    {#if billboard.advisories.length > 0}
+      <div class="banner warn mandate-advisories" role="status">
+        <div class="advisory-head">
+          <span>
+            <strong>BillBoard advisory</strong> — explicit conflicting assignments in the
+            prose stages (advisory only; they do not block signing):
+          </span>
+          <button type="button" onclick={() => billboard.dismissAdvisories()}>Dismiss</button>
+        </div>
+        <ul>
+          {#each billboard.advisories as conflict (`${conflict.file}:${conflict.line}:${conflict.variable}`)}
+            <li>
+              <code>{conflict.file}:{conflict.line}</code>
+              {conflict.variable} = {conflict.found} (card "{conflict.card}" mandates {conflict.mandated})
+            </li>
+          {/each}
+        </ul>
+      </div>
     {/if}
 
     {#if decisionsError}
@@ -1426,6 +1483,44 @@
   .banner.error {
     color: var(--danger);
     background: color-mix(in srgb, var(--danger) 10%, var(--panel));
+  }
+
+  .banner.warn {
+    color: var(--warn);
+    background: color-mix(in srgb, var(--warn) 11%, var(--panel));
+  }
+
+  .mandate-advisories {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  .advisory-head {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    justify-content: space-between;
+  }
+
+  .advisory-head button {
+    appearance: none;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 0.7rem;
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
+  .mandate-advisories ul {
+    margin: 0;
+    padding-left: 1.05rem;
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    line-height: 1.45;
   }
 
   .table-wrap {

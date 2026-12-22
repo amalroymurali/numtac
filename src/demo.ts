@@ -19,6 +19,14 @@ import App from './App.svelte'
 import type {
   AgentRun,
   AgentRunView,
+  BillboardCard,
+  BillboardSection,
+  BillboardView,
+  CardMandate,
+  CardProposal,
+  CardProposalResult,
+  CardRetireResult,
+  CardRow,
   ChatTurn,
   Decision,
   ExecutionEntry,
@@ -31,6 +39,7 @@ import type {
   ParameterEntry,
   ParameterIndex,
   ParameterValue,
+  ProseConflict,
   ProvenanceReport,
   StageFile,
   StudyIndex,
@@ -980,6 +989,809 @@ function demoStamp(): string {
   return new Date().toISOString().slice(0, 19) + 'Z'
 }
 
+// ---------------------------------------------------------------------------
+// BillBoard demo backend: structured boards per chapter, resolved against the
+// same Decision log the Decisions panel uses.
+// ---------------------------------------------------------------------------
+
+type DemoCard = {
+  title: string
+  rows: CardRow[]
+  source: string | null
+  error?: string | null
+}
+
+type DemoBoard = {
+  exists: boolean
+  sections: Array<{ title: string; cards: DemoCard[] }>
+}
+
+type DemoMandate = {
+  title: string
+  rows: CardRow[]
+  decisionId: string | null
+  signedBy: string | null
+  signedAt: string | null
+}
+
+const demoBoards = new Map<string, DemoBoard>()
+demoBoards.set('chapter-01', {
+  exists: true,
+  sections: [
+    {
+      title: 'Domain',
+      cards: [
+        {
+          title: 'Domain baseline',
+          rows: [
+            { variable: 'Re_tau', value: '180' },
+            { variable: 'domain.length', value: '25 mm' },
+          ],
+          source: 'instruct.qmd:14',
+        },
+        {
+          title: 'Near-wall resolution',
+          rows: [
+            { variable: 'y_plus', value: '0.8' },
+            { variable: 'mesh.dx', value: '1.0 mm' },
+          ],
+          source: 'scratchpad.qmd:32',
+        },
+      ],
+    },
+    {
+      title: 'Mesh',
+      cards: [
+        {
+          title: 'Mesh baseline draft',
+          rows: [{ variable: 'mesh.dx', value: '1.5 mm' }],
+          source: 'instruct.qmd:21',
+        },
+      ],
+    },
+  ],
+})
+demoBoards.set('chapter-02', { exists: false, sections: [] })
+
+function demoBoard(chapterId: string): DemoBoard {
+  let board = demoBoards.get(chapterId)
+  if (!board) {
+    board = { exists: false, sections: [] }
+    demoBoards.set(chapterId, board)
+  }
+  return board
+}
+
+const DEMO_GREEK = [
+  'alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta',
+  'kappa', 'lambda', 'mu', 'nu', 'xi', 'pi', 'rho', 'sigma', 'tau', 'omega',
+]
+
+function demoNormTitle(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function demoNormVar(name: string): string {
+  let text = name.trim()
+  for (let i = 0; i < 4; i += 1) {
+    if (
+      text.length >= 2 &&
+      ((text.startsWith('$') && text.endsWith('$')) ||
+        (text.startsWith('`') && text.endsWith('`')) ||
+        (text.startsWith('*') && text.endsWith('*')))
+    ) {
+      text = text.slice(1, -1).trim()
+    } else break
+  }
+  for (const greek of DEMO_GREEK) {
+    text = text.replaceAll(`\\${greek}`, greek)
+  }
+  text = text.replace(/[{}]/g, '')
+  for (let i = 0; i < 4; i += 1) text = text.replace(/ _/g, '_').replace(/_ /g, '_')
+  return text.trim().replace(/\s+/g, ' ').toLowerCase()
+}
+
+function demoNormValue(value: string): string {
+  return value
+    .replace(/\u2212/g, '-')
+    .replace(/π/g, 'pi')
+    .trim()
+    .replace(/\s+/g, ' ')
+}
+
+function demoParseValue(value: string): { num: number; unit: string } | null {
+  const text = demoNormValue(value)
+  const match = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(.*)$/.exec(text)
+  if (!match) return null
+  const num = Number(match[1])
+  if (!Number.isFinite(num)) return null
+  return { num, unit: match[2].trim() }
+}
+
+function demoValueEquivalent(left: string, right: string): boolean {
+  const a = demoNormValue(left)
+  const b = demoNormValue(right)
+  const pa = demoParseValue(a)
+  const pb = demoParseValue(b)
+  if (pa && pb) {
+    if (pa.unit !== pb.unit) return false
+    const scale = Math.max(Math.abs(pa.num), Math.abs(pb.num), 1)
+    return Math.abs(pa.num - pb.num) <= 1e-12 * scale
+  }
+  if (pa || pb) return false
+  return a.toLowerCase() === b.toLowerCase()
+}
+
+function demoRowsEquivalent(left: CardRow[], right: CardRow[]): boolean {
+  if (left.length !== right.length) return false
+  return left.every(
+    (row, index) =>
+      demoNormVar(row.variable) === demoNormVar(right[index].variable) &&
+      demoValueEquivalent(row.value, right[index].value),
+  )
+}
+
+function demoDecisionCardTitle(decision: Decision): string | null {
+  try {
+    const parsed = JSON.parse(decision.parameters ?? '{}')
+    const card = parsed?.card
+    return typeof card === 'string' && card.trim() ? card.trim() : null
+  } catch {
+    return null
+  }
+}
+
+function demoLifecycleBlocks(): Decision[] {
+  return decisionBlocksState.filter((block) => {
+    const action = (block.action ?? '').trim()
+    return action === 'sign_card' || action === 'retire_card'
+  })
+}
+
+function demoResolvedMandates(): {
+  active: Map<string, DemoMandate>
+  retired: Set<string>
+  proposals: Array<{
+    key: string
+    title: string
+    action: string
+    rows: CardRow[]
+    decision: Decision
+    line: number
+  }>
+} {
+  const latestSigned = new Map<string, { decision: Decision; action: string; title: string }>()
+  for (const block of demoLifecycleBlocks()) {
+    if (block.status !== 'SIGNED') continue
+    const action = (block.action ?? '').trim()
+    const title = demoDecisionCardTitle(block)
+    if (!title) continue
+    latestSigned.set(demoNormTitle(title), { decision: block, action, title })
+  }
+  const active = new Map<string, DemoMandate>()
+  const retired = new Set<string>()
+  for (const [key, entry] of latestSigned) {
+    if (entry.action === 'retire_card') {
+      retired.add(key)
+    } else {
+      active.set(key, {
+        title: entry.title,
+        rows: (entry.decision.values ?? []).map((pair) => ({
+          variable: pair.name,
+          value: pair.value,
+        })),
+        decisionId: entry.decision.id,
+        signedBy: entry.decision.signedBy,
+        signedAt: entry.decision.signedAt,
+      })
+    }
+  }
+
+  const latestById = new Map<string, Decision>()
+  const order: string[] = []
+  for (const block of decisionBlocksState) {
+    if (!block.id) continue
+    if (!latestById.has(block.id)) order.push(block.id)
+    latestById.set(block.id, block)
+  }
+  const proposals: Array<{
+    key: string
+    title: string
+    action: string
+    rows: CardRow[]
+    decision: Decision
+    line: number
+  }> = []
+  for (const id of order) {
+    const decision = latestById.get(id)
+    if (!decision || decision.status !== 'PROPOSED') continue
+    const action = (decision.action ?? '').trim()
+    if (action !== 'sign_card' && action !== 'retire_card') continue
+    const title = demoDecisionCardTitle(decision)
+    if (!title) continue
+    proposals.push({
+      key: demoNormTitle(title),
+      title,
+      action,
+      rows: action === 'sign_card'
+        ? (decision.values ?? []).map((pair) => ({ variable: pair.name, value: pair.value }))
+        : [],
+      decision,
+      line: decision.line ?? 0,
+    })
+  }
+  return { active, retired, proposals }
+}
+
+function demoProposalInfo(
+  proposal: {
+    action: string
+    rows: CardRow[]
+    decision: Decision
+    line: number
+  },
+  matchesCurrent: boolean,
+): CardProposal {
+  return {
+    decisionId: proposal.decision.id,
+    action: proposal.action,
+    rows: proposal.rows.map((row) => ({ ...row })),
+    timestamp: proposal.decision.timestamp,
+    matchesCurrent,
+    line: proposal.line,
+  }
+}
+
+function demoReadBillboard(chapterId: string): BillboardView {
+  const board = demoBoard(chapterId)
+  const { active, retired, proposals } = demoResolvedMandates()
+  const seenKeys = new Set<string>()
+  const counts = new Map<string, number>()
+  const parseErrors: string[] = []
+  const sections: BillboardSection[] = []
+
+  for (const section of board.sections) {
+    const cards: BillboardCard[] = []
+    for (const card of section.cards) {
+      const key = demoNormTitle(card.title)
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+      seenKeys.add(key)
+      const mandate = active.get(key)
+      const latestSign = [...proposals]
+        .reverse()
+        .find((proposal) => proposal.key === key && proposal.action === 'sign_card')
+      const latestRetire = [...proposals]
+        .reverse()
+        .find((proposal) => proposal.key === key && proposal.action === 'retire_card')
+      const signMatches = latestSign
+        ? demoRowsEquivalent(card.rows, latestSign.rows)
+        : false
+      const retireMatches = Boolean(latestRetire && mandate)
+      const error = card.error ?? null
+
+      let state: BillboardCard['state']
+      if (error) {
+        state = 'malformed'
+        parseErrors.push(`${card.title}: ${error}`)
+      } else if (mandate) {
+        if (demoRowsEquivalent(card.rows, mandate.rows)) {
+          state = retireMatches ? 'retiring' : 'signed'
+        } else if (signMatches) {
+          state = 'revising'
+        } else {
+          state = 'stale'
+        }
+      } else if (retired.has(key)) {
+        state = signMatches ? 'awaitingSignature' : 'retired'
+      } else if (signMatches) {
+        state = 'awaitingSignature'
+      } else {
+        state = 'draft'
+      }
+
+      const proposal = mandate
+        ? latestRetire
+          ? demoProposalInfo(latestRetire, retireMatches)
+          : latestSign
+            ? demoProposalInfo(latestSign, signMatches)
+            : null
+        : latestSign
+          ? demoProposalInfo(latestSign, signMatches)
+          : latestRetire
+            ? demoProposalInfo(latestRetire, false)
+            : null
+
+      cards.push({
+        title: card.title,
+        section: section.title,
+        rows: card.rows.map((row) => ({ ...row })),
+        source: card.source,
+        state,
+        mandate: mandate
+          ? {
+              title: mandate.title,
+              rows: mandate.rows.map((row) => ({ ...row })),
+              decisionId: mandate.decisionId,
+              signedBy: mandate.signedBy,
+              signedAt: mandate.signedAt,
+            }
+          : null,
+        proposal,
+        parseError: error,
+        missing: false,
+      })
+    }
+    sections.push({ title: section.title, cards, synthetic: false })
+  }
+
+  for (const [key, count] of counts) {
+    if (count > 1) {
+      parseErrors.push(
+        `duplicate card title: ${key} appears ${count} times; rename or remove the duplicates`,
+      )
+    }
+  }
+
+  const missingCards: BillboardCard[] = []
+  for (const [key, mandate] of active) {
+    if (seenKeys.has(key)) continue
+    const latestRetire = [...proposals]
+      .reverse()
+      .find((proposal) => proposal.key === key && proposal.action === 'retire_card')
+    missingCards.push({
+      title: mandate.title,
+      section: 'Signed mandates not on board',
+      rows: mandate.rows.map((row) => ({ ...row })),
+      source: null,
+      state: 'missing',
+      mandate: { ...mandate, rows: mandate.rows.map((row) => ({ ...row })) },
+      proposal: latestRetire ? demoProposalInfo(latestRetire, true) : null,
+      parseError: null,
+      missing: true,
+    })
+  }
+  if (missingCards.length > 0) {
+    sections.unshift({
+      title: 'Signed mandates not on board',
+      cards: missingCards,
+      synthetic: true,
+    })
+  }
+
+  return { exists: board.exists, sections, parseErrors }
+}
+
+function demoCustomConflict(
+  card: string,
+  variable: string,
+  mandated: string,
+  proposed: string,
+): never {
+  fail(
+    'mandateConflict',
+    `BillBoard card "${card}" mandates ${variable} = ${mandated}; this request has ${proposed}. Update the signed card first or use the mandated value.`,
+  )
+}
+
+function demoCheckValues(rows: ValuePair[] | CardRow[], active: Map<string, DemoMandate>) {
+  for (const row of rows) {
+    const name = 'variable' in row ? row.variable : row.name
+    const value = row.value
+    const key = demoNormVar(name)
+    for (const mandate of active.values()) {
+      const match = mandate.rows.find((item) => demoNormVar(item.variable) === key)
+      if (match && !demoValueEquivalent(value, match.value)) {
+        demoCustomConflict(mandate.title, match.variable, match.value, value)
+      }
+    }
+  }
+}
+
+function demoWalkParameters(
+  value: unknown,
+  inherited: { variable: string; card: string; mandated: string } | null,
+  active: Map<string, DemoMandate>,
+  state: { active: Map<string, DemoMandate> },
+): void {
+  if (Array.isArray(value)) {
+    for (const item of value) demoWalkParameters(item, inherited, active, state)
+    return
+  }
+  if (value && typeof value === 'object') {
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const keyNorm = demoNormVar(key)
+      let match: { variable: string; card: string; mandated: string } | null = null
+      for (const mandate of state.active.values()) {
+        const row = mandate.rows.find((candidate) => demoNormVar(candidate.variable) === keyNorm)
+        if (row) {
+          match = { variable: row.variable, card: mandate.title, mandated: row.value }
+          break
+        }
+      }
+      if (item !== null && typeof item !== 'object') {
+        if (match && (typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean')) {
+          if (!demoValueEquivalent(String(item), match.mandated)) {
+            demoCustomConflict(match.card, match.variable, match.mandated, String(item))
+          }
+        }
+      } else {
+        demoWalkParameters(item, match ?? inherited, active, state)
+      }
+    }
+    return
+  }
+  if (inherited && (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')) {
+    if (!demoValueEquivalent(String(value), inherited.mandated)) {
+      demoCustomConflict(inherited.card, inherited.variable, inherited.mandated, String(value))
+    }
+  }
+}
+
+function demoActiveRows(chapterId: string): Array<{
+  card: string
+  key: string
+  variable: string
+  value: string
+}> {
+  const { active } = demoResolvedMandates()
+  const rows: Array<{ card: string; key: string; variable: string; value: string }> = []
+  for (const mandate of active.values()) {
+    for (const row of mandate.rows) {
+      rows.push({
+        card: mandate.title,
+        key: demoNormVar(row.variable),
+        variable: row.variable,
+        value: row.value,
+      })
+    }
+  }
+  void chapterId
+  return rows
+}
+
+function demoCaptureToken(rest: string, mandated: string): string | null {
+  let text = rest.trimStart()
+  while (text.startsWith('$') || text.startsWith('`') || text.startsWith('*')) {
+    text = text.slice(1).trimStart()
+  }
+  if (!text) return null
+  const numeric = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(.*)$/.exec(text)
+  const mandatedUnit = demoParseValue(mandated)?.unit ?? ''
+  if (numeric) {
+    let captured = numeric[1]
+    const trailing = numeric[2].trimStart()
+    if (mandatedUnit && trailing) {
+      const unit = /^([A-Za-zµ°%/π][A-Za-zµ°%/^0-9π]*)/.exec(trailing)
+      if (unit) captured += ` ${unit[1]}`
+    }
+    return captured.replace(/[.,;)\]]+$/, '')
+  }
+  const token = /^[^\s,;)\]$`*]+/.exec(text)?.[0] ?? ''
+  const clean = token.replace(/[.,;)\]]+$/, '')
+  return clean || null
+}
+
+function demoVarVariants(raw: string): string[] {
+  const variants = [raw]
+  const braces = raw.replace(/\\/g, '')
+  if (braces !== raw) variants.push(braces)
+  const greekFree = raw.replace(/\\([a-z]+)/g, '$1')
+  if (greekFree !== raw) variants.push(greekFree)
+  const suffix = /^(.*)_([A-Za-z]+)$/.exec(raw)
+  if (suffix && DEMO_GREEK.includes(suffix[2])) {
+    variants.push(`${suffix[1]}_\\${suffix[2]}`, `${suffix[1]}_{\\${suffix[2]}}`)
+  }
+  return [...new Set(variants)]
+}
+
+function demoScanText(
+  chapterId: string,
+  text: string,
+  file: string,
+  only?: CardRow[],
+): ProseConflict[] {
+  const active = demoActiveRows(chapterId)
+  const rows = only
+    ? only.map((row) => ({
+        card: '',
+        key: demoNormVar(row.variable),
+        variable: row.variable,
+        value: row.value,
+      }))
+    : active
+  const conflicts: ProseConflict[] = []
+  const seen = new Set<string>()
+  const lines = text.split('\n')
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index]
+    const lineNumber = index + 1
+    if (line.includes('|')) {
+      const cells = line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim())
+      for (let i = 0; i + 1 < cells.length; i += 1) {
+        const key = demoNormVar(cells[i])
+        const row = rows.find((candidate) => candidate.key === key)
+        if (!row) continue
+        const found = cells[i + 1].replace(/^[`$*]+|[`$*]+$/g, '').trim()
+        if (found && !/^[-: ]+$/.test(found) && !demoValueEquivalent(found, row.value)) {
+          const id = `${lineNumber}:${row.key}`
+          if (!seen.has(id)) {
+            seen.add(id)
+            conflicts.push({
+              file,
+              line: lineNumber,
+              card: row.card || 'card',
+              variable: row.variable,
+              mandated: row.value,
+              found,
+            })
+          }
+        }
+      }
+    }
+    const lower = line.toLowerCase()
+    const marker = '[`$*]*'
+    for (const row of rows) {
+      for (const variant of demoVarVariants(row.variable.trim())) {
+        if (!variant) continue
+        const escaped = variant.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').toLowerCase()
+        const pattern = new RegExp(
+          `(^|[^a-z0-9_])${escaped}${marker}\\s*(?::=|=>|→|->|=|is set to)\\s*([^\\n]+)`,
+          'i',
+        )
+        const match = pattern.exec(lower)
+        if (!match) continue
+        const offset = match.index + match[1].length + escaped.length
+        let rest = line.slice(offset)
+        rest = rest.replace(/^[`$*]+/, '').trimStart()
+        const opMatch = /^(?::=|=>|→|->|=|is set to)\s*/i.exec(rest)
+        if (!opMatch) continue
+        const found = demoCaptureToken(rest.slice(opMatch[0].length), row.value)
+        if (!found) continue
+        if (!demoValueEquivalent(found, row.value)) {
+          const id = `${lineNumber}:${row.key}`
+          if (!seen.has(id)) {
+            seen.add(id)
+            conflicts.push({
+              file,
+              line: lineNumber,
+              card: row.card || 'card',
+              variable: row.variable,
+              mandated: row.value,
+              found,
+            })
+          }
+        }
+        break
+      }
+    }
+  }
+  return conflicts
+}
+
+function demoProposalAdvisories(chapterId: string, rows: CardRow[]): ProseConflict[] {
+  const stages = ['instruct', 'scratchpad', 'results', 'draft', 'publish', 'present']
+  const conflicts: ProseConflict[] = []
+  for (const stage of stages) {
+    const text = files.get(`${chapterId}::${stage}`)?.text ?? ''
+    if (!text) continue
+    conflicts.push(...demoScanText(chapterId, text, `${stage}.qmd`, rows))
+  }
+  return conflicts
+}
+
+let demoBillboardSeedId = 0
+
+function demoSeedCardDecision(
+  action: 'sign_card' | 'retire_card',
+  title: string,
+  rows: CardRow[],
+  stamp: string,
+): Decision {
+  demoBillboardSeedId += 1
+  const id = `mc-bb-${demoBillboardSeedId}`
+  const values: ValuePair[] = rows.map((row) => ({ name: row.variable, value: row.value }))
+  const what = action === 'sign_card'
+    ? `Sign BillBoard card "${title}"`
+    : `Retire BillBoard card "${title}"`
+  const why = 'Seeded BillBoard demo mandate.'
+  const block = `## Decision ${stamp} [SIGNED]\n- kind: decision\n- id: ${id}\n- action: ${action}\n- parameters: ${JSON.stringify({ card: title })}\n- signature: demo-${id}\n- signed-by: roymurali\n- signed-at: ${stamp}\n\n### What\n\n${what}\n\n### Why\n\n${why}${
+    values.length > 0
+      ? `\n\n### Values\n\n${values.map((pair) => `- ${pair.name} = ${pair.value}`).join('\n')}`
+      : ''
+  }`
+  const decision: Decision = {
+    kind: 'decision',
+    id,
+    heading: `## Decision ${stamp} [SIGNED]`,
+    timestamp: stamp,
+    status: 'SIGNED',
+    action,
+    parameters: JSON.stringify({ card: title }),
+    what,
+    why,
+    details: null,
+    outcome: null,
+    values,
+    signature: `demo-${id}`,
+    signedBy: 'roymurali',
+    signedAt: stamp,
+    line: 0,
+    raw: block,
+    verified: true,
+    historyCount: 1,
+  }
+  decisionsState.push(decision)
+  decisionBlocksState.push({ ...decision })
+  return decision
+}
+
+demoSeedCardDecision(
+  'sign_card',
+  'Domain baseline',
+  [
+    { variable: 'Re_tau', value: '180' },
+    { variable: 'domain.length', value: '25 mm' },
+  ],
+  '2026-12-20T09:00:00Z',
+)
+demoSeedCardDecision(
+  'sign_card',
+  'Legacy calibration',
+  [{ variable: 'C0', value: '347.19' }],
+  '2026-12-20T09:05:00Z',
+)
+
+function demoLifecycleProposal(
+  action: 'sign_card' | 'retire_card',
+  title: string,
+  rows: CardRow[],
+  why: string,
+): Decision {
+  const id = Math.random().toString(16).slice(2, 10)
+  const stamp = demoStamp()
+  const values: ValuePair[] = rows.map((row) => ({ name: row.variable, value: row.value }))
+  const parameters = JSON.stringify({ card: title })
+  const what = action === 'sign_card'
+    ? `Sign BillBoard card "${title}"`
+    : `Retire BillBoard card "${title}"`
+  const block = `## Decision ${stamp} [PROPOSED]\n- kind: decision\n- id: ${id}\n- action: ${action}\n- parameters: ${parameters}\n\n### What\n\n${what}\n\n### Why\n\n${why}${
+    values.length > 0
+      ? `\n\n### Values\n\n${values.map((pair) => `- ${pair.name} = ${pair.value}`).join('\n')}`
+      : ''
+  }`
+  const decision: Decision = {
+    kind: 'decision',
+    id,
+    heading: `## Decision ${stamp} [PROPOSED]`,
+    timestamp: stamp,
+    status: 'PROPOSED',
+    action,
+    parameters,
+    what,
+    why,
+    details: null,
+    outcome: null,
+    values,
+    signature: null,
+    signedBy: null,
+    signedAt: null,
+    line: 0,
+    raw: block,
+    verified: false,
+    historyCount: 1,
+  }
+  decisionsState.push(decision)
+  decisionBlocksState.push({ ...decision })
+  appendWorkbenchBlock(block)
+  return decision
+}
+
+function demoFindCard(
+  chapterId: string,
+  title: string,
+): { section: { title: string; cards: DemoCard[] }; card: DemoCard; index: number; key: string } | null {
+  const key = demoNormTitle(title)
+  const board = demoBoard(chapterId)
+  let found: { section: { title: string; cards: DemoCard[] }; card: DemoCard; index: number; key: string } | null = null
+  for (const section of board.sections) {
+    for (let index = 0; index < section.cards.length; index += 1) {
+      const card = section.cards[index]
+      if (demoNormTitle(card.title) === key) {
+        if (found) fail('duplicateCardTitle', `more than one BillBoard card is titled "${title}"`)
+        found = { section, card, index, key }
+      }
+    }
+  }
+  return found
+}
+
+function demoEnsureSection(chapterId: string, title: string): { title: string; cards: DemoCard[] } {
+  const board = demoBoard(chapterId)
+  const clean = title.trim() || 'General'
+  const key = demoNormTitle(clean)
+  let section = board.sections.find((item) => demoNormTitle(item.title) === key)
+  if (!section) {
+    section = { title: clean, cards: [] }
+    board.sections.push(section)
+  }
+  return section
+}
+
+function demoCleanRows(input: unknown): CardRow[] {
+  if (!Array.isArray(input)) fail('emptyCard', 'a BillBoard card needs at least one variable/value row')
+  const rows: CardRow[] = []
+  for (const item of input) {
+    const record = item as { variable?: unknown; value?: unknown }
+    const variable = String(record?.variable ?? '').trim()
+    const value = String(record?.value ?? '').trim()
+    if (!variable || !value) {
+      fail('emptyRow', 'every BillBoard row needs a variable and a value')
+    }
+    rows.push({ variable, value })
+  }
+  if (rows.length === 0) fail('emptyCard', 'a BillBoard card needs at least one variable/value row')
+  return rows
+}
+
+function demoValidateDecisionForSign(chapterId: string, decision: Decision): void {
+  const action = (decision.action ?? '').trim()
+  const resolved = demoResolvedMandates()
+  if (action === 'sign_card') {
+    const title = demoDecisionCardTitle(decision)
+    if (!title) fail('badCardProposal', 'a sign_card decision needs a card title in its parameters')
+    const found = demoFindCard(chapterId, title)
+    if (!found) {
+      fail('cardChanged', `BillBoard card "${title}" is no longer on the board; propose the signature again.`)
+    }
+    const values: CardRow[] = (decision.values ?? []).map((pair) => ({
+      variable: pair.name,
+      value: pair.value,
+    }))
+    if (values.length === 0) fail('emptyCard', 'a BillBoard card needs at least one variable/value row')
+    if (!demoRowsEquivalent(found.card.rows, values)) {
+      fail(
+        'cardChanged',
+        `BillBoard card "${title}" changed after the signature was proposed; delete the proposal and propose it again.`,
+      )
+    }
+    const others = new Map(resolved.active)
+    others.delete(found.key)
+    for (const row of values) {
+      const key = demoNormVar(row.variable)
+      for (const mandate of others.values()) {
+        const match = mandate.rows.find((item) => demoNormVar(item.variable) === key)
+        if (match && !demoValueEquivalent(row.value, match.value)) {
+          demoCustomConflict(mandate.title, match.variable, match.value, row.value)
+        }
+      }
+    }
+    return
+  }
+  if (action === 'retire_card') {
+    const title = demoDecisionCardTitle(decision)
+    if (!title) fail('badCardProposal', 'a retire_card decision needs a card title in its parameters')
+    if (!resolved.active.has(demoNormTitle(title))) {
+      fail('cardChanged', `BillBoard card "${title}" has no active mandate to retire.`)
+    }
+    return
+  }
+  if (resolved.active.size === 0) return
+  demoCheckValues(decision.values ?? [], resolved.active)
+  const parameters = decision.parameters ?? '{}'
+  try {
+    const parsed = JSON.parse(parameters)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      demoWalkParameters(parsed, null, resolved.active, { active: resolved.active })
+    } else {
+      const conflict = demoScanText(chapterId, parameters, 'parameters')[0]
+      if (conflict) demoCustomConflict(conflict.card, conflict.variable, conflict.mandated, conflict.found)
+    }
+  } catch {
+    const conflict = demoScanText(chapterId, parameters, 'parameters')[0]
+    if (conflict) demoCustomConflict(conflict.card, conflict.variable, conflict.mandated, conflict.found)
+  }
+}
+
 // A fake `window.__TAURI_INTERNALS__.invoke`, which is all `invoke()` needs.
 ;(window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
   async invoke(command: string, args: Record<string, unknown> = {}) {
@@ -1065,14 +1877,269 @@ function demoStamp(): string {
         // Deliberately slow: the QA must be able to switch stages while an
         // audit is in flight, which is when a duplicate block could appear.
         await new Promise((resolve) => setTimeout(resolve, 250))
+        const chapterId = chapterIdOf(String(args.chapterPath))
+        const beforeText = String(args.before ?? '')
+        const afterText = String(args.after ?? '')
         demoAudits.push({
-          chapterId: chapterIdOf(String(args.chapterPath)),
+          chapterId,
           stage: String(args.stage),
           session: String(args.session),
-          before: String(args.before),
-          after: String(args.after),
+          before: beforeText,
+          after: afterText,
         })
-        return { block: '### Agent demo [web edit]', fingerprint: nextFingerprint() }
+        const splitLines = (text: string) => {
+          if (!text) return [] as string[]
+          const out = text.split('\n')
+          if (text.endsWith('\n')) out.pop()
+          return out
+        }
+        const old = splitLines(beforeText)
+        const next = splitLines(afterText)
+        let prefix = 0
+        while (prefix < old.length && prefix < next.length && old[prefix] === next[prefix]) prefix += 1
+        let suffix = 0
+        while (
+          suffix < old.length - prefix &&
+          suffix < next.length - prefix &&
+          old[old.length - 1 - suffix] === next[next.length - 1 - suffix]
+        ) suffix += 1
+        const changed = next.slice(prefix, next.length - suffix).join('\n')
+        const conflicts = demoScanText(chapterId, changed, `${String(args.stage)}.qmd`)
+        for (const conflict of conflicts) conflict.line += prefix
+        return {
+          block: '### Agent demo [web edit]',
+          fingerprint: nextFingerprint(),
+          conflicts,
+        }
+      }
+
+      case 'billboard_read':
+        return demoReadBillboard(chapterIdOf(String(args.chapterPath)))
+
+      case 'billboard_add_card': {
+        const chapterId = chapterIdOf(String(args.chapterPath))
+        const board = demoBoard(chapterId)
+        const title = String(args.title ?? '').trim()
+        if (!title) fail('emptyTitle', 'a BillBoard card needs a title')
+        const rows = demoCleanRows(args.rows)
+        const key = demoNormTitle(title)
+        for (const section of board.sections) {
+          for (const card of section.cards) {
+            if (demoNormTitle(card.title) === key) {
+              fail('duplicateCardTitle', `a BillBoard card titled "${title}" already exists`)
+            }
+          }
+        }
+        const section = demoEnsureSection(chapterId, String(args.section ?? 'General'))
+        const source = args.source == null ? null : String(args.source).trim() || null
+        section.cards.push({ title, rows, source })
+        board.exists = true
+        return demoReadBillboard(chapterId)
+      }
+
+      case 'billboard_update_card': {
+        const chapterId = chapterIdOf(String(args.chapterPath))
+        const title = String(args.title ?? '').trim()
+        const rows = demoCleanRows(args.rows)
+        const found = demoFindCard(chapterId, title)
+        if (!found) fail('unknownCard', `no BillBoard card titled "${title}"`)
+        if (found.card.error) fail('malformedCard', found.card.error)
+        const revise = Boolean(args.revise)
+        const { active } = demoResolvedMandates()
+        const signed = active.has(found.key)
+        if (signed && !revise) {
+          fail(
+            'cardSigned',
+            'this card has a signed mandate; use Revise to change its rows and propose a new signature',
+          )
+        }
+        const requestedTitle = args.newTitle == null ? '' : String(args.newTitle).trim()
+        if (requestedTitle && demoNormTitle(requestedTitle) !== found.key) {
+          if (signed) {
+            fail(
+              'cardSigned',
+              "a signed card's title is its identity; retire it and create a new card to change the title",
+            )
+          }
+          const newKey = demoNormTitle(requestedTitle)
+          for (const section of demoBoard(chapterId).sections) {
+            for (const card of section.cards) {
+              if (card === found.card) continue
+              if (demoNormTitle(card.title) === newKey) {
+                fail('duplicateCardTitle', `a BillBoard card titled "${requestedTitle}" already exists`)
+              }
+            }
+          }
+          found.card.title = requestedTitle
+        }
+        found.card.rows = rows
+        return demoReadBillboard(chapterId)
+      }
+
+      case 'billboard_remove_card': {
+        const chapterId = chapterIdOf(String(args.chapterPath))
+        const title = String(args.title ?? '').trim()
+        const found = demoFindCard(chapterId, title)
+        if (!found) fail('unknownCard', `no BillBoard card titled "${title}"`)
+        const { active } = demoResolvedMandates()
+        if (active.has(found.key)) {
+          fail(
+            'cardMandated',
+            'this card has an active mandate; retire it through a Decision before removing it',
+          )
+        }
+        found.section.cards.splice(found.index, 1)
+        return demoReadBillboard(chapterId)
+      }
+
+      case 'billboard_restore_card': {
+        const chapterId = chapterIdOf(String(args.chapterPath))
+        const title = String(args.title ?? '').trim()
+        const { active } = demoResolvedMandates()
+        const mandate = active.get(demoNormTitle(title))
+        if (!mandate) {
+          fail('noMandate', `BillBoard card "${title}" has no active mandate to restore`)
+        }
+        const found = demoFindCard(chapterId, title)
+        if (found) {
+          found.card.title = mandate.title
+          found.card.rows = mandate.rows.map((row) => ({ ...row }))
+          found.card.error = null
+        } else {
+          const section = demoEnsureSection(chapterId, 'Recovered')
+          section.cards.push({
+            title: mandate.title,
+            rows: mandate.rows.map((row) => ({ ...row })),
+            source: null,
+          })
+        }
+        return demoReadBillboard(chapterId)
+      }
+
+      case 'billboard_move_card': {
+        const chapterId = chapterIdOf(String(args.chapterPath))
+        const title = String(args.title ?? '').trim()
+        const found = demoFindCard(chapterId, title)
+        if (!found) fail('unknownCard', `no BillBoard card titled "${title}"`)
+        found.section.cards.splice(found.index, 1)
+        const target = demoEnsureSection(chapterId, String(args.section ?? 'General'))
+        const index = Math.max(0, Math.min(Number(args.index ?? 0), target.cards.length))
+        target.cards.splice(index, 0, found.card)
+        return demoReadBillboard(chapterId)
+      }
+
+      case 'billboard_move_section': {
+        const chapterId = chapterIdOf(String(args.chapterPath))
+        const board = demoBoard(chapterId)
+        const key = demoNormTitle(String(args.title ?? ''))
+        const from = board.sections.findIndex((section) => demoNormTitle(section.title) === key)
+        if (from < 0) fail('unknownSection', `no BillBoard section "${String(args.title ?? '')}"`)
+        const [section] = board.sections.splice(from, 1)
+        const to = Math.max(0, Math.min(Number(args.index ?? 0), board.sections.length))
+        board.sections.splice(to, 0, section)
+        return demoReadBillboard(chapterId)
+      }
+
+      case 'billboard_propose_sign': {
+        const chapterId = chapterIdOf(String(args.chapterPath))
+        const title = String(args.title ?? '').trim()
+        const found = demoFindCard(chapterId, title)
+        if (!found) fail('unknownCard', `no BillBoard card titled "${title}"`)
+        if (found.card.error) fail('malformedCard', found.card.error)
+        const rows = demoCleanRows(found.card.rows)
+        const { active } = demoResolvedMandates()
+        const current = active.get(found.key)
+        if (current && demoRowsEquivalent(current.rows, rows)) {
+          fail('cardAlreadySigned', 'this exact card is already signed and in force')
+        }
+        for (const row of rows) {
+          const key = demoNormVar(row.variable)
+          for (const mandate of active.values()) {
+            if (demoNormTitle(mandate.title) === found.key) continue
+            const match = mandate.rows.find((item) => demoNormVar(item.variable) === key)
+            if (match && !demoValueEquivalent(row.value, match.value)) {
+              demoCustomConflict(mandate.title, match.variable, match.value, row.value)
+            }
+          }
+        }
+        const decision = demoLifecycleProposal(
+          'sign_card',
+          found.card.title,
+          rows,
+          "Put this card's variables and values in force for every agent and run.",
+        )
+        const advisories = demoProposalAdvisories(chapterId, rows)
+        return {
+          decision: { ...decision },
+          advisories,
+          view: demoReadBillboard(chapterId),
+        } satisfies CardProposalResult
+      }
+
+      case 'billboard_propose_retire': {
+        const chapterId = chapterIdOf(String(args.chapterPath))
+        const title = String(args.title ?? '').trim()
+        const { active } = demoResolvedMandates()
+        const mandate = active.get(demoNormTitle(title))
+        if (!mandate) {
+          fail('noMandate', `BillBoard card "${title}" has no active mandate to retire`)
+        }
+        const decision = demoLifecycleProposal(
+          'retire_card',
+          mandate.title,
+          [],
+          'Take this card out of force for agents and runs.',
+        )
+        return {
+          decision: { ...decision },
+          view: demoReadBillboard(chapterId),
+        } satisfies CardRetireResult
+      }
+
+      case 'billboard_mandates': {
+        const { active } = demoResolvedMandates()
+        const mandates: CardMandate[] = [...active.values()].map((mandate) => ({
+          title: mandate.title,
+          rows: mandate.rows.map((row) => ({ ...row })),
+          decisionId: mandate.decisionId,
+          signedBy: mandate.signedBy,
+          signedAt: mandate.signedAt,
+        }))
+        return mandates
+      }
+
+      case 'billboard_generate_card': {
+        await new Promise((resolve) => setTimeout(resolve, 220))
+        const selection = String(args.selection ?? '').trim()
+        if (!selection) {
+          fail('emptySelection', 'select a passage or place the cursor on a line before creating a card')
+        }
+        const rows: CardRow[] = []
+        for (const line of selection.split('\n')) {
+          const cleaned = line.replace(/^[\s>*-]+/, '').trim()
+          const match = /^(.+?)\s*(?::=|→|->|=|is set to)\s*(.+)$/i.exec(cleaned)
+          if (!match) continue
+          let variable = match[1].trim().replace(/^[`$*]+|[`$*]+$/g, '').trim()
+          if (!variable || variable.length > 40) continue
+          if (variable.split(/\s+/).length > 2) continue
+          const rest = match[2].trim()
+          const numeric = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?:\s*([A-Za-zµ°%/π][A-Za-zµ°%/^0-9π]*))?/.exec(rest)
+          const value = numeric
+            ? numeric[2]
+              ? `${numeric[1]} ${numeric[2]}`
+              : numeric[1]
+            : (rest.replace(/^[`$*]+/, '').split(/[\s,;)]/)[0] ?? '').replace(/[`$*.,;]+$/, '')
+          if (!value) continue
+          rows.push({ variable, value })
+        }
+        if (rows.length === 0) {
+          fail('emptyCardDraft', 'the card agent found no variable/value pair in the selection')
+        }
+        return {
+          title: 'Selection card',
+          rows,
+          source: `${String(args.stage ?? 'instruct')}.qmd`,
+        }
       }
 
       case 'save_stage_file': {
@@ -1150,6 +2217,11 @@ function demoStamp(): string {
       case 'decide': {
         const decision = decisionsState.find((entry) => entry.id === args.decisionId)
         if (!decision) fail('unknownDecision', `no decision with id ${String(args.decisionId)}`)
+        const nextStatus = String(args.status)
+        if (nextStatus === 'SIGNED') {
+          const chapterId = chapterIdOf(String(args.chapterPath ?? '/demo/chapter-01'))
+          demoValidateDecisionForSign(chapterId, decision)
+        }
 
         const stamp = demoStamp()
         decision.status = String(args.status)
@@ -1174,6 +2246,13 @@ function demoStamp(): string {
         const decision = decisionsState[index]
         if (executionsState.some((entry) => entry.decisionId === decision.id)) {
           fail('executedDecision', 'an executed decision cannot be edited')
+        }
+        const oldAction = (decision.action ?? '').trim()
+        if (oldAction === 'sign_card' || oldAction === 'retire_card') {
+          fail(
+            'mandateDecisionLocked',
+            'BillBoard sign_card and retire_card decisions are locked; propose a new one from BillBoard instead.',
+          )
         }
         const stamp = demoStamp()
         const heading = `## Decision ${stamp} [PROPOSED]`

@@ -45,6 +45,7 @@ export const SIDEBAR_MAX = 420
 export const STAGE_ORDER_DEFAULT: readonly Stage[] = [
   'instruct',
   'scratchpad',
+  'billboard',
   'results',
   'present',
   'draft',
@@ -265,7 +266,20 @@ function normalizeStageOrder(value: unknown): Stage[] {
     }
   }
   for (const stage of STAGE_ORDER_DEFAULT) {
-    if (!seen.has(stage)) order.push(stage)
+    if (seen.has(stage)) continue
+    // Put a stage that an older saved order never knew about back at its
+    // default position relative to the stages that are present.
+    const base = STAGE_ORDER_DEFAULT.indexOf(stage)
+    let insertAt = order.length
+    for (let next = base + 1; next < STAGE_ORDER_DEFAULT.length; next += 1) {
+      const position = order.indexOf(STAGE_ORDER_DEFAULT[next])
+      if (position >= 0) {
+        insertAt = position
+        break
+      }
+    }
+    order.splice(insertAt, 0, stage)
+    seen.add(stage)
   }
   return order
 }

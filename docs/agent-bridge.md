@@ -14,6 +14,15 @@ The ScratchPad has a separate **read-only chat**; see below.
 
 One brief, built by `agent_bridge::build_prompt`, containing:
 
+0. the chapter's active **BillBoard mandates** (when any signed `sign_card`
+   Decision is in force): each card title, signer/time and its ordered
+   variable/value rows, followed by the absolute-mandate rule — do not
+   contradict, recompute, replace or run with another value; stop and report a
+   conflict. The block is generated fresh for every prompt and never persisted
+   into chapter files. Every spawned prompt (build, follow-up, Agent at cursor,
+   draft, index, Present build/master check, card generation) and every shared
+   OpenCode prompt proxied through `opencode_web` carries it. Draft cards are
+   not mandates;
 1. the task, exactly as typed in the dialog;
 2. the prose documents — `instruct.qmd`, `scratchpad.qmd`, `results.qmd`,
    `draft.qmd`, `publish.qmd`, `present.qmd`, and a **condensed
@@ -58,6 +67,16 @@ Pressing **Sign & send** does two things in order:
 
 The block is written first, so the log always contains the authorisation — even
 if the agent then fails to start. The error message names the decision id.
+
+Before any decision is signed or edited, `decision_log` calls
+`mandates::validate_sign_transition` / `validate_edit`: values, JSON parameter
+keys and (for non-JSON parameters) explicit assignments are compared to active
+cards. Before any run or job spawns, `mandates::validate_execution` checks the
+decision's values, parameters and task/argument prose. App-mediated generated
+insertions (`agent_bridge::insert`, `insert_live`) are scanned with
+`validate_prose` before reaching the buffer; human saves are never blocked.
+`schema` / comparison rules live in `mandates.rs` (normalized title/variable
+keys, numeric-aware value equivalence, deterministic prose scanner).
 
 ## What comes back
 
@@ -117,7 +136,10 @@ are decisions with a shell command or a job submission.
 
 The Instruct and Results live editors have their own entry point: **✦ Agent at
 cursor** (⌘⏎) opens a popover, signs a decision for the instruction, and asks
-the agent for a snippet instead of a chapter-wide task. The ScratchPad has no
+the agent for a snippet instead of a chapter-wide task. The returned snippet is
+cleaned, scanned against active BillBoard mandates, and refused with
+`mandateConflict` before it reaches the buffer if it explicitly assigns a
+conflicting value (same for `insert_live` app-mediated insertions). The ScratchPad has no
 such button: its only interactive LLM is the read-only chat. The Decisions
 build agent may add a progress snippet to `scratchpad.qmd`, as described above.
 
@@ -233,7 +255,10 @@ patch cannot escape the profile. It also blocks the experimental file writer
 and persistent terminal endpoints and forces permission replies to `reject`.
 Direct writes bypass the signed-decision path, so the pane's watcher appends
 one unsigned `### Agent … [web edit]` block per external change: stage,
-session, line counts, first changed line, and a capped excerpt. The block is
+session, line counts, first changed line, and a capped excerpt. The changed
+region is also scanned against active BillBoard mandates; conflicting explicit
+assignments surface a **BillBoard conflict** banner immediately (a hard
+pre-write block awaits a gated write tool and is out of scope). The block is
 not a decision; Decisions remains the only signed, append-only surface.
 
 ## Non-interactive tool use needs `--auto`

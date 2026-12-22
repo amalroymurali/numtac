@@ -41,6 +41,8 @@ pub struct DiffSummary {
 pub struct WebEditAudit {
     pub block: String,
     pub fingerprint: String,
+    /// Explicit conflicting assignments found in the written text, if any.
+    pub conflicts: Vec<crate::mandates::ProseConflict>,
 }
 
 /// Splits on `\n` and drops the empty element a trailing newline would leave.
@@ -185,10 +187,36 @@ pub fn audit_web_edit(
     after: &str,
 ) -> AppResult<WebEditAudit> {
     let block = build_block(stage, session, before, after)?;
+    // Scan only the changed region so old conflicts already in the file do not
+    // re-fire on an unrelated edit. Conflict line numbers stay 1-based in the
+    // full file.
+    let old = lines(before);
+    let new = lines(after);
+    let mut prefix = 0;
+    while prefix < old.len() && prefix < new.len() && old[prefix] == new[prefix] {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while suffix < old.len() - prefix
+        && suffix < new.len() - prefix
+        && old[old.len() - 1 - suffix] == new[new.len() - 1 - suffix]
+    {
+        suffix += 1;
+    }
+    let changed = if prefix < new.len() - suffix {
+        new[prefix..new.len() - suffix].join("\n")
+    } else {
+        String::new()
+    };
+    let mut conflicts = crate::mandates::scan_text_conflicts(chapter, &changed).unwrap_or_default();
+    for conflict in &mut conflicts {
+        conflict.line += prefix;
+    }
     let result = decision_log::append(chapter, &block)?;
     Ok(WebEditAudit {
         block,
         fingerprint: result.fingerprint,
+        conflicts,
     })
 }
 

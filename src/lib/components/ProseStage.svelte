@@ -1,12 +1,16 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
   import {
+    billboardAddCard,
+    billboardGenerateCard,
+    billboardRead,
     insertCancel,
     insertRun,
     insertStart,
     listPlots,
     proposeEntry,
     revealPlot,
+    type CardRow,
     type ChapterEntry,
     type InsertView,
     type PlotEntry,
@@ -43,6 +47,7 @@
   import { scratchDraft } from '../scratchDraft.svelte'
   import { study } from '../study.svelte'
   import { ui } from '../ui.svelte'
+  import CardComposer from './CardComposer.svelte'
   import MathEditor from './MathEditor.svelte'
   import OutlinePane from './OutlinePane.svelte'
   import QmdEditor from './QmdEditor.svelte'
@@ -112,6 +117,18 @@
   let tableRows = $state(3)
   let tableCols = $state(3)
   let tableAnchor = $state({ left: 16, top: 16 })
+
+  // Card from selection: extract a draft BillBoard card from the selected
+  // prose (or the current line) and let the scientist edit it before adding.
+  let cardBusy = $state(false)
+  let cardOpen = $state(false)
+  let cardBusySaving = $state(false)
+  let cardError = $state<string | null>(null)
+  let cardDraftTitle = $state('')
+  let cardDraftRows = $state<CardRow[]>([])
+  let cardDraftSource = $state<string | null>(null)
+  let cardSections = $state<string[]>([])
+  let cardSection = $state('General')
 
   const IMAGE_FILE = /\.(png|jpe?g|gif|svg|webp|avif)$/i
   const HTML_FILE = /\.html?$/i
@@ -436,6 +453,83 @@
 
     handle.replaceRange(at, at, text)
     plotOpen = false
+  }
+
+  /** Asks the read-only card agent for a BillBoard draft from the selection. */
+  async function makeCardFromSelection(): Promise<void> {
+    if (!handle || !entry?.file || busy || cardBusy) return
+    const doc = handle.text()
+    let { from, to } = handle.selection()
+    if (from === to) {
+      const lineStart = doc.lastIndexOf('\n', Math.max(from - 1, 0)) + 1
+      const lineEndRaw = doc.indexOf('\n', from)
+      const lineEnd = lineEndRaw === -1 ? doc.length : lineEndRaw
+      from = lineStart
+      to = lineEnd
+    }
+    const selection = doc.slice(from, to).trim()
+    if (!selection) {
+      error = 'Select a passage or place the cursor on a line with a variable and value first.'
+      return
+    }
+    const before = doc.slice(Math.max(0, from - 900), from)
+    const after = doc.slice(to, Math.min(doc.length, to + 900))
+    const target = chapter
+    cardBusy = true
+    error = null
+    notice = null
+    try {
+      const [draft, view] = await Promise.all([
+        billboardGenerateCard(target.path, stage, selection, before, after),
+        billboardRead(target.path).catch(() => null),
+      ])
+      if (chapter.path !== target.path) return
+      cardDraftTitle = draft.title
+      cardDraftRows =
+        draft.rows.length > 0
+          ? draft.rows.map((row) => ({ ...row }))
+          : [{ variable: '', value: '' }]
+      cardDraftSource = draft.source ?? `${stage}.qmd`
+      const sections = (view?.sections ?? [])
+        .filter((section) => !section.synthetic)
+        .map((section) => section.title)
+      cardSections = sections
+      cardSection = sections[0] ?? 'General'
+      cardError = null
+      cardOpen = true
+    } catch (cause) {
+      if (chapter.path === target.path) error = describeError(cause)
+    } finally {
+      cardBusy = false
+    }
+  }
+
+  async function addDraftCard(payload: {
+    section: string
+    title: string
+    rows: CardRow[]
+    source: string | null
+  }): Promise<void> {
+    if (cardBusySaving) return
+    const target = chapter
+    cardBusySaving = true
+    cardError = null
+    try {
+      await billboardAddCard(
+        target.path,
+        payload.section,
+        payload.title,
+        payload.rows,
+        payload.source,
+      )
+      if (chapter.path !== target.path) return
+      cardOpen = false
+      notice = `Added "${payload.title.trim()}" to BillBoard — unsigned, not in force.`
+    } catch (cause) {
+      if (chapter.path === target.path) cardError = describeError(cause)
+    } finally {
+      cardBusySaving = false
+    }
   }
 
   /** ∑ Math, or ⇧⌘M: wrap the selection (or start fresh) in inline maths. */
@@ -788,6 +882,15 @@
         onclick={() => void pushDraft()}
       >⇪ Push as proposal</button>
     {/if}
+    {#if stage === 'instruct' || stage === 'scratchpad'}
+      <button
+        type="button"
+        class="card-trigger"
+        disabled={!entry?.file || busy || cardBusy}
+        title="Extract a variable/value card from the selection (or current line) for the BillBoard"
+        onclick={() => void makeCardFromSelection()}
+      >{cardBusy ? 'Reading selection…' : '▤ Card from selection'}</button>
+    {/if}
     {#if agentAllowed}
       <button
         type="button"
@@ -1031,6 +1134,27 @@
     onclose={closeMath}
   />
 {/if}
+
+<CardComposer
+  open={cardOpen}
+  heading="Card from selection"
+  initialTitle={cardDraftTitle}
+  initialRows={cardDraftRows}
+  initialSource={cardDraftSource}
+  initialSection={cardSection}
+  sections={cardSections}
+  showSection={true}
+  titleEditable={true}
+  busy={cardBusySaving}
+  error={cardError}
+  submitLabel="Add to BillBoard"
+  onclose={() => {
+    if (cardBusySaving) return
+    cardOpen = false
+    cardError = null
+  }}
+  onconfirm={(payload) => void addDraftCard(payload)}
+/>
 
 {#if open && entry?.file}
   <div
@@ -1479,6 +1603,26 @@
 
   .push:disabled {
     opacity: 0.5;
+    cursor: default;
+  }
+
+  .card-trigger {
+    font: inherit;
+    font-size: 0.72rem;
+    color: var(--text);
+    background: none;
+    border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border-strong));
+    border-radius: 5px;
+    padding: 0.14rem 0.5rem;
+    cursor: pointer;
+  }
+
+  .card-trigger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+
+  .card-trigger:disabled {
+    opacity: 0.45;
     cursor: default;
   }
 

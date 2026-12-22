@@ -351,6 +351,7 @@ async fn drive_inner(
                     "the agent returned no text to insert",
                 ));
             }
+            crate::mandates::validate_prose(chapter, &cleaned)?;
             Ok(())
         }
         Terminal::Interrupted => Err(AppError::new("cancelled", "the insertion was cancelled")),

@@ -25,7 +25,7 @@
     {
       title: 'Panels',
       rows: [
-        { keys: ['⌘', '1–8'], what: 'Jump to a panel, in tab-strip order' },
+        { keys: ['⌘', '1–9'], what: 'Jump to a panel, in tab-strip order' },
         { keys: ['Alt', '←'], what: 'Move the current tab left' },
         { keys: ['Alt', '→'], what: 'Move the current tab right' },
       ],

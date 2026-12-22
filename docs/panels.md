@@ -1,12 +1,14 @@
-# The eight panels
+# The nine panels
 
-The studio shows one chapter at a time and eight panels, in this order:
+The studio shows one chapter at a time and nine panels (the default tab order
+puts BillBoard right after ScratchPad):
 
 | Panel | File | Surface |
 | ----- | ---- | ------- |
 | Instructions | `instruct.qmd` | live Markdown editor + shared OpenCode pane (file read-only) |
 | Decisions | `decisions.qmd` | surprise/decision tables, composer, read-only log — no shared pane |
 | ScratchPad | `scratchpad.qmd` | live Markdown editor + shared OpenCode pane; build runs add code progress |
+| BillBoard | `billboard.qmd` (optional) | structured variable/value card canvas — no prose editor, no shared pane |
 | Dashboard | `dashboard.html` | `dashboard.html` in an iframe — no shared pane |
 | Results | `results.qmd` | live Markdown editor + provenance report + shared OpenCode pane |
 | Draft | `draft.qmd` | split source editor + preview + shared OpenCode pane |
@@ -37,7 +39,7 @@ The app menu carries every studio command, and the same keys work without it.
 | ⌘\\ | show or hide the chapter list |
 | ⌘= / ⌘− / ⌘0 | larger / smaller / reset document text |
 | ⌘, / ⌘/ | Preferences / this list |
-| ⌘1 … ⌘8 | jump to a panel, in tab-strip order (⌘7 Dashboard, ⌘8 Decisions) |
+| ⌘1 … ⌘9 | jump to a panel, in tab-strip order (⌘8 Dashboard, ⌘9 Decisions) |
 | Alt+← / Alt+→ | move the current tab left or right |
 | ⌘⏎ | Agent at cursor |
 | ⌥⇧F | align Markdown tables |
@@ -59,6 +61,11 @@ Instructions, Results and the ScratchPad share `ProseStage`.
   an unsigned proposal. Several drafts may sit in one file.
 - **Plot…** inserts a `plots/` figure at the cursor as
   `![caption](plots/file.html){#fig-id}`.
+- **▤ Card from selection** (Instructions and ScratchPad) sends the selected
+  passage — or the current line when nothing is selected — plus surrounding
+  context to the read-only card agent. The returned draft card opens in the
+  composer, where the scientist fixes the title, section and rows before
+  **Add to BillBoard**. Nothing is signed; cards start unsigned.
 - **Align Markdown tables** (▤ in the format bar, or ⌥⇧F) pads every pipe
   table in the document so its columns line up in the source view; it is
   undoable with ⌘Z. Saving (⌘S) applies the same alignment before writing the
@@ -111,13 +118,52 @@ the section that describes the work (see the global **NumTacStudio ScratchPad**
 skill). The editor reloads a clean buffer when the run ends; a buffer with
 unsaved edits is kept and must be reloaded by hand.
 
+## BillBoard
+
+BillBoard is the chapter's structured canvas of **cards**. A card is a named
+group of one or more `variable = value` rows in `billboard.qmd`; sections are
+`##` headings and each card is a `.numtac-card` fenced div with a `###` title
+and a `Variable | Value` pipe table. `billboard.qmd` is optional: v1 chapters
+without it remain valid, old chapters create it on the first card write, and
+new chapters get an empty one. The Svelte canvas parses and writes the file
+through the backend; the shared OpenCode pane never writes it.
+
+- **Only a signed Decision is a mandate.** A card on the board is an unsigned
+  draft. **Sign card…** proposes a Decision with action `sign_card`, parameters
+  `{"card":"<title>"}` and the card's ordered rows under `### Values`, then
+  takes the scientist to Decisions to sign it. **Retire** proposes
+  `retire_card`. The card title is the visible identity; ids stay internal.
+- **States.** Each card is resolved against the signed Decision log:
+  `draft`, `awaitingSignature`, `signed`, `revising` (signed rows still in force
+  and proposed rows awaiting signature), `stale` (board rows differ from the
+  signed mandate), `retiring`, `retired`, `missing` (an active mandate has no
+  card on the board) and `malformed`. A missing mandate appears in the top
+  **Signed mandates not on board** section with **Restore card**, **Revise &
+  sign** and **Retire**. **Restore signed values** puts the signed rows back.
+  Duplicate titles are flagged and cannot be signed.
+- **Lifecycle.** Drafts can be edited (title and rows), moved between sections,
+  reordered and deleted. A signed card locks its title and rows: **Revise &
+  sign** edits the rows under the same title and proposes a new `sign_card`
+  Decision while the old mandate remains enforced; **Retire** takes effect only
+  when its Decision is signed. `sign_card` / `retire_card` Decisions never show
+  **Edit** and the backend refuses to edit them (`mandateDecisionLocked`).
+- **Enforcement.** Active signed cards are prepended as absolute mandates to
+  every spawned-agent and shared OpenCode prompt, checked when a Decision is
+  signed or edited, checked again before any run/job executes, and scanned in
+  app-mediated agent insertions; conflicting explicit assignments are refused
+  with `mandateConflict` (or `cardChanged` when a card drifted after proposing).
+  Proposing a card scans the prose stages and returns conflicting assignments
+  as non-blocking advisories shown in Decisions. Human saves are never blocked;
+  an external shared-pane write surfaces a **BillBoard conflict** banner from
+  the audit watcher.
+
 ## Shared OpenCode pane
 
 One `OpenCodePane` is mounted at the shell level, not inside each stage. It
 appears on Instructions, ScratchPad, Results, Draft, Publish and Present, and it
-is absent on Decisions and Dashboard. The stage editor keeps its own surface
-(Draft and Publish keep their source + preview split) and the pane becomes an
-additional right column.
+is absent on Decisions, Dashboard and BillBoard. The stage editor keeps its own
+surface (Draft and Publish keep their source + preview split) and the pane
+becomes an additional right column.
 
 - **Collapse** — the **»** button in the pane header hides it to a narrow right
   rail; **«** on the rail restores it. The iframe is destroyed on collapse, but
@@ -177,7 +223,12 @@ additional right column.
   lines (20 lines or 1 200 characters). The watcher polls all five writable
   prose files, not just the one on screen, and skips a change the app itself
   saved. The block is not a decision: Decisions stays the only signed,
-  append-only surface, and Instructions stays read-only for the session.
+  append-only surface, and Instructions stays read-only for the session. The
+  changed region is also scanned against signed BillBoard cards; an explicit
+  conflicting assignment raises a **BillBoard conflict** banner in the pane.
+- **Mandates** — every prompt in a chapter session is prefixed with that
+  chapter's active signed BillBoard cards, generated fresh per prompt so a
+  mandate signed mid-conversation is in force on the next turn.
 
 A decision carries two prose sections and one optional one: **What** — one
 line, the choice, shown in the panel's list — **Why** — the reasoning — and
@@ -199,7 +250,11 @@ answer is: a rejected or postponed decision can be rewritten and proposed
 again. **Edit** rewrites the block in place — the old text is deleted and a
 fresh `PROPOSED` block with the same id is appended — so an edited signed
 decision loses its signature and must be signed again. Once an execution record
-exists the row is locked and Edit is not offered.
+exists the row is locked and Edit is not offered. BillBoard lifecycle decisions
+(`sign_card` and `retire_card`) are never editable: Edit is hidden and the
+backend refuses with `mandateDecisionLocked`; change them by proposing a new
+card Decision from BillBoard. Signing a decision whose values or parameters
+conflict with a signed BillBoard card is refused with `mandateConflict`.
 
 Chat is free conversation: nothing is appended to `decisions.qmd` when a
 message is sent.

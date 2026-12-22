@@ -1,9 +1,10 @@
-/** The eight chapter panels, in canonical order. */
+/** The nine chapter panels, in canonical order. */
 
 export const STAGES = [
   'instruct',
   'decisions',
   'scratchpad',
+  'billboard',
   'dashboard',
   'results',
   'draft',
@@ -30,6 +31,7 @@ export const STAGE_LABELS: Record<Stage, string> = {
   instruct: 'Instructions',
   decisions: 'Decisions',
   scratchpad: 'ScratchPad',
+  billboard: 'BillBoard',
   dashboard: 'Dashboard',
   results: 'Results',
   draft: 'Draft',

@@ -1,4 +1,4 @@
-// QA helper: ⌘1…⌘8 select the panels in tab-strip order, and ⌘/ opens the
+// QA helper: ⌘1…⌘9 select the panels in tab-strip order, and ⌘/ opens the
 // shortcut cheat sheet.
 //
 //   npm run dev
@@ -76,12 +76,13 @@ await sleep(2500)
 const expected = [
   ['1', 'instruct'],
   ['2', 'scratchpad'],
-  ['3', 'results'],
-  ['4', 'present'],
-  ['5', 'draft'],
-  ['6', 'publish'],
-  ['7', 'dashboard'],
-  ['8', 'decisions'],
+  ['3', 'billboard'],
+  ['4', 'results'],
+  ['5', 'present'],
+  ['6', 'draft'],
+  ['7', 'publish'],
+  ['8', 'dashboard'],
+  ['9', 'decisions'],
 ]
 
 for (const [key, stage] of expected) {
@@ -110,7 +111,7 @@ assert.ok(
 
 const { data } = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(data, 'base64'))
-console.log('shortcuts: ⌘1…⌘8 select the eight panels in tab-strip order')
+console.log('shortcuts: ⌘1…⌘9 select the nine panels in tab-strip order')
 console.log('shortcuts: ⌘/ opens the cheat sheet and Escape closes it')
 console.log(`screenshot: ${out}`)
 socket.close()

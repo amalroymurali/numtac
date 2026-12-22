@@ -595,6 +595,9 @@ pub fn start(
         ));
     }
     let chapter = canonical(chapter)?;
+    for decision in &decisions {
+        crate::mandates::validate_execution(&chapter, decision)?;
+    }
     let run = state.begin_queue(&chapter, &decisions)?;
     let initial = run
         .lock()

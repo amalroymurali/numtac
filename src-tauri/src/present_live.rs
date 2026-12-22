@@ -838,7 +838,7 @@ async fn render_full_inner(
 
     let api = Api::connect().await?;
     let session = session_for(&api, run, chapter, "Present master check").await?;
-    let prompt = agent_bridge::build_master_prompt(&deck.master, &slides);
+    let prompt = agent_bridge::build_master_prompt(chapter, &deck.master, &slides);
     let timeout = decision_timeout(decision);
     let since = now_ms();
     let log_before = read_log(chapter);

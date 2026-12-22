@@ -79,6 +79,7 @@ pub fn submit(chapter: &Path, decision: &Decision) -> AppResult<JobSubmission> {
             format!("the signature on decision {id} does not verify"),
         ));
     }
+    crate::mandates::validate_execution(chapter, decision)?;
 
     let parameters: Parameters =
         serde_json::from_str(decision.parameters.as_deref().unwrap_or("{}")).map_err(|err| {

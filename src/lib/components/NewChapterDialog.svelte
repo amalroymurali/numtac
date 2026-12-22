@@ -128,8 +128,8 @@
 
         <p class="hint">
           Creates the folder under the study root with the closed-schema scaffold:
-          the eight stage files and <code>code/</code>, <code>data/</code>,
-          <code>plots/</code>.
+          the eight required stage files, an empty optional <code>billboard.qmd</code>,
+          and <code>code/</code>, <code>data/</code>, <code>plots/</code>.
         </p>
 
         {#if error}

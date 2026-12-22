@@ -93,6 +93,9 @@ struct ProxyHandle {
     /// Which permission profile each session belongs to. The proxy uses this
     /// when the web UI switches agents or patches a session.
     profiles: Arc<tokio::sync::Mutex<HashMap<String, ChatProfile>>>,
+    /// Chapter directory of each session, so prompts can carry its BillBoard
+    /// mandates.
+    chapters: Arc<tokio::sync::Mutex<HashMap<String, String>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -117,6 +120,7 @@ struct ProxyState {
     origin: String,
     client: reqwest::Client,
     profiles: Arc<tokio::sync::Mutex<HashMap<String, ChatProfile>>>,
+    chapters: Arc<tokio::sync::Mutex<HashMap<String, String>>>,
     /// Sessions that have already received the shared editor writing contract.
     instructed: Arc<tokio::sync::Mutex<HashSet<String>>>,
 }
@@ -162,6 +166,13 @@ pub async fn chat_session(
         .lock()
         .await
         .insert(session_id.clone(), profile);
+    if let Some(directory) = directory.map(str::trim).filter(|value| !value.is_empty()) {
+        handle
+            .chapters
+            .lock()
+            .await
+            .insert(session_id.clone(), directory.to_string());
+    }
 
     Ok(ChatSession {
         url: session_url(&handle.url, &session_id),
@@ -323,12 +334,14 @@ async fn start(upstream: String, password: String) -> AppResult<ProxyHandle> {
         .map_err(|err| AppError::new("opencodeWeb", format!("cannot build the proxy client: {err}")))?;
 
     let profiles = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+    let chapters = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
     let state = Arc::new(ProxyState {
         upstream: upstream.clone(),
         password: password.clone(),
         origin: origin.clone(),
         client,
         profiles: profiles.clone(),
+        chapters: chapters.clone(),
         instructed: Arc::new(tokio::sync::Mutex::new(HashSet::new())),
     });
     let app = Router::new().fallback(proxy).with_state(state);
@@ -344,6 +357,7 @@ async fn start(upstream: String, password: String) -> AppResult<ProxyHandle> {
         upstream,
         password,
         profiles,
+        chapters,
     })
 }
 
@@ -820,6 +834,7 @@ async fn enforce(
                     return Some(error_response(StatusCode::BAD_GATEWAY, &message));
                 }
                 inject_editor_contract(state, session_id, body).await;
+                inject_mandates(state, session_id, body).await;
             }
             Some("permission") if parts.len() == 6 && parts[5] == "reply" => {
                 if let Some(next) = rewrite_permission_reply(body) {
@@ -1121,6 +1136,41 @@ async fn inject_editor_contract(state: &ProxyState, session_id: &str, body: &mut
     }
 }
 
+fn rewrite_prompt_prefix(body: &[u8], prefix: &str) -> Option<Vec<u8>> {
+    let mut value = parse_object(body)?;
+    let text = value.get("text").and_then(Value::as_str)?;
+    let prefix = prefix.trim_end();
+    if prefix.is_empty() {
+        return None;
+    }
+    let next = format!("{prefix}\n\n---\n\n{text}");
+    value
+        .as_object_mut()?
+        .insert("text".to_string(), json!(next));
+    serde_json::to_vec(&value).ok()
+}
+
+/// Prepends the chapter's signed BillBoard mandates to every prompt in the
+/// session, so a card signed mid-conversation is in force on the next turn.
+async fn inject_mandates(state: &ProxyState, session_id: &str, body: &mut Vec<u8>) -> bool {
+    let chapter = state.chapters.lock().await.get(session_id).cloned();
+    let Some(chapter) = chapter else {
+        return false;
+    };
+    let Ok(block) = crate::mandates::prompt_block(std::path::Path::new(&chapter)) else {
+        return false;
+    };
+    if block.trim().is_empty() {
+        return false;
+    }
+    if let Some(next) = rewrite_prompt_prefix(body, &block) {
+        *body = next;
+        true
+    } else {
+        false
+    }
+}
+
 fn parse_object(body: &[u8]) -> Option<Value> {
     let value: Value = if body.is_empty() {
         json!({})
@@ -1297,8 +1347,19 @@ mod tests {
             origin: "http://127.0.0.1:1".to_string(),
             client: reqwest::Client::new(),
             profiles: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            chapters: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             instructed: Arc::new(tokio::sync::Mutex::new(HashSet::new())),
         }
+    }
+
+    #[test]
+    fn prompt_prefix_keeps_metadata_and_user_text() {
+        let body = serde_json::to_vec(&json!({ "text": "Continue", "id": "m1" })).unwrap();
+        let next = rewrite_prompt_prefix(&body, "MANDATE").unwrap();
+        let value: Value = serde_json::from_slice(&next).unwrap();
+        assert_eq!(value["text"], "MANDATE\n\n---\n\nContinue");
+        assert_eq!(value["id"], "m1");
+        assert!(rewrite_prompt_prefix(&body, " ").is_none());
     }
 
     async fn enforced_status(state: &ProxyState, method: Method, path: &str) -> Option<StatusCode> {

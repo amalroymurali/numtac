@@ -11,6 +11,7 @@ use tauri::State;
 use crate::agent_bridge::{self, AgentRun};
 use crate::agent_live::{self, AgentLiveState, AgentRunView};
 use crate::agent_runner::{self, RunRecord};
+use crate::billboard::{self, BillboardView, CardDraft, CardProposalResult, CardRetireResult, CardRow};
 use crate::chapter_index::{self, ChapterEntry, StudyIndex};
 use crate::error::{AppError, AppResult};
 use crate::fs_guard::{self, StageFile};
@@ -75,6 +76,111 @@ pub async fn insert_cancel(
 #[tauri::command]
 pub fn read_stage_file(chapter_path: String, stage: String) -> AppResult<StageFile> {
     fs_guard::read_stage_file(Path::new(&chapter_path), &stage)
+}
+
+#[tauri::command]
+pub fn billboard_read(chapter_path: String) -> AppResult<BillboardView> {
+    billboard::read_view(Path::new(&chapter_path))
+}
+
+#[tauri::command]
+pub fn billboard_add_card(
+    chapter_path: String,
+    section: String,
+    title: String,
+    rows: Vec<CardRow>,
+    source: Option<String>,
+) -> AppResult<BillboardView> {
+    let chapter = Path::new(&chapter_path);
+    billboard::add_card(chapter, &section, &title, &rows, source.as_deref())?;
+    billboard::read_view(chapter)
+}
+
+#[tauri::command]
+pub fn billboard_update_card(
+    chapter_path: String,
+    title: String,
+    rows: Vec<CardRow>,
+    revise: bool,
+    new_title: Option<String>,
+) -> AppResult<BillboardView> {
+    let chapter = Path::new(&chapter_path);
+    billboard::update_card_with_title(chapter, &title, new_title.as_deref(), &rows, revise)?;
+    billboard::read_view(chapter)
+}
+
+#[tauri::command]
+pub fn billboard_remove_card(chapter_path: String, title: String) -> AppResult<BillboardView> {
+    let chapter = Path::new(&chapter_path);
+    billboard::remove_card(chapter, &title)?;
+    billboard::read_view(chapter)
+}
+
+#[tauri::command]
+pub fn billboard_restore_card(chapter_path: String, title: String) -> AppResult<BillboardView> {
+    let chapter = Path::new(&chapter_path);
+    billboard::restore_card(chapter, &title)?;
+    billboard::read_view(chapter)
+}
+
+#[tauri::command]
+pub fn billboard_move_card(
+    chapter_path: String,
+    title: String,
+    section: String,
+    index: usize,
+) -> AppResult<BillboardView> {
+    let chapter = Path::new(&chapter_path);
+    billboard::move_card(chapter, &title, &section, index)?;
+    billboard::read_view(chapter)
+}
+
+#[tauri::command]
+pub fn billboard_move_section(
+    chapter_path: String,
+    title: String,
+    index: usize,
+) -> AppResult<BillboardView> {
+    let chapter = Path::new(&chapter_path);
+    billboard::move_section(chapter, &title, index)?;
+    billboard::read_view(chapter)
+}
+
+#[tauri::command]
+pub fn billboard_propose_sign(
+    chapter_path: String,
+    title: String,
+) -> AppResult<CardProposalResult> {
+    billboard::propose_sign(Path::new(&chapter_path), &title)
+}
+
+#[tauri::command]
+pub fn billboard_propose_retire(
+    chapter_path: String,
+    title: String,
+) -> AppResult<CardRetireResult> {
+    billboard::propose_retire(Path::new(&chapter_path), &title)
+}
+
+#[tauri::command(async)]
+pub async fn billboard_generate_card(
+    chapter_path: String,
+    stage: String,
+    selection: String,
+    before: String,
+    after: String,
+) -> AppResult<CardDraft> {
+    let chapter = std::path::PathBuf::from(chapter_path);
+    tauri::async_runtime::spawn_blocking(move || {
+        agent_bridge::generate_billboard_card(&chapter, &stage, &selection, &before, &after)
+    })
+    .await
+    .map_err(|err| AppError::new("cardJoin", format!("the card task failed: {err}")))?
+}
+
+#[tauri::command]
+pub fn billboard_mandates(chapter_path: String) -> AppResult<Vec<crate::mandates::Mandate>> {
+    crate::mandates::active_mandates(Path::new(&chapter_path))
 }
 
 /// The chapter's blocks, collapsed to the latest per id and restored to file

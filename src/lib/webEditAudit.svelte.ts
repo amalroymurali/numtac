@@ -112,8 +112,11 @@ class WebEditAuditStore {
 
         this.inFlight.add(key)
         try {
-          await auditWebEdit(path, stage, this.session, previous.text, file.text)
-          this.error = null
+          const audit = await auditWebEdit(path, stage, this.session, previous.text, file.text)
+          const conflict = audit.conflicts?.[0]
+          this.error = conflict
+            ? `BillBoard conflict in ${stage}.qmd line ${conflict.line}: card "${conflict.card}" mandates ${conflict.variable} = ${conflict.mandated}, found ${conflict.found}.`
+            : null
         } catch (cause) {
           // A broken audit must never stop the scientist working, and it must
           // not retry every tick.

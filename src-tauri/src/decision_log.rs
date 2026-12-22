@@ -1064,7 +1064,7 @@ pub fn sign_unlogged(
 
 /// Like [`sign_unlogged`], but records the What and Why sections too.
 pub fn sign_unlogged_with(
-    _chapter: &Path,
+    chapter: &Path,
     kind: &str,
     action: &str,
     parameters: &str,
@@ -1084,6 +1084,7 @@ pub fn sign_unlogged_with(
             "a decision needs an action or a What",
         ));
     }
+    crate::mandates::validate_sign_transition(chapter, &action, &parameters, &[]) ?;
 
     let id = signing::new_id();
     let status = "SIGNED".to_string();
@@ -1267,6 +1268,10 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
     let signed_by = signing::current_user();
     let signed_at = signing::now_iso8601();
 
+    if status == "SIGNED" {
+        crate::mandates::validate_sign_transition(chapter, &action, &parameters, &values)?;
+    }
+
     let payload = signing::canonical_v2(
         &kind,
         id,
@@ -1284,8 +1289,9 @@ pub fn transition(chapter: &Path, id: &str, status: &str) -> AppResult<Decision>
 
     let heading = format!("## {} {signed_at} [{status}]", kind_heading(&kind));
     let block = format!(
-        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}{}",
-        sections(&what, &why, &details)
+        "{heading}\n- kind: {kind}\n- id: {id}\n- action: {action}\n- parameters: {parameters}\n- signature: {signature}\n- signed-by: {signed_by}\n- signed-at: {signed_at}{}{}",
+        sections(&what, &why, &details),
+        values_section(&values),
     );
 
     append(chapter, &block)?;
@@ -1554,6 +1560,19 @@ pub fn edit_decision_full(
             format!("no decision with id {id}"),
         ));
     }
+
+    if matching.iter().any(|block| {
+        matches!(
+            block.action.as_deref().map(str::trim),
+            Some("sign_card") | Some("retire_card")
+        )
+    }) {
+        return Err(AppError::new(
+            "mandateDecisionLocked",
+            "BillBoard sign_card and retire_card decisions are locked; propose a new one from BillBoard instead.",
+        ));
+    }
+    crate::mandates::validate_edit(&chapter, &action, &parameters, &values)?;
 
     if parse_executions(log)
         .iter()

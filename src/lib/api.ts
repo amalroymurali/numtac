@@ -124,6 +124,189 @@ export async function readStageFile(
   return invoke<StageFile>('read_stage_file', { chapterPath, stage })
 }
 
+/** One variable/value row on a BillBoard card. */
+export interface CardRow {
+  variable: string
+  value: string
+}
+
+/** A signed card mandate resolved from the Decision log. */
+export interface CardMandate {
+  title: string
+  rows: CardRow[]
+  decisionId: string | null
+  signedBy: string | null
+  signedAt: string | null
+}
+
+/** A pending sign_card / retire_card proposal for a card. */
+export interface CardProposal {
+  decisionId: string | null
+  action: string
+  rows: CardRow[]
+  timestamp: string | null
+  matchesCurrent: boolean
+  line: number
+}
+
+export type BillboardCardState =
+  | 'signed'
+  | 'revising'
+  | 'stale'
+  | 'retiring'
+  | 'awaitingSignature'
+  | 'retired'
+  | 'draft'
+  | 'missing'
+  | 'malformed'
+
+export interface BillboardCard {
+  title: string
+  section: string
+  rows: CardRow[]
+  source: string | null
+  state: BillboardCardState
+  mandate: CardMandate | null
+  proposal: CardProposal | null
+  parseError: string | null
+  missing: boolean
+}
+
+export interface BillboardSection {
+  title: string
+  cards: BillboardCard[]
+  synthetic: boolean
+}
+
+export interface BillboardView {
+  exists: boolean
+  sections: BillboardSection[]
+  parseErrors: string[]
+}
+
+export interface CardProposalResult {
+  decision: Decision
+  advisories: ProseConflict[]
+  view: BillboardView
+}
+
+export interface CardRetireResult {
+  decision: Decision
+  view: BillboardView
+}
+
+export interface CardDraft {
+  title: string
+  rows: CardRow[]
+  source: string | null
+}
+
+export async function billboardRead(chapterPath: string): Promise<BillboardView> {
+  return invoke<BillboardView>('billboard_read', { chapterPath })
+}
+
+export async function billboardAddCard(
+  chapterPath: string,
+  section: string,
+  title: string,
+  rows: CardRow[],
+  source: string | null = null,
+): Promise<BillboardView> {
+  return invoke<BillboardView>('billboard_add_card', {
+    chapterPath,
+    section,
+    title,
+    rows,
+    source,
+  })
+}
+
+export async function billboardUpdateCard(
+  chapterPath: string,
+  title: string,
+  rows: CardRow[],
+  revise: boolean,
+  newTitle: string | null = null,
+): Promise<BillboardView> {
+  return invoke<BillboardView>('billboard_update_card', {
+    chapterPath,
+    title,
+    rows,
+    revise,
+    newTitle,
+  })
+}
+
+export async function billboardRemoveCard(
+  chapterPath: string,
+  title: string,
+): Promise<BillboardView> {
+  return invoke<BillboardView>('billboard_remove_card', { chapterPath, title })
+}
+
+export async function billboardRestoreCard(
+  chapterPath: string,
+  title: string,
+): Promise<BillboardView> {
+  return invoke<BillboardView>('billboard_restore_card', { chapterPath, title })
+}
+
+export async function billboardMoveCard(
+  chapterPath: string,
+  title: string,
+  section: string,
+  index: number,
+): Promise<BillboardView> {
+  return invoke<BillboardView>('billboard_move_card', {
+    chapterPath,
+    title,
+    section,
+    index,
+  })
+}
+
+export async function billboardMoveSection(
+  chapterPath: string,
+  title: string,
+  index: number,
+): Promise<BillboardView> {
+  return invoke<BillboardView>('billboard_move_section', { chapterPath, title, index })
+}
+
+export async function billboardProposeSign(
+  chapterPath: string,
+  title: string,
+): Promise<CardProposalResult> {
+  return invoke<CardProposalResult>('billboard_propose_sign', { chapterPath, title })
+}
+
+export async function billboardProposeRetire(
+  chapterPath: string,
+  title: string,
+): Promise<CardRetireResult> {
+  return invoke<CardRetireResult>('billboard_propose_retire', { chapterPath, title })
+}
+
+export async function billboardGenerateCard(
+  chapterPath: string,
+  stage: string,
+  selection: string,
+  before: string,
+  after: string,
+): Promise<CardDraft> {
+  return invoke<CardDraft>('billboard_generate_card', {
+    chapterPath,
+    stage,
+    selection,
+    before,
+    after,
+  })
+}
+
+export async function billboardMandates(chapterPath: string): Promise<CardMandate[]> {
+  return invoke<CardMandate[]>('billboard_mandates', { chapterPath })
+}
+
 /** A snapshot of the live Agent-at-cursor insertion for one chapter. */
 export interface InsertView {
   chapterPath: string
@@ -163,10 +346,21 @@ export async function insertCancel(chapterPath: string): Promise<boolean> {
   return invoke<boolean>('insert_cancel', { chapterPath })
 }
 
+/** One explicit prose assignment that conflicts with a signed BillBoard card. */
+export interface ProseConflict {
+  file: string
+  line: number
+  card: string
+  variable: string
+  mandated: string
+  found: string
+}
+
 /** The audit block appended for one direct pane write. */
 export interface WebEditAudit {
   block: string
   fingerprint: string
+  conflicts?: ProseConflict[]
 }
 
 /**

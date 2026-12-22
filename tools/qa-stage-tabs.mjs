@@ -1,4 +1,4 @@
-// QA helper: the stage strip keeps the six working tabs on the left (movable,
+// QA helper: the stage strip keeps the seven working tabs on the left (movable,
 // saved) and pins Dashboard and Decisions to the right of the same strip.
 //
 //   npm run dev
@@ -73,8 +73,8 @@ await sleep(2000)
 
 assert.deepEqual(
   await evaluate(order),
-  ['instruct', 'scratchpad', 'results', 'present', 'draft', 'publish', 'dashboard', 'decisions'],
-  'the default strip is not the six left tabs then the two pinned ones',
+  ['instruct', 'scratchpad', 'billboard', 'results', 'present', 'draft', 'publish', 'dashboard', 'decisions'],
+  'the default strip is not the seven left tabs then the two pinned ones',
 )
 assert.equal(
   await evaluate(
@@ -85,7 +85,7 @@ assert.equal(
 )
 assert.equal(
   await evaluate(
-    `[...document.querySelectorAll('.tabs button')].slice(0, 6).every((b) => b.getAttribute('draggable') === 'true')`,
+    `[...document.querySelectorAll('.tabs button')].slice(0, 7).every((b) => b.getAttribute('draggable') === 'true')`,
   ),
   true,
   'the left tabs are not draggable',
@@ -100,12 +100,12 @@ await evaluate(`(() => {
 await sleep(300)
 assert.deepEqual(
   await evaluate(order),
-  ['scratchpad', 'instruct', 'results', 'present', 'draft', 'publish', 'dashboard', 'decisions'],
+  ['scratchpad', 'instruct', 'billboard', 'results', 'present', 'draft', 'publish', 'dashboard', 'decisions'],
   'Alt+Left did not move ScratchPad to the front',
 )
 assert.equal(
   await evaluate(`localStorage.getItem('numtac.stageOrder')`),
-  '["scratchpad","instruct","results","present","draft","publish"]',
+  '["scratchpad","instruct","billboard","results","present","draft","publish"]',
   'the new order was not saved',
 )
 
@@ -116,7 +116,7 @@ await send('Page.navigate', {
 await sleep(2000)
 assert.deepEqual(
   await evaluate(order),
-  ['scratchpad', 'instruct', 'results', 'present', 'draft', 'publish', 'dashboard', 'decisions'],
+  ['scratchpad', 'instruct', 'billboard', 'results', 'present', 'draft', 'publish', 'dashboard', 'decisions'],
   'the saved order did not survive a reload',
 )
 
@@ -125,7 +125,7 @@ await evaluate(`localStorage.removeItem('numtac.stageOrder')`)
 const shot = await send('Page.captureScreenshot', { format: 'png' })
 writeFileSync(out, Buffer.from(shot.data, 'base64'))
 
-console.log('tabs: six working tabs on the left, Dashboard and Decisions pinned right')
+console.log('tabs: seven working tabs on the left, Dashboard and Decisions pinned right')
 console.log('tabs: Alt+Left moves a tab to the front and the order is saved across reloads')
 console.log(`screenshot: ${out}`)
 socket.close()

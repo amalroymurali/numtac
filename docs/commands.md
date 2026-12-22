@@ -32,8 +32,8 @@ Errors: `notFound`, `notADirectory`, `io`.
 Creates a new chapter folder under the open study root with the closed-schema
 scaffold: the eight stage files (`instruct.qmd`, `decisions.qmd`,
 `scratchpad.qmd`, `results.qmd`, `draft.qmd`, `publish.qmd`, `present.qmd`,
-`dashboard.html`) and the three folders (`code/`, `data/`, `plots/`). Exposed
-as **File → New Chapter…** (`⌘N`).
+`dashboard.html`), an empty optional `billboard.qmd`, and the three folders
+(`code/`, `data/`, `plots/`). Exposed as **File → New Chapter…** (`⌘N`).
 
 ```ts
 createChapter(root: string, folder: string | null, title: string | null): Promise<ChapterEntry>
@@ -85,15 +85,82 @@ A block carries a `### What` section (the one line the panel lists) and a
 signature under the `v2` canonical form; blocks signed before that keep
 verifying under the v1 forms.
 
-**Execution is the only lock.** A decision can be edited whatever its current
-answer is — proposed, signed, rejected, postponed or deferred — and editing a
-signed one drops its signature, so the log never keeps a signature over text it
-no longer covers and the decision must be signed again. `id`, `kind` and the
-creation time of the block are not editable.
+**Execution is the only lock for ordinary decisions.** A decision can be
+edited whatever its current answer is — proposed, signed, rejected, postponed
+or deferred — and editing a signed one drops its signature, so the log never
+keeps a signature over text it no longer covers and the decision must be signed
+again. `id`, `kind` and the creation time of the block are not editable.
+BillBoard lifecycle decisions (`sign_card`, `retire_card`) are immutable:
+editing them is refused with `mandateDecisionLocked`, and a fresh proposal must
+come from BillBoard. Editing an ordinary decision whose new values or
+parameters conflict with an active signed BillBoard card is refused with
+`mandateConflict`.
 
 Errors: `unknownDecision`, `executedDecision` (an execution record exists),
-`emptyAction`, `logChanged` (the log moved while the edit was being typed),
-`invalidChapter`, plus the write errors of `decisions.qmd`.
+`mandateDecisionLocked`, `mandateConflict`, `emptyAction`, `logChanged` (the
+log moved while the edit was being typed), `invalidChapter`, plus the write
+errors of `decisions.qmd`.
+
+## BillBoard commands
+
+BillBoard stores cards in the optional chapter-root file `billboard.qmd` and
+resolves their signing state against the append-only Decision log. All commands
+validate the chapter schema and write `billboard.qmd` atomically through a
+scratch file in `code/`. The canvas never invokes raw file writes.
+
+```ts
+billboardRead(chapterPath): Promise<BillboardView>
+billboardAddCard(chapterPath, section, title, rows, source?): Promise<BillboardView>
+billboardUpdateCard(chapterPath, title, rows, revise, newTitle?): Promise<BillboardView>
+billboardRemoveCard(chapterPath, title): Promise<BillboardView>
+billboardRestoreCard(chapterPath, title): Promise<BillboardView>
+billboardMoveCard(chapterPath, title, section, index): Promise<BillboardView>
+billboardMoveSection(chapterPath, title, index): Promise<BillboardView>
+billboardProposeSign(chapterPath, title): Promise<CardProposalResult>
+billboardProposeRetire(chapterPath, title): Promise<CardRetireResult>
+billboardGenerateCard(chapterPath, stage, selection, before, after): Promise<CardDraft>
+billboardMandates(chapterPath): Promise<CardMandate[]>
+```
+
+`BillboardView`: `{ exists, sections, parseErrors }`. Each section is
+`{ title, cards, synthetic }`; each card is `{ title, section, rows, source,
+state, mandate, proposal, parseError, missing }`. A missing active mandate is
+synthesised in the top `Signed mandates not on board` section (`synthetic:
+true`, `state: "missing"`), so it stays visible and restorable.
+
+- `billboardAddCard` requires a non-empty title and at least one complete row;
+  duplicate normalized titles are refused (`duplicateCardTitle`), malformed
+  card blocks are reported per card and preserved on write.
+- `billboardUpdateCard` always writes the file rows. Editing a card with an
+  active mandate requires `revise: true` (otherwise `cardSigned`); an active
+  mandate's title is locked as its identity. `newTitle` renames an unsigned
+  card only. It never changes the mandate itself.
+- `billboardRemoveCard` is refused while an active mandate exists
+  (`cardMandated`); drafts, retired cards and stale/orphan file cards can be
+  removed.
+- `billboardRestoreCard` writes signed mandate rows back into the card, or
+  recreates it in a `Recovered` section.
+- `billboardMoveCard` / `billboardMoveSection` change display layout only and
+  never touch signatures.
+- `billboardProposeSign` creates an unsigned `sign_card` Decision carrying the
+  card title in `parameters.card` and the ordered rows in `### Values`. It
+  refuses conflicts with other active cards (`mandateConflict`) and an already
+  identical signed card (`cardAlreadySigned`), and returns advisory prose
+  conflicts (`advisories`) scanned from Instruct/ScratchPad/Results/Draft/
+  Publish/Present.
+- `billboardProposeRetire` creates an unsigned `retire_card` Decision for an
+  active mandate (`noMandate` otherwise).
+- `billboardGenerateCard` runs the local read-only card agent on the selection
+  and surrounding context; it returns a draft `{ title, rows, source }` for the
+  composer and writes nothing.
+- `billboardMandates` returns active signed mandates for tests and other
+  commands.
+
+Errors: `notADirectory`, `invalidChapter`, `io`, `emptyTitle`, `emptyRow`,
+`emptyCard`, `duplicateCardTitle`, `unknownCard`, `malformedCard`,
+`unknownSection`, `cardSigned`, `cardMandated`, `noMandate`,
+`mandateConflict`, `cardAlreadySigned`, `cardChanged`, `badCardProposal`,
+`emptySelection`, `emptyCardDraft`, `badCardDraft`, `cardAgentError`, `io`.
 
 ## `audit_web_edit`
 
@@ -111,8 +178,11 @@ auditWebEdit(
 ): Promise<WebEditAudit>
 ```
 
-`WebEditAudit`: `{ block, fingerprint }` — the block as written, and the
-fingerprint of `decisions.qmd` after the append.
+`WebEditAudit`: `{ block, fingerprint, conflicts }` — the block as written, the
+fingerprint of `decisions.qmd` after the append, and explicit conflicting
+assignments found in the changed region against active signed BillBoard cards
+(`{ file, line, card, variable, mandated, found }[]`; the UI turns the first
+into a conflict banner).
 
 The block names the stage, the session, `+N −M` lines over a line diff, the
 first changed line, both file fingerprints, and a `#### Changed lines` excerpt
@@ -231,7 +301,15 @@ Sign / Reject / Postpone. The backend signs
 `numtacstudio/decision/v1` over id, action, parameters, status, signed-by and
 signed-at with HMAC-SHA256 and stores the hex signature in the new block.
 
-Errors: `unknownStatus`, `unknownDecision`, `invalidChapter`, `notFound`, `io`.
+Signing is gated by active BillBoard mandates: an ordinary decision whose
+`### Values` rows or JSON parameters conflict with a signed card is refused
+with `mandateConflict`; a `sign_card` proposal whose card was edited, renamed
+or deleted after proposing is refused with `cardChanged`; a `retire_card`
+proposal needs an active mandate. A refused signing appends nothing.
+
+Errors: `unknownStatus`, `unknownDecision`, `mandateConflict`, `cardChanged`,
+`badCardProposal`, `emptyCard`, `cardAlreadySigned`, `invalidChapter`,
+`notFound`, `io`.
 
 ## `run_decision`
 
@@ -251,8 +329,13 @@ names from `bash, sh, zsh, python3, Rscript, quarto` are accepted; an absolute
 path is refused. The child runs with the chapter as cwd, a cleared environment,
 null stdin, 64 KiB output caps and a kill on timeout.
 
+Every run (command, agent, agent queue, SSH submit/status and Present runs)
+also calls the execution gate before spawning: active signed BillBoard cards
+reject conflicting `### Values` / parameter keys and explicit conflicting
+assignments in the task or arguments with `mandateConflict`.
+
 Errors: `notSigned`, `badSignature`, `badParameters`, `commandNotAllowed`,
-`unknownDecision`, `spawn`, `io`.
+`mandateConflict`, `unknownDecision`, `spawn`, `io`.
 
 ## `run_agent`
 
