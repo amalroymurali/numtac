@@ -6,7 +6,10 @@
     <title>NumTacStudio</title>
     <script>
       try {
-        if (localStorage.getItem('numtac.splashDontShow') === '1') {
+        if (
+          localStorage.getItem('numtac.splashDontShow') === '1' ||
+          new URLSearchParams(window.location.search).get('present-preview') === '1'
+        ) {
           document.documentElement.classList.add('splash-skip')
         }
       } catch {

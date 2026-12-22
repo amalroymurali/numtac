@@ -153,6 +153,13 @@ pub fn run() {
                 let _ = window.emit("menu", event.id().0.clone());
             }
         })
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(preview) = window.app_handle().get_webview_window("present-preview") {
+                    let _ = preview.close();
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::open_study,
             commands::create_chapter,

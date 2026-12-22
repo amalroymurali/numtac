@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte'
+  import { onDestroy, onMount, untrack } from 'svelte'
   import {
     buildPresent,
     cancelPresentRun,
@@ -21,6 +21,15 @@
   import { startColumnDrag } from '../drag'
   import { describeError, errorCode } from '../errors'
   import { panels } from '../panels.svelte'
+  import {
+    closeDetachedPresentPreview,
+    focusDetachedPresentPreview,
+    openDetachedPresentPreview,
+    publishPresentState,
+    subscribePresentRequests,
+    watchDetachedPresentPreview,
+    type DetachedPresentState,
+  } from '../presentDetach'
   import { study } from '../study.svelte'
   import { ui } from '../ui.svelte'
   import PresentConsole from './PresentConsole.svelte'
@@ -47,6 +56,8 @@
   let slideRenderError = $state<string | null>(null)
   let exportingPdf = $state<string | null>(null)
   let pdfError = $state<string | null>(null)
+  let detached = $state(false)
+  let detachError = $state<string | null>(null)
   let buildSeq = 0
   let loadSeq = 0
   let lastSaveEpoch = -1
@@ -92,6 +103,90 @@
   let enabledCount = $derived(
     deck?.slides.filter((item) => item.render).length ?? 0,
   )
+  let detachedBusy = $derived(
+    building
+      ? 'building…'
+      : fullBuilding
+        ? 'rendering…'
+        : renderingSlide
+          ? 'rendering slide…'
+          : null,
+  )
+  let detachedState = $derived<DetachedPresentState>({
+    chapterPath: chapter.path,
+    chapterTitle: chapter.title ?? chapter.id,
+    deckTitle: deck?.title ?? '',
+    selected,
+    slides: (deck?.slides ?? []).map((item) => ({
+      title: item.title,
+      file: item.file,
+    })),
+    hasDeck: Boolean(deck),
+    fullUrl,
+    fullStale: full?.stale ?? false,
+    slidePreviewUrl,
+    slidePreviewStale: slidePreview?.stale ?? false,
+    slideEmbedded: slidePreview?.embedded ?? false,
+    busy: detachedBusy,
+    dirty,
+  })
+
+  $effect(() => {
+    if (!detached) return
+    void publishPresentState(detachedState)
+  })
+
+  $effect(() => {
+    if (!detached) return
+    return watchDetachedPresentPreview(() => {
+      detached = false
+    })
+  })
+
+  onMount(() => {
+    let disposed = false
+    let offRequests: (() => void) | null = null
+    void subscribePresentRequests((message) => {
+      if (disposed) return
+      if (message.type === 'ready') {
+        detached = true
+        detachError = null
+        void publishPresentState(detachedState)
+        return
+      }
+      if (!detached) return
+      if (message.type === 'select') {
+        const value = message.selected
+        if (value === 'full') {
+          select('full')
+        } else if (
+          Number.isInteger(value) &&
+          value >= 0 &&
+          value < (deck?.slides.length ?? 0)
+        ) {
+          select(value)
+        }
+      } else if (message.type === 'closed') {
+        detached = false
+      }
+    })
+      .then((off) => {
+        if (disposed) off()
+        else offRequests = off
+      })
+      .catch(() => {
+        // The detached window is optional; a missing event bridge is not fatal.
+      })
+    return () => {
+      disposed = true
+      offRequests?.()
+      offRequests = null
+    }
+  })
+
+  onDestroy(() => {
+    if (detached) void closeDetachedPresentPreview()
+  })
 
   $effect(() => {
     const target = chapter
@@ -389,6 +484,29 @@
     if (editorTab === 'source' && typeof value === 'number') {
       const item = deck?.slides[value]
       if (item) openSlideSource(item)
+    }
+  }
+
+  async function detachPreview(): Promise<void> {
+    detachError = null
+    const opened = await openDetachedPresentPreview((message) => {
+      detachError = message
+    })
+    if (opened) detached = true
+  }
+
+  async function reattachPreview(): Promise<void> {
+    detachError = null
+    detached = false
+    await closeDetachedPresentPreview()
+  }
+
+  async function focusDetached(): Promise<void> {
+    detachError = null
+    const focused = await focusDetachedPresentPreview()
+    if (!focused) {
+      detachError =
+        'The detached preview window is not open. Bring the preview back and detach it again.'
     }
   }
 
@@ -696,10 +814,15 @@
           {slideRenderError}
           {exportingPdf}
           {pdfError}
+          {detachError}
           {canRenderFull}
+          {detached}
           onrebuild={() => void buildDeck()}
           onrenderfull={() => void renderFull()}
           onsliderender={() => void renderSlide()}
+          ondetach={() => void detachPreview()}
+          onreattach={() => void reattachPreview()}
+          onfocusdetached={() => void focusDetached()}
           onexportpdf={(which) => void exportPdf(which)}
           onopenconsole={openConsole}
           oncancel={() => void cancelRun()}

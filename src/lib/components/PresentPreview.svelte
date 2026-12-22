@@ -25,10 +25,15 @@
     slideRenderError,
     exportingPdf,
     pdfError,
+    detachError,
     canRenderFull,
+    detached,
     onrebuild,
     onrenderfull,
     onsliderender,
+    ondetach,
+    onreattach,
+    onfocusdetached,
     onexportpdf,
     onopenconsole,
     oncancel,
@@ -51,10 +56,15 @@
     slideRenderError: string | null
     exportingPdf: string | null
     pdfError: string | null
+    detachError: string | null
     canRenderFull: boolean
+    detached: boolean
     onrebuild: () => void
     onrenderfull: () => void
     onsliderender: () => void
+    ondetach: () => void
+    onreattach: () => void
+    onfocusdetached: () => void
     onexportpdf: (which: 'full' | number) => void
     onopenconsole: () => void
     oncancel: () => void
@@ -179,15 +189,30 @@
         onclick={onsliderender}
       >{renderingSlide ? 'Rendering…' : 'Render slide'}</button>
     {/if}
-    <button
-      type="button"
-      class="ghost"
-      disabled={!canFullscreen}
-      title={fullscreen
-        ? 'Leave full screen (Esc)'
-        : 'Show the preview full screen for presenting'}
-      onclick={() => void toggleFullscreen()}
-    >{fullscreen ? 'Exit full screen' : 'Full screen'}</button>
+    {#if detached}
+      <button
+        type="button"
+        class="ghost"
+        title="Bring the preview back into this window"
+        onclick={onreattach}
+      >Re-attach</button>
+    {:else}
+      <button
+        type="button"
+        class="ghost"
+        title="Open the preview in its own window on another display"
+        onclick={ondetach}
+      >Detach</button>
+      <button
+        type="button"
+        class="ghost"
+        disabled={!canFullscreen}
+        title={fullscreen
+          ? 'Leave full screen (Esc)'
+          : 'Show the preview full screen for presenting'}
+        onclick={() => void toggleFullscreen()}
+      >{fullscreen ? 'Exit full screen' : 'Full screen'}</button>
+    {/if}
     <button
       type="button"
       class="ghost"
@@ -248,10 +273,29 @@
   {#if pdfError}
     <div class="banner error" role="alert">{pdfError}</div>
   {/if}
+  {#if detachError}
+    <div class="banner error" role="alert">{detachError}</div>
+  {/if}
 
   <div class="body">
     {#if showSource}
       <pre class="source">{source || 'No generated source yet.'}</pre>
+    {:else if detached}
+      <div class="empty detached">
+        <h3>Preview is in another window</h3>
+        <p>
+          Move that window to another display, or bring the preview back into
+          this window.
+        </p>
+        <div class="detached-actions">
+          <button type="button" class="primary" onclick={onfocusdetached}>
+            Show window
+          </button>
+          <button type="button" class="ghost" onclick={onreattach}>
+            Bring back
+          </button>
+        </div>
+      </div>
     {:else if showingFull}
       <iframe
         class="deck"
@@ -596,6 +640,19 @@
   .empty code {
     font-family: var(--mono);
     font-size: 0.9em;
+  }
+
+  .detached-actions {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+
+  .detached-actions .primary,
+  .detached-actions .ghost {
+    font-size: 0.74rem;
+    padding: 0.3rem 0.7rem;
   }
 
   .banner {

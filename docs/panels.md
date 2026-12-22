@@ -538,7 +538,15 @@ the slide list as its left pane and the rendered deck beside it.
   A manual/agent `quarto render` can overwrite `present-master.html` without the
   app's bridge; the preview server injects `numtac-reveal-bridge` on the way out
   when it is missing, so the deck still accepts slide navigation. **Full screen**
-  presents it full screen; Esc leaves it.
+  presents it full screen; Esc leaves it. **Detach** moves the preview into its
+  own resizable window, so it can be dragged to another display at that
+  display's own resolution; the main pane shows a placeholder with **Show
+  window** and **Bring back**, while the detached window keeps the current
+  slide/full deck in sync, follows slide selection both ways and offers its own
+  slide picker, previous/next buttons, **Full screen** and **Re-attach**.
+  Closing the detached window (or leaving the Present panel) restores the inline
+  preview. The main window remains the single owner of rendering: Render slide,
+  Render-Full and PDF export stay in its toolbar while detached.
 - **PDF slide / PDF full** export the already-rendered slide or deck to
   `_site/<chapter>/present-preview-N.pdf` / `present-master.pdf` and open it.
   The export runs Playwright against the loopback preview server (so the theme
