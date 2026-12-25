@@ -1,0 +1,386 @@
+/*!
+ * Generic theme for Quarto reveal.js.
+ *
+ * Uses Quarto's default theme fonts and base colours, then applies the compact
+ * slide typography, tables, blockquotes, break slides and Reveal chrome
+ * geometry. No external fonts or background images are embedded.
+ *
+ * Usage:
+ *   format:
+ *     revealjs:
+ *       theme: [default, generic.scss]
+ *       footer: "Your footer text"
+ *       slide-number: c
+ */
+
+/*-- scss:defaults --*/
+
+// --- slide typography ------------------------------------------------------
+$presentation-font-size-root: 35px !default;
+$presentation-line-height: 1.35 !default;
+$presentation-block-margin: 1em !default;
+
+// --- headings --------------------------------------------------------------
+$presentation-heading-font-weight: bold !default;
+$presentation-heading-line-height: 1.35 !default;
+$presentation-heading-letter-spacing: 1.25px !default;
+$presentation-heading-text-transform: none !default;
+$presentation-heading-text-shadow: none !default;
+$presentation-h1-font-size: 1.3em !default;
+$presentation-h2-font-size: 1.2em !default;
+$presentation-h3-font-size: 1.1em !default;
+$presentation-h4-font-size: 1em !default;
+$headingMargin: 0.5em 0 0 0 !default;
+
+// --- code sizing -----------------------------------------------------------
+$code-inline-font-size: 0.8em !default;
+$code-block-font-size: 0.7em !default;
+
+/*-- scss:rules --*/
+
+:root {
+  // Neutral, brand-free palette. Decks may override these tokens locally.
+  --deck-bg: #ffffff;
+  --deck-fg: #222222;
+  --deck-muted: #6b7280;
+  --deck-shade: #f3f4f6;
+  --deck-shade-warm: #f7f7f5;
+  --deck-rule: #374151;
+  --deck-accent: #2a76dd;
+  --deck-dark: #111827;
+  --deck-red: #b91c1c;
+  --deck-green1: #65a30d;
+  --deck-green2: #15803d;
+  --deck-purple: #7e22ce;
+  --deck-yellow: #ca8a04;
+  --deck-orange: #c2410c;
+  --deck-blue1: #0284c7;
+  --deck-blue2: #1d4ed8;
+  --deck-blue3: #1e3a5f;
+
+  // Reveal chrome geometry (set live by _common/deck-head.html): design
+  // canvas + reveal's fit scale. --deck-x/--deck-y are the letterbox bands
+  // when the window aspect is not the deck's 16:9.
+  --deck-w: 1280px;
+  --deck-h: 720px;
+  --deck-scale: 1;
+  --deck-x: calc((100vw - var(--deck-w) * var(--deck-scale)) / 2);
+  --deck-y: calc((100vh - var(--deck-h) * var(--deck-scale)) / 2);
+
+  // Blockquote skin: warm shade + accent bar. A deck that wants another skin
+  // overrides these tokens in its local css — no rule override needed.
+  --deck-blockquote-bg: var(--deck-shade-warm);
+  --deck-blockquote-border: var(--deck-accent);
+  --deck-blockquote-color: var(--deck-fg);
+  --deck-blockquote-padding: 0.4em 1em 0.4em 1.1em;
+  --deck-blockquote-margin: 0.7em 0 0 0;
+  --deck-blockquote-font-size: 1.05em;
+}
+
+// Slides --------------------------------------------------------------------
+.reveal .slides section {
+  box-sizing: border-box;
+  min-height: 100%;
+  padding: 50px;
+  letter-spacing: 1.25px;
+  line-height: 1.35;
+  color: var(--deck-fg);
+  background: var(--deck-bg);
+}
+
+// First child sits flush with the padding.
+.reveal .slides section > *:first-child,
+.reveal .slides section > header:first-child + * {
+  margin-top: 0;
+}
+
+// Links and marks: link colour comes from Quarto's default theme.
+.reveal .slides section mark {
+  color: var(--deck-accent);
+  background: transparent;
+}
+
+// Lists — accent markers, comfortable rhythm.
+.reveal .slides section :is(ul, ol) > li {
+  margin: 0.32em 0 0 0;
+  padding-left: 0.1em;
+  color: var(--deck-fg);
+}
+.reveal .slides section :is(ul, ol) > li::marker {
+  color: var(--deck-accent);
+}
+.reveal .slides section :is(ul, ol) > li > p {
+  margin: 0.45em 0 0 0;
+}
+.reveal .slides section :is(ul, ol) :is(ul, ol) > li {
+  margin-top: 0.2em;
+}
+
+// Code — default monospace font, neutral shade.
+.reveal .slides section code {
+  display: inline;
+  font-size: 0.85em;
+  font-weight: 600;
+  letter-spacing: 0;
+  margin: 0 0.12em;
+  padding: 0.08em 0.28em;
+  border-radius: 3px;
+  vertical-align: baseline;
+  color: var(--deck-accent);
+  background: var(--deck-shade);
+}
+.reveal .slides section pre {
+  display: block;
+  margin: 0.9em 0 0 0;
+  padding: 0.55em 0.8em;
+  min-height: 1em;
+  overflow-x: auto;
+  background: var(--deck-shade);
+  border-left: 3px solid var(--deck-accent);
+  border-radius: 0 4px 4px 0;
+}
+.reveal .slides section pre code {
+  display: block;
+  box-sizing: border-box;
+  margin: 0;
+  min-width: 100%;
+  padding: 0;
+  font-size: 1em;
+  font-weight: 400;
+  color: var(--deck-fg);
+  background: transparent;
+  border-radius: 0;
+}
+
+// Blockquote skin comes from --deck-blockquote-* tokens.
+.reveal .slides section blockquote {
+  margin: var(--deck-blockquote-margin);
+  padding: var(--deck-blockquote-padding);
+  position: relative;
+  text-align: left;
+  font-size: var(--deck-blockquote-font-size);
+  color: var(--deck-blockquote-color);
+  background: var(--deck-blockquote-bg);
+  border-left: 4px solid var(--deck-blockquote-border);
+  font-style: normal;
+  width: auto;
+  box-shadow: none;
+}
+.reveal .slides section blockquote strong {
+  color: var(--deck-accent);
+}
+.reveal .slides section blockquote > *:first-child {
+  margin-top: 0;
+}
+.reveal .slides section blockquote p:first-child,
+.reveal .slides section blockquote p:last-child {
+  display: block;
+}
+
+// Tables — booktabs-style: three horizontal rules, no grid.
+.reveal .slides section table {
+  border-spacing: 0;
+  border-collapse: collapse;
+  margin-left: auto;
+  margin-right: auto;
+  font-size: 80%;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.reveal .slides section table :is(th, td) {
+  padding: 0.24em 0.55em;
+  border: none;
+  border-bottom: 1px solid rgba(34, 34, 34, 0.18);
+  vertical-align: middle;
+}
+.reveal .slides section table thead th {
+  border: none;
+  border-top: 2px solid var(--deck-rule);
+  border-bottom: 1px solid var(--deck-rule);
+  background: rgba(34, 34, 34, 0.04);
+  color: var(--deck-rule);
+  font-weight: 600;
+  font-size: 0.92em;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.reveal .slides section table tbody > tr:nth-child(even) :is(td, th) {
+  background: rgba(34, 34, 34, 0.03);
+}
+.reveal .slides section table tbody > tr:last-child :is(td, th) {
+  border-bottom: 2px solid var(--deck-rule);
+}
+.reveal .slides section table caption {
+  caption-side: bottom;
+  padding: 0.35em 0 0;
+  text-align: left;
+  color: var(--deck-muted);
+  font-size: 0.8em;
+  font-style: italic;
+}
+
+// Headings.
+.reveal .slides section :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: bold;
+  margin: 0.5em 0 0 0;
+  padding-left: 0.6em;
+}
+.reveal .slides section :is(h1, h2, h3, h4, h5, h6) strong {
+  font-weight: normal;
+}
+.reveal .slides section :is(h5) { font-size: 0.9em; }
+.reveal .slides section :is(h6) { font-size: 0.8em; }
+
+// Lead / title slide — plain background, centered text, top-anchored.
+.reveal .slides section.lead,
+.reveal .slides section#title-slide {
+  text-align: center;
+  background: var(--deck-bg);
+}
+.reveal .slides section#title-slide {
+  height: 100%;
+}
+.reveal .slides section.lead :is(h1),
+.reveal .slides section#title-slide :is(h1) {
+  margin: 6em 0 0 0;
+}
+.reveal .slides section#title-slide :is(.subtitle) {
+  font-size: 1.2em;
+  margin: 0.5em 0 0 0;
+  padding-left: 0.6em;
+}
+.reveal .slides section#title-slide .quarto-title-authors {
+  font-size: 1em;
+  margin: 1em 0 0 0;
+}
+
+// Break slides — keep the class vocabulary, use neutral semantic colours.
+.reveal .slides section.break-red { text-align: center; color: var(--deck-red); }
+.reveal .slides section.break-red :is(h1, h2) {
+  margin: 5em 0 0 0;
+  background: var(--deck-red);
+  color: var(--deck-bg);
+  font-size: 150%;
+  padding: 60px;
+}
+.reveal .slides section.break-green1 { text-align: center; color: var(--deck-fg); }
+.reveal .slides section.break-green1 :is(h1, h2) {
+  margin: 5em 0 0 0;
+  background: var(--deck-green1);
+  color: var(--deck-fg);
+  font-size: 150%;
+  padding: 60px;
+}
+.reveal .slides section.break-green2 { text-align: center; color: var(--deck-green2); }
+.reveal .slides section.break-green2 :is(h1, h2) {
+  margin: 5em 0 0 0;
+  background: var(--deck-green2);
+  color: var(--deck-bg);
+  font-size: 150%;
+  padding: 60px;
+}
+.reveal .slides section.break-purple { text-align: center; color: var(--deck-purple); }
+.reveal .slides section.break-purple :is(h1, h2) {
+  margin: 5em 0 0 0;
+  background: var(--deck-purple);
+  color: var(--deck-bg);
+  font-size: 150%;
+  padding: 60px;
+}
+.reveal .slides section.break-yellow { text-align: center; color: var(--deck-fg); }
+.reveal .slides section.break-yellow :is(h1, h2) {
+  margin: 5em 0 0 0;
+  background: var(--deck-yellow);
+  color: var(--deck-fg);
+  font-size: 150%;
+  padding: 60px;
+}
+.reveal .slides section.break-orange { text-align: center; color: var(--deck-orange); }
+.reveal .slides section.break-orange :is(h1, h2) {
+  margin: 5em 0 0 0;
+  background: var(--deck-orange);
+  color: var(--deck-fg);
+  font-size: 150%;
+  padding: 60px;
+}
+.reveal .slides section.break-blue1 { text-align: center; color: var(--deck-fg); }
+.reveal .slides section.break-blue1 :is(h1, h2) {
+  margin: 5em 0 0 0;
+  background: var(--deck-blue1);
+  color: var(--deck-fg);
+  font-size: 150%;
+  padding: 60px;
+}
+.reveal .slides section.break-blue2 { text-align: center; color: var(--deck-blue2); }
+.reveal .slides section.break-blue2 :is(h1, h2) {
+  margin: 5em 0 0 0;
+  background: var(--deck-blue2);
+  color: var(--deck-bg);
+  font-size: 150%;
+  padding: 60px;
+}
+.reveal .slides section.break-blue3 { text-align: center; color: var(--deck-blue3); }
+.reveal .slides section.break-blue3 :is(h1, h2) {
+  margin: 5em 0 0 0;
+  background: var(--deck-blue3);
+  color: var(--deck-bg);
+  font-size: 150%;
+  padding: 60px;
+}
+
+// Center variants.
+.reveal .slides section.center-light { text-align: center; color: var(--deck-bg); }
+.reveal .slides section.center-dark { text-align: center; color: var(--deck-fg); }
+
+// Slide header colour.
+.reveal .slides section header {
+  color: var(--deck-fg);
+}
+
+// Footer — anchored to the scaled slide box, not the window, so it stays on
+// the slide when reveal letterboxes a 16:9 deck.
+div.reveal .footer {
+  position: fixed;
+  bottom: calc(var(--deck-y) + 7px * var(--deck-scale));
+  left: calc(var(--deck-x) + 50px * var(--deck-scale));
+  width: auto;
+  margin: 0;
+  text-align: left;
+  font-size: calc(50% * var(--deck-scale));
+  color: var(--deck-fg);
+  z-index: 2;
+}
+
+// Page number.
+div.reveal .slide-number {
+  right: calc(var(--deck-x) + var(--deck-w) * var(--deck-scale) * 0.24);
+  bottom: calc(var(--deck-y) + 7px * var(--deck-scale));
+  font-size: calc(50% * var(--deck-scale));
+  padding: 0;
+  color: var(--deck-fg);
+  background-color: transparent;
+  font-family: inherit;
+  line-height: 1.35;
+}
+
+// Reveal chrome is viewport-fixed by reveal; anchor it to the slide box.
+div.reveal .progress {
+  position: fixed;
+  left: var(--deck-x) !important;
+  right: var(--deck-x) !important;
+  bottom: var(--deck-y) !important;
+  top: auto !important;
+  width: auto !important;
+}
+div.reveal .controls {
+  position: fixed;
+  left: var(--deck-x) !important;
+  right: var(--deck-x) !important;
+  top: var(--deck-y) !important;
+  bottom: auto !important;
+  width: calc(var(--deck-w) * var(--deck-scale)) !important;
+  height: calc(var(--deck-h) * var(--deck-scale)) !important;
+}
+div.reveal .slide-menu-button {
+  left: calc(var(--deck-x) + 8px) !important;
+  bottom: calc(var(--deck-y) + 8px) !important;
+}

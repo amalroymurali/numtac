@@ -1,0 +1,75 @@
+/* deck_res2560x1440.css — the 2560 x 1440 deck layer (RESOLUTIONS.md Rule 1).
+
+   Loads the base layer, then re-expresses every fixed design px token as a
+   multiple of --deck-font, which deck-head.html sets to 28 px x height / 720
+   (56 px at 2560 x 1440).  The deck therefore keeps the 1280 x 720
+   proportions at the larger canvas.
+
+   Folded in from the chapter-2 deck's local `deck-canvas.css` (RESOLUTIONS.md
+   §2.3, migration step 4): the values are unchanged, the file is now shipped
+   by the theme so no deck carries its own CSS layer.
+
+     design px   k          property
+     ---------   --------   ------------------------------------------------
+      50        1.7857      section padding (left / right / bottom)
+      56        2           title band: section padding-top
+      30        1.0714      h2, and the title-slide h1
+      25        0.8929      h3
+      23        0.8214      h4
+     180        6.4286      title-slide h1 margin-top
+      60        2.1429      vanilla-text body indent (deck.css)
+      17.5      0.625       footer and page-number font size
+       7        0.25        footer and page-number bottom offset
+       3        0.1071      progress-bar height
+
+   Loaded after the base layer, so it wins on equal specificity.  The base
+   layer keeps its fixed px values for the 1280 x 720 decks. */
+@import url("deck_res1280x720.css");
+
+:root {
+  --deck-padding-top: calc(var(--deck-font) * 2);
+  --deck-h2-size: calc(var(--deck-font) * 1.0714);
+  --deck-h3-size: calc(var(--deck-font) * 0.8929);
+  --deck-h4-size: calc(var(--deck-font) * 0.8214);
+  --deck-title-size: calc(var(--deck-font) * 1.0714);
+  --deck-title-margin-top: calc(var(--deck-font) * 6.4286);
+}
+
+/* section box: the theme's 50 px padding, and the title band on top */
+.reveal .slides section {
+  padding: calc(var(--deck-font) * 1.7857);
+  padding-top: var(--deck-padding-top);
+}
+
+/* the vanilla-text body indent, in the same units as the title band */
+.reveal .slides section:not(.free):not(#title-slide) > :is(p, ul, ol) {
+  margin-left: calc(var(--deck-font) * 2.1429) !important;
+}
+
+/* print-to-PDF: the base print rule pins the 1280-design 50 px padding; at
+   2560 the section padding must stay scaled (100 px sides, 112 px title band)
+   or the title collapses into the top title band. */
+html.reveal-print .reveal .slides section {
+  padding: calc(var(--deck-font) * 1.7857) !important;
+  padding-top: var(--deck-padding-top) !important;
+}
+html.reveal-print .reveal .slides section.center:not(#title-slide) {
+  padding: calc(var(--deck-font) * 1.5) calc(var(--deck-font) * 1.7857) !important;
+}
+
+/* reveal chrome — same offsets and sizes, scaled with the canvas */
+div.reveal .footer {
+  bottom: calc(var(--deck-y) + var(--deck-font) * 0.25 * var(--deck-scale));
+  left: calc(var(--deck-x) + var(--deck-font) * 1.7857 * var(--deck-scale));
+  font-size: calc(var(--deck-font) * 0.625 * var(--deck-scale));
+}
+
+div.reveal .slide-number {
+  bottom: calc(var(--deck-y) + var(--deck-font) * 0.25 * var(--deck-scale));
+  font-size: calc(var(--deck-font) * 0.625 * var(--deck-scale));
+}
+
+div.reveal .progress,
+div.reveal .progress span {
+  height: calc(var(--deck-font) * 0.1071);
+}

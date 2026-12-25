@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte'
   import type { AgentRunTurn, AgentRunView, AgentTimelineItem, ChapterEntry } from '../api'
+  import { IS_MAC } from '../keybindings.svelte'
 
   let {
     open = $bindable(false),
@@ -341,7 +342,7 @@
               bind:this={composer}
               bind:value={message}
               placeholder={hasSession
-                ? 'Ask a follow-up, or tell the agent what to fix. ⌘⏎ sends.'
+                ? `Ask a follow-up, or tell the agent what to fix. ${IS_MAC ? '⌘⏎' : 'Ctrl+Enter'} sends.`
                 : 'Run Execute first, then ask the build agent to refine or explain the result.'}
               spellcheck="false"
               disabled={running || starting || sending || !hasSession}

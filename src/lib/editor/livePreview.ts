@@ -148,7 +148,7 @@ export function setPlotResolver(
   plotResolver = resolver
 }
 
-/** Reveals a `plots/…` figure file in Finder (or the OS file manager). */
+/** Reveals a `plots/…` figure file in the OS file manager. */
 export function setPlotRevealer(
   revealer: ((relative: string) => void) | null,
 ): void {
@@ -385,8 +385,8 @@ class FigureWidget extends WidgetType {
       const reveal = document.createElement('button')
       reveal.type = 'button'
       reveal.className = 'cm-lp-plot-reveal'
-      reveal.title = 'Reveal plot in Finder'
-      reveal.setAttribute('aria-label', 'Reveal plot in Finder')
+      reveal.title = 'Reveal plot in the file manager'
+      reveal.setAttribute('aria-label', 'Reveal plot in the file manager')
       reveal.textContent = '📁'
       if (!/\.html?$/i.test(this.source)) reveal.style.right = '34px'
       reveal.addEventListener('mousedown', (event) => {

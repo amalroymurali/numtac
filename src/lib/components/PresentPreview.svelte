@@ -6,6 +6,7 @@
     PresentSlideView,
   } from '../api'
   import { isRealTauri } from '../presentDetach'
+  import { shortcutText } from '../keybindings.svelte'
 
   let {
     deck,
@@ -369,7 +370,7 @@
         <h3>No slides yet</h3>
         <p>
           Write the presentation in <code>present.qmd</code> on the left. Save it
-          (⌘S) or press Rebuild and the model will create
+          ({shortcutText('save')}) or press Rebuild and the model will create
           <code>present-master.qmd</code> plus one file per slide.
         </p>
       </div>

@@ -11,7 +11,7 @@
   import { startColumnDrag } from './lib/drag'
   import { docs } from './lib/docs.svelte'
   import { formatTables } from './lib/editor/tableFormat'
-  import { EDITOR_ACTIONS, keybindings } from './lib/keybindings.svelte'
+  import { EDITOR_ACTIONS, keybindings, shortcutText } from './lib/keybindings.svelte'
   import { panels } from './lib/panels.svelte'
   import { isProseStage, isTextStage, type Stage } from './lib/stages'
   import { study } from './lib/study.svelte'
@@ -168,7 +168,7 @@
     })()
   })
 
-  // The macOS menu emits its item id; run the same function the key handler
+  // The native menu emits its item id; run the same function the key handler
   // does. In the demo harness there is no event bridge.
   onMount(() => {
     let unlisten: (() => void) | null = null
@@ -311,7 +311,7 @@
         <button
           type="button"
           class="rail-toggle"
-          title="Show the chapter list (⌘\)"
+          title={`Show the chapter list (${shortcutText('toggle-sidebar')})`}
           aria-label="Show the chapter list"
           aria-expanded="false"
           aria-controls="chapter-list"
@@ -338,7 +338,7 @@
         <span class="bad">{study.invalidCount} invalid</span>
       {/if}
     {:else}
-      <span class="muted">No study open — use ⌘O or Open Study…</span>
+      <span class="muted">No study open — use {shortcutText('open-study')} or Open Study…</span>
     {/if}
   </footer>
 

@@ -3,11 +3,12 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "NumTacStudio — local macOS studio for Quarto-based computational studies",
+  "description": "NumTacStudio — local desktop studio for Quarto-based computational studies",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
     "build": "svelte-check --tsconfig ./tsconfig.json && vite build",
+    "build:linux": "./scripts/linux/build-ubuntu.sh",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "preview": "vite preview",
     "tauri": "tauri"

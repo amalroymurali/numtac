@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    IS_MAC,
     KEYBINDING_ACTIONS,
     KEYBINDING_GROUPS,
     bindingFromEvent,
@@ -216,7 +217,10 @@
         {/each}
 
         <p class="hint">
-          Shortcuts need ⌘, ⌃, ⌥ or a function key. Esc cancels capture, Backspace clears.
+          {IS_MAC
+            ? 'Shortcuts need ⌘, ⌃, ⌥ or a function key.'
+            : 'Shortcuts need Ctrl, Alt or a function key.'}
+          Esc cancels capture, Backspace clears.
           Esc closes a dialog; Alt+←/→ moves the focused tab in the strip.
         </p>
       </div>

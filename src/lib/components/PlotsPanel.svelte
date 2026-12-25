@@ -70,7 +70,7 @@
     notice = null
     try {
       await revealPlot(chapterPath, name)
-      notice = `Revealed plots/${name} in Finder`
+      notice = `Revealed plots/${name} in the file manager`
     } catch (cause) {
       actionError = describeError(cause)
     } finally {
@@ -109,10 +109,10 @@
           type="button"
           class="reveal"
           disabled={!selected || revealing}
-          title="Reveal this plot in Finder"
-          aria-label="Reveal plot in Finder"
+          title="Reveal this plot in the file manager"
+          aria-label="Reveal plot in the file manager"
           onclick={() => void revealSelected()}
-        >📁 Reveal in Finder</button
+        >📁 Reveal in file manager</button
         >
       </div>
       {#if actionError}

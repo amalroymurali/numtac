@@ -131,7 +131,7 @@
     }
   }
 
-  // Wrap every rendered HTML plot with full-screen and Finder buttons.
+  // Wrap every rendered HTML plot with full-screen and file-manager buttons.
   $effect(() => {
     void html
     const root = bodyEl
@@ -178,8 +178,8 @@
         reveal.type = 'button'
         reveal.className = 'plot-reveal'
         reveal.textContent = '📁'
-        reveal.title = 'Reveal plot in Finder'
-        reveal.setAttribute('aria-label', 'Reveal plot in Finder')
+        reveal.title = 'Reveal plot in the file manager'
+        reveal.setAttribute('aria-label', 'Reveal plot in the file manager')
         reveal.addEventListener('mousedown', (event) => {
           event.preventDefault()
           event.stopPropagation()

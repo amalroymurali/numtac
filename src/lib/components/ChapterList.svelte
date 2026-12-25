@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ChapterEntry } from '../api'
+  import { shortcutText } from '../keybindings.svelte'
   import { study } from '../study.svelte'
   import { ui } from '../ui.svelte'
 
@@ -20,7 +21,7 @@
       <button
         type="button"
         class="collapse"
-        title="Hide the chapter list (⌘\)"
+        title={`Hide the chapter list (${shortcutText('toggle-sidebar')})`}
         aria-label="Hide the chapter list"
         aria-expanded="true"
         aria-controls="chapter-list"

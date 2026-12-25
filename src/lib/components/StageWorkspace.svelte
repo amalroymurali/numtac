@@ -3,6 +3,7 @@
   import type { ChapterEntry } from '../api'
   import { activeEditor } from '../activeEditor.svelte'
   import { agentPin } from '../agentPin.svelte'
+  import { IS_MAC, shortcutText } from '../keybindings.svelte'
   import { startColumnDrag } from '../drag'
   import { docs } from '../docs.svelte'
   import { formatTables } from '../editor/tableFormat'
@@ -81,7 +82,7 @@
     const cursor = Math.min(handle.cursorOffset(), next.length)
     handle.replaceRange(0, doc.length, next)
     handle.selectRange(cursor, cursor)
-    notice = 'Tables aligned — ⌘S to save.'
+    notice = `Tables aligned — ${shortcutText('save')} to save.`
   }
 
 
@@ -157,7 +158,7 @@
         type="button"
         class="pin-trigger"
         disabled={!entry?.file || !handle}
-        title="Move the OpenCode pin to the cursor line (⌥-click a line to place it)"
+        title={`Move the OpenCode pin to the cursor line (${IS_MAC ? '⌥' : 'Alt'}-click a line to place it)`}
         aria-label="Move the OpenCode pin to the cursor line"
         onclick={pinAtCursor}
       >✦ Pin</button>
@@ -175,7 +176,7 @@
     <button
       type="button"
       class="outline-toggle"
-      title="Align Markdown tables (⌥⇧F)"
+      title={`Align Markdown tables (${shortcutText('align-tables')})`}
       aria-label="Align Markdown tables"
       disabled={!entry?.file || !handle}
       onclick={formatAllTables}
@@ -186,7 +187,7 @@
       disabled={!entry?.dirty || entry?.saving}
       onclick={save}
     >
-      Save <kbd>⌘S</kbd>
+      Save <kbd>{shortcutText('save')}</kbd>
     </button>
   </div>
 

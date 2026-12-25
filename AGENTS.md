@@ -19,7 +19,9 @@ unless a removal is explicitly requested.
 
 ## Build and verification
 
-- Build: `PATH=$HOME/.cargo/bin:$PATH npm run tauri build`
+- Build (macOS): `PATH=$HOME/.cargo/bin:$PATH npm run tauri build`
+- Build (Ubuntu `.deb` + `AppImage`): `./scripts/linux/build-ubuntu.sh --arch arm64|amd64|all`
+  (Colima/Docker; outputs in `dist-linux/<arch>/`; see `scripts/linux/README.md`)
 - Tests: `PATH=$HOME/.cargo/bin:$PATH cargo test --lib --offline`
 - Type check: `npm run check`
 - QA: `node tools/qa-*.mjs` against the dev server on 1420 and headless Chrome

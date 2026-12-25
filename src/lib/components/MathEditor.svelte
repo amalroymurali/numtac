@@ -2,6 +2,7 @@
   import { tick, untrack } from 'svelte'
   import katex from 'katex'
   import type { MathTarget } from '../editor/livePreview'
+  import { IS_MAC } from '../keybindings.svelte'
 
   let {
     target,
@@ -99,7 +100,7 @@
   </div>
 
   <div class="actions">
-    <span class="hint">⌘⏎ apply · esc</span>
+    <span class="hint">{IS_MAC ? '⌘⏎' : 'Ctrl+Enter'} apply · esc</span>
     {#if removable}
       <button type="button" class="remove" onclick={() => onapply('', display)}>Remove</button>
     {/if}

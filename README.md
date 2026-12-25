@@ -1,7 +1,7 @@
 # NumTacStudio
 
-A local macOS desktop application for managing long-running, Quarto-based
-computational scientific studies.
+A local desktop application (macOS and Linux/Ubuntu) for managing long-running,
+Quarto-based computational scientific studies.
 
 Built to the *Complete Builder Agent Instruction Set* (`../NumTacStudio/Welcome.md`).
 That document is authoritative; this README only records the state of the build.
@@ -40,9 +40,11 @@ and v3 reserves true streaming insertion into the buffer.
 
 ## Requirements
 
-- macOS 11 or newer, Xcode Command Line Tools
+- macOS 11 or newer, Xcode Command Line Tools (macOS build)
+- Ubuntu 22.04/24.04, x86_64 or arm64 (Linux build via Docker/Colima; see
+  [`scripts/linux/README.md`](scripts/linux/README.md))
 - Rust stable (`~/.cargo/bin` on `PATH`)
-- Node 20+ and npm
+- Node 22+ and npm
 
 This machine needed a one-time setup:
 
@@ -62,8 +64,21 @@ so the terminal finds `cargo`.
 ```sh
 npm install
 npm run tauri dev      # dev window with HMR
-npm run tauri build    # release bundle: src-tauri/target/release/bundle/macos/NumTacStudio.app
+npm run tauri build    # macOS release bundle: src-tauri/target/release/bundle/macos/NumTacStudio.app
 ```
+
+### Ubuntu / Linux bundles
+
+Build `.deb` and `.AppImage` packages in an Ubuntu 22.04 container via Colima:
+
+```sh
+./scripts/linux/build-ubuntu.sh --arch arm64   # or amd64, or all
+```
+
+Artifacts land in `dist-linux/<arch>/` with `SHA256SUMS`. External tools
+(Quarto, OpenCode, Python + Playwright/Chromium) are installed on the Ubuntu
+machine and are not bundled. Full build and runtime notes are in
+[`scripts/linux/README.md`](scripts/linux/README.md).
 
 Open `samples/demo-study` to see chapter discovery: two legal chapters and one
 deliberately broken chapter that the backend refuses to open.

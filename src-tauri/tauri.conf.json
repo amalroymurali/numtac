@@ -17,9 +17,7 @@
         "width": 1440,
         "height": 900,
         "minWidth": 720,
-        "minHeight": 640,
-        "titleBarStyle": "Overlay",
-        "hiddenTitle": true
+        "minHeight": 640
       }
     ],
     "security": {
@@ -35,9 +33,6 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ],
-    "macOS": {
-      "minimumSystemVersion": "11.0"
-    }
+    ]
   }
 }

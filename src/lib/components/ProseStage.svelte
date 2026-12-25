@@ -17,6 +17,7 @@
   import { docs } from '../docs.svelte'
   import { startColumnDrag } from '../drag'
   import { describeError } from '../errors'
+  import { IS_MAC, shortcutText } from '../keybindings.svelte'
   import {
     applyEdit,
     insertCodeBlock,
@@ -155,7 +156,7 @@
       error = null
       void revealPlot(path, cleaned)
         .then(() => {
-          notice = `Revealed plots/${cleaned} in Finder`
+          notice = `Revealed plots/${cleaned} in the file manager`
         })
         .catch((cause) => {
           error = describeError(cause)
@@ -404,7 +405,7 @@
     const cursor = Math.min(handle.cursorOffset(), next.length)
     handle.replaceRange(0, doc.length, next)
     handle.selectRange(cursor, cursor)
-    notice = 'Tables aligned — ⌘S to save.'
+    notice = `Tables aligned — ${shortcutText('save')} to save.`
   }
 
   /** Inserts `![caption](plots/<file>){#fig-…}` after the current block. */
@@ -791,7 +792,7 @@
         type="button"
         class="pin-trigger"
         disabled={!entry?.file || !handle}
-        title="Move the OpenCode pin to the cursor line (⌥-click a line to place it)"
+        title={`Move the OpenCode pin to the cursor line (${IS_MAC ? '⌥' : 'Alt'}-click a line to place it)`}
         aria-label="Move the OpenCode pin to the cursor line"
         onclick={pinAtCursor}
       >✦ Pin</button>
@@ -812,7 +813,7 @@
       disabled={!entry?.dirty || entry?.saving}
       onclick={save}
     >
-      Save <kbd>⌘S</kbd>
+      Save <kbd>{shortcutText('save')}</kbd>
     </button>
   </div>
 
@@ -821,7 +822,7 @@
       <button
         type="button"
         class="fmt"
-        title="Undo (⌘Z)"
+        title={`Undo (${IS_MAC ? '⌘Z' : 'Ctrl+Z'})`}
         aria-label="Undo"
         disabled={!canFormat}
         onclick={() => handle?.undo()}
@@ -829,7 +830,7 @@
       <button
         type="button"
         class="fmt"
-        title="Redo (⇧⌘Z)"
+        title={`Redo (${IS_MAC ? '⇧⌘Z' : 'Ctrl+Shift+Z'})`}
         aria-label="Redo"
         disabled={!canFormat}
         onclick={() => handle?.redo()}
@@ -856,9 +857,9 @@
     </div>
 
     <div class="format-group">
-      <button type="button" class="fmt" title="Bold (⌘B)" aria-label="Bold"
+      <button type="button" class="fmt" title={`Bold (${shortcutText('bold')})`} aria-label="Bold"
         disabled={!canFormat} onclick={() => format('bold')}><b>B</b></button>
-      <button type="button" class="fmt" title="Italic (⌘I)" aria-label="Italic"
+      <button type="button" class="fmt" title={`Italic (${shortcutText('italic')})`} aria-label="Italic"
         disabled={!canFormat} onclick={() => format('italic')}><i>I</i></button>
       <button type="button" class="fmt" title="Strikethrough" aria-label="Strikethrough"
         disabled={!canFormat} onclick={() => format('strike')}><s>S</s></button>
@@ -878,7 +879,7 @@
     </div>
 
     <div class="format-group">
-      <button type="button" class="fmt" title="Link (⌘K)" aria-label="Link"
+      <button type="button" class="fmt" title={`Link (${shortcutText('insert-link')})`} aria-label="Link"
         disabled={!canFormat} onclick={() => format('link')}>🔗</button>
       <button type="button" class="fmt" title="Horizontal rule" aria-label="Horizontal rule"
         disabled={!canFormat} onclick={() => format('rule')}>―</button>
@@ -914,10 +915,10 @@
         type="button"
         class="math-trigger"
         disabled={!entry?.file}
-        title="Insert an equation (⇧⌘M)"
+        title={`Insert an equation (${shortcutText('insert-math')})`}
         onclick={insertMath}
       >
-        <span class="sigma" aria-hidden="true">∑</span> Math <kbd>⇧⌘M</kbd>
+        <span class="sigma" aria-hidden="true">∑</span> Math <kbd>{shortcutText('insert-math')}</kbd>
       </button>
     </div>
   </div>

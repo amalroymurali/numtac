@@ -8,6 +8,7 @@
   } from '../api'
   import { activeEditor } from '../activeEditor.svelte'
   import { describeError } from '../errors'
+  import { shortcutText } from '../keybindings.svelte'
   import { promote } from '../promote.svelte'
   import { study } from '../study.svelte'
   import { webEditAudit } from '../webEditAudit.svelte'
@@ -124,7 +125,7 @@
     const at = editor.cursorOffset()
     editor.replaceRange(at, at, pad(doc, at, reply.text.trim()))
     editor.focus()
-    notice = `Reply added to ${stage}.qmd — unsaved; ⌘S to save.`
+    notice = `Reply added to ${stage}.qmd — unsaved; ${shortcutText('save')} to save.`
   }
 
   async function makeDecision(): Promise<void> {

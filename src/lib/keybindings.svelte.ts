@@ -19,7 +19,7 @@ export const KEYBINDING_GROUPS: KeybindingGroup[] = [
   'Editor',
 ]
 
-/** Modifier order for canonical bindings and macOS display. */
+/** Modifier order for canonical bindings and platform display. */
 const MODIFIERS = ['Meta', 'Ctrl', 'Alt', 'Shift'] as const
 type Modifier = (typeof MODIFIERS)[number]
 
@@ -36,11 +36,23 @@ const MODIFIER_KEYS = new Set([
   'OSRight',
 ])
 
-const MODIFIER_LABELS: Record<Modifier, string> = {
-  Ctrl: '⌃',
-  Alt: '⌥',
-  Shift: '⇧',
-  Meta: '⌘',
+export const IS_MAC: boolean =
+  typeof navigator !== 'undefined' &&
+  /Mac|iPhone|iPad|iPod/i.test(
+    (
+      navigator as Navigator & {
+        userAgentData?: { platform?: string }
+      }
+    ).userAgentData?.platform ||
+      navigator.platform ||
+      navigator.userAgent,
+  )
+
+function modifierLabel(mod: Modifier): string {
+  if (IS_MAC) {
+    return { Ctrl: '⌃', Alt: '⌥', Shift: '⇧', Meta: '⌘' }[mod]
+  }
+  return { Ctrl: 'Ctrl', Alt: 'Alt', Shift: 'Shift', Meta: 'Ctrl' }[mod]
 }
 
 const KEY_LABELS: Record<string, string> = {
@@ -196,8 +208,14 @@ function eventCode(event: KeyboardEvent): string {
 
 function keyboardModifiers(event: KeyboardEvent): Modifier[] {
   const mods: Modifier[] = []
-  if (event.metaKey) mods.push('Meta')
-  if (event.ctrlKey) mods.push('Ctrl')
+  if (IS_MAC) {
+    if (event.metaKey) mods.push('Meta')
+    if (event.ctrlKey) mods.push('Ctrl')
+  } else if (event.ctrlKey) {
+    // On Linux/Windows the platform-primary modifier is Ctrl. Keep the
+    // canonical binding vocabulary ("Meta") so defaults stay portable.
+    mods.push('Meta')
+  }
   if (event.altKey) mods.push('Alt')
   if (event.shiftKey) mods.push('Shift')
   return mods
@@ -217,11 +235,16 @@ export function bindingFromEvent(event: KeyboardEvent): CaptureResult {
   const hasCommandModifier = mods.some((mod) => mod !== 'Shift')
   const isFunctionKey = /^F([1-9]|1[0-2])$/.test(code)
   if (!hasCommandModifier && !isFunctionKey) {
-    return { ok: false, reason: 'Use ⌘, ⌃, ⌥ or a function key.' }
+    return {
+      ok: false,
+      reason: IS_MAC
+        ? 'Use ⌘, ⌃, ⌥ or a function key.'
+        : 'Use Ctrl, Alt or a function key.',
+    }
   }
   const binding = [...mods, code].join('+')
   if (RESERVED.has(binding)) {
-    return { ok: false, reason: 'That shortcut is reserved by macOS or text editing.' }
+    return { ok: false, reason: 'That shortcut is reserved by the system or text editing.' }
   }
   return { ok: true, binding }
 }
@@ -248,14 +271,14 @@ export function parseBinding(value: string): { modifiers: Modifier[]; code: stri
 export function formatKeybinding(binding: string): string[] {
   const parsed = parseBinding(binding)
   if (!parsed) return [binding]
-  const keys = parsed.modifiers.map((mod) => MODIFIER_LABELS[mod])
+  const keys = parsed.modifiers.map((mod) => modifierLabel(mod))
   keys.push(keyLabel(parsed.code))
   return keys
 }
 
 export function formatKeybindingText(binding: string | null): string {
   if (!binding) return ''
-  return formatKeybinding(binding).join('')
+  return formatKeybinding(binding).join(IS_MAC ? '' : '+')
 }
 
 export function keyLabel(code: string): string {
@@ -418,7 +441,7 @@ class KeybindingStore {
     this.persist()
   }
 
-  /** Pushes menu-driven bindings to the native macOS menu. */
+  /** Pushes menu-driven bindings to the native menu. */
   syncMenu(): void {
     const accelerators: Record<string, string | null> = {}
     for (const [menuId, actionId] of Object.entries(MENU_ACTIONS)) {
@@ -455,3 +478,8 @@ class KeybindingStore {
 }
 
 export const keybindings = new KeybindingStore()
+
+/** Platform-aware display text for an action's current binding. */
+export function shortcutText(id: string): string {
+  return formatKeybindingText(keybindings.binding(id))
+}

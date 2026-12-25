@@ -222,15 +222,26 @@ pub fn run(chapter: &Path, decision: &Decision) -> AppResult<RunRecord> {
     })
 }
 
-/// A Finder-launched app inherits a minimal PATH; add the usual toolchain
-/// prefixes so `quarto`, `python3` and `Rscript` resolve.
+/// A desktop-launched app inherits a minimal PATH; add the usual toolchain
+/// prefixes so `quarto`, `python3` and `Rscript` resolve on macOS and Linux.
 pub(crate) fn tool_path() -> String {
     let inherited =
         std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".to_string());
     let home = std::env::var("HOME").unwrap_or_default();
-    format!(
-        "/Applications/quarto/bin:{home}/Applications/quarto/bin:{home}/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:{inherited}"
-    )
+    tool_path_for(cfg!(target_os = "macos"), &home, &inherited)
+}
+
+fn tool_path_for(is_macos: bool, home: &str, inherited: &str) -> String {
+    let prefixes = if is_macos {
+        format!(
+            "/Applications/quarto/bin:{home}/Applications/quarto/bin:{home}/.opencode/bin:/opt/homebrew/bin:/usr/local/bin"
+        )
+    } else {
+        format!(
+            "{home}/.local/bin:{home}/.opencode/bin:{home}/bin:/opt/quarto/bin:/usr/local/bin"
+        )
+    };
+    format!("{prefixes}:{inherited}")
 }
 
 pub(crate) fn read_capped<R: Read>(source: Option<R>) -> (String, bool) {
@@ -303,6 +314,21 @@ mod tests {
         )
         .unwrap();
         decision_log::transition(chapter, "abc123", "SIGNED").unwrap()
+    }
+
+    #[test]
+    fn tool_path_covers_macos_and_linux_tool_locations() {
+        let mac = tool_path_for(true, "/home/alice", "/usr/bin:/bin");
+        assert!(mac.starts_with(
+            "/Applications/quarto/bin:/home/alice/Applications/quarto/bin:/home/alice/.opencode/bin:/opt/homebrew/bin:/usr/local/bin:"
+        ));
+        assert!(mac.ends_with("/usr/bin:/bin"));
+
+        let linux = tool_path_for(false, "/home/alice", "/usr/bin:/bin");
+        assert!(linux.contains("/home/alice/.local/bin"));
+        assert!(linux.contains("/opt/quarto/bin"));
+        assert!(linux.contains("/home/alice/.opencode/bin"));
+        assert!(linux.ends_with("/usr/bin:/bin"));
     }
 
     #[test]

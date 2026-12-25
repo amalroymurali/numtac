@@ -1,0 +1,14 @@
+.git
+.gitignore
+.DS_Store
+.superpowers
+node_modules
+dist
+dist-linux
+src-tauri/target
+src-tauri/gen
+docs
+tools
+demo.html
+demo-chat.html
+*.log

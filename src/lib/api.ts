@@ -92,7 +92,7 @@ export function isAppError(value: unknown): value is AppError {
   )
 }
 
-/** Opens the native macOS folder picker. Returns null when cancelled. */
+/** Opens the native folder picker. Returns null when cancelled. */
 export async function pickStudyRoot(): Promise<string | null> {
   const selected = await open({
     directory: true,
@@ -425,7 +425,7 @@ export async function listPlots(chapterPath: string): Promise<PlotEntry[]> {
   return invoke<PlotEntry[]>('list_plots', { chapterPath })
 }
 
-/** Reveals a plot file in the OS file manager (Finder on macOS). */
+/** Reveals a plot file in the OS file manager. */
 export async function revealPlot(chapterPath: string, name: string): Promise<string> {
   return invoke<string>('reveal_plot', { chapterPath, name })
 }

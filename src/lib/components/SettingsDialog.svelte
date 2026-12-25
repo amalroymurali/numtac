@@ -27,6 +27,7 @@
     type EditorBackgroundId,
     type EditorPaletteId,
   } from '../ui.svelte'
+  import { IS_MAC } from '../keybindings.svelte'
 
   let {
     open = $bindable(false),
@@ -110,7 +111,7 @@
             <button type="button" class="ghost" onclick={openShortcuts}>Edit…</button>
           </div>
           <p class="hint shortcut-hint">
-            Opens the same editable sheet as ⌘/. Per-row reset and Reset all restore defaults.
+            Opens the same editable sheet as {IS_MAC ? '⌘/' : 'Ctrl+/'}. Per-row reset and Reset all restore defaults.
           </p>
         </section>
 

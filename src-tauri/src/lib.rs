@@ -1,4 +1,4 @@
-//! NumTacStudio — a local macOS studio for Quarto-based computational studies.
+//! NumTacStudio — a local desktop studio for Quarto-based computational studies.
 //!
 //! Instruction Set §5 module map:
 //!   fs_guard       — closed chapter schema, stage-file reads (implemented)
@@ -51,25 +51,25 @@ pub fn run() {
         .manage(AgentLiveState::default())
         .manage(insert_live::InsertState::default())
         .setup(|app| {
-            // The default macOS menu has no Settings item and none of the
+            // The default desktop menu has no Settings item and none of the
             // studio's commands. Every item emits its id as a `menu` event;
             // App.svelte runs the same function as the matching key handler.
             let settings = MenuItemBuilder::with_id("settings", "Settings…")
                 .accelerator("CmdOrCtrl+,")
                 .build(app)?;
-            let app_menu = SubmenuBuilder::new(app, "NumTacStudio")
+            let app_menu_builder = SubmenuBuilder::new(app, "NumTacStudio")
                 .about(Some(AboutMetadata::default()))
                 .separator()
-                .item(&settings)
+                .item(&settings);
+            #[cfg(target_os = "macos")]
+            let app_menu_builder = app_menu_builder
                 .separator()
                 .services()
                 .separator()
                 .hide()
                 .hide_others()
-                .show_all()
-                .separator()
-                .quit()
-                .build()?;
+                .show_all();
+            let app_menu = app_menu_builder.separator().quit().build()?;
 
             let new_chapter = MenuItemBuilder::with_id("new-chapter", "New Chapter…")
                 .accelerator("CmdOrCtrl+N")

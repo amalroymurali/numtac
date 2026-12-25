@@ -1,0 +1,171 @@
+<!-- deck-head.html — template tweaks for the generic Quarto deck.
+     Math is rendered by Quarto's built-in MathJax (default).
+     Layout: the layout engine below reads the layout attributes (xpos/
+     ypos/w/h/layer/pe) from the qmd (see deck.css header) — THE QMD IS
+     THE LAYOUT SOURCE OF TRUTH. -->
+<!-- MathJax 2 compatibility: reveal loads TeX-AMS_HTML-full, which does not
+     include the colour extension; decks use \textcolor for highlighted
+     results.  Pre-seed the config before MathJax.js is loaded. -->
+<script>
+window.MathJax = window.MathJax || {};
+window.MathJax.TeX = window.MathJax.TeX || {};
+window.MathJax.TeX.extensions =
+  (window.MathJax.TeX.extensions || []).concat(["color.js"]);
+</script>
+<!-- no-cache: the deck is edited often; force the browser to revalidate on every load -->
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+<script>
+// deck-head.html — reveal.js sizes images at layout time, which runs before
+// quarto's lazy-loaded (data-src) images finish loading — the images end up
+// 0x0. Drop the r-stretch class (sizes then come from the width/height
+// attributes + the qmd) and clear the zeroed inline sizes on every slide.
+window.addEventListener("load", () => {
+  const fixStretch = () => {
+    document.querySelectorAll(".reveal .slides section img").forEach(img => {
+      if (img.classList.contains("r-stretch")) {
+        img.classList.remove("r-stretch");
+        img.style.width = "";
+        img.style.height = "";
+      }
+    });
+  };
+  if (window.Reveal) {
+    Reveal.on("slidechanged", fixStretch);
+    fixStretch();
+  }
+});
+</script>
+<script>
+// deck-head.html — layout engine: layer depth + px positioning from qmd attrs.
+//
+// THE SLIDE QMD IS THE LAYOUT SOURCE OF TRUTH. Every img / iframe / video /
+// div in a slide may carry (raw HTML attrs or fenced-div attrs):
+//
+//   xpos, ypos   px from the slide's top-left corner (position: absolute)
+//   w, h         px size (also works in-flow when xpos/ypos are absent)
+//   layer        depth: background | default | foreground | <int>
+//                (z-index; named layers -> 0 / 1 / 10)
+//   pe           pointer-events (e.g. none = click-through overlay)
+//
+// The slide's own default depth comes from the h2 `layer` attribute (pandoc
+// moves heading attrs with classes onto <section>). Runs on load + every
+// slide change (reveal re-lays out sections then).
+//
+// RESOLUTION-AWARE: the qmd positions are written in a DESIGN canvas
+// (1280 x 720); the engine rescales them to the actual slide size from the
+// frontmatter (Reveal.getConfig().width/height). Changing width/height in
+// _common/frontmatter.yaml rescales the whole deck — fixed-pixel figure
+// iframes (bokeh/plotly pages) are transform-scaled so they stay crisp
+// (SVG) without regeneration.
+(function () {
+  const LAYER = {background: 0, default: 1, foreground: 10};
+  const DESIGN = {w: 1280, h: 720};   // canvas the qmd positions are written in
+  const SEL = "img, iframe, video, div[xpos], div[ypos], div[layer], " +
+              "div[w], div[h], div[data-xpos], div[data-ypos], " +
+              "div[data-layer], div[data-w], div[data-h]";
+  const scale = () => {
+    const cfg = (window.Reveal && Reveal.getConfig) ? Reveal.getConfig() : {};
+    return {x: (cfg.width || DESIGN.w) / DESIGN.w,
+            y: (cfg.height || DESIGN.h) / DESIGN.h};
+  };
+  const round2 = (v) => Math.round(v * 100) / 100;
+  // pandoc prefixes unknown fenced-div attributes with data- (data-xpos,
+  // data-w, ...); raw HTML keeps them plain — read both forms.
+  const attr = (el, name) =>
+      el.getAttribute(name) || el.getAttribute("data-" + name);
+  const apply = (sec) => {
+    const s = scale();
+    // base font scales with the resolution (deck.css: var(--deck-font))
+    document.documentElement.style.setProperty(
+        "--deck-font", round2(28 * s.y) + "px");
+    // pandoc writes heading attrs as data-* onto <section> (layer -> data-layer)
+    const defLayer = attr(sec, "layer");
+    sec.querySelectorAll(SEL).forEach(el => {
+      const x = attr(el, "xpos"), y = attr(el, "ypos");
+      const hasXY = x !== null || y !== null;
+      if (hasXY) {
+        el.style.position = "absolute";
+        if (x !== null) el.style.left = round2(+x * s.x) + "px";
+        if (y !== null) el.style.top = round2(+y * s.y) + "px";
+      }
+      const isFrame = el.tagName === "IFRAME";
+      const w = attr(el, "w");
+      if (w !== null) {
+        const wv = +w * s.x;
+        el.style.width = round2(wv) + "px";
+        // fixed-px inner figure pages: transform-scale to the slot so the
+        // content fills it (crisp with SVG backends) without regeneration
+        if (isFrame && Math.abs(s.x - 1) > 1e-3) {
+          el.style.transform = "scale(" + round2(s.x) + ", " + round2(s.y) + ")";
+          el.style.transformOrigin = "0 0";
+        }
+      }
+      const h = attr(el, "h");
+      if (h !== null) el.style.height = round2(+h * s.y) + "px";
+      const layer = attr(el, "layer") || defLayer;
+      if (layer) {
+        if (!hasXY) el.style.position = "relative";
+        el.style.zIndex = (layer in LAYER) ? String(LAYER[layer]) : layer;
+      }
+      const pe = attr(el, "pe");
+      if (pe !== null) el.style.pointerEvents = pe;
+    });
+    // Collision guard: a fixed-pixel figure iframe must not cover a
+    // positioned text block above it (qmd slots can be tight).  Nudge the
+    // iframe DOWN — never up — just enough to clear the text.
+    const blocks = [...sec.querySelectorAll("div[xpos], div[data-xpos]")]
+      .filter(d => !d.classList.contains("cap") &&
+                   !d.classList.contains("thumb"));
+    sec.querySelectorAll("iframe").forEach(f => {
+      const fr = f.getBoundingClientRect();
+      if (!fr.height) return;
+      let bottom = 0;
+      blocks.forEach(b => {
+        const br = b.getBoundingClientRect();
+        if (br.height && br.bottom > fr.top + 1 && br.top < fr.top &&
+            br.left < fr.right && br.right > fr.left) {
+          bottom = Math.max(bottom, br.bottom);
+        }
+      });
+      if (bottom > fr.top) {
+        const top = parseFloat(f.style.top) || 0;
+        f.style.top = Math.round(top + bottom + 8 - fr.top) + "px";
+      }
+    });
+  };
+  // Reveal chrome (progress bar, controls, footer, page number) is anchored
+  // to the scaled slide box, not the window: expose the design size and
+  // reveal's fit scale as CSS variables (used by generic.scss).  A 16:9 deck
+  // in a non-16:9 window is letterboxed — the theme insets the chrome by the
+  // band width/height so it stays on the slide.
+  const setDeckVars = () => {
+    const cfg = (window.Reveal && Reveal.getConfig) ? Reveal.getConfig() : {};
+    const w = cfg.width || DESIGN.w, h = cfg.height || DESIGN.h;
+    const sc = (window.Reveal && Reveal.getScale) ? Reveal.getScale() : 1;
+    const root = document.documentElement.style;
+    root.setProperty("--deck-w", w + "px");
+    root.setProperty("--deck-h", h + "px");
+    root.setProperty("--deck-scale", String(Math.round(sc * 10000) / 10000));
+  };
+  const run = () => {
+    const cur = document.querySelector(".reveal .slides section.present");
+    if (cur) apply(cur);
+  };
+  const runAll = () => {
+    document.querySelectorAll(".reveal .slides section").forEach(apply);
+  };
+  window.addEventListener("load", () => {
+    setDeckVars();
+    if (window.Reveal) {
+      Reveal.on("slidechanged", run);
+      if (Reveal.isReady()) { runAll(); setDeckVars(); }
+      else Reveal.on("ready", () => { runAll(); setDeckVars(); });
+    } else {
+      runAll();
+    }
+  });
+  window.addEventListener("resize", () => requestAnimationFrame(setDeckVars));
+})();
+</script>

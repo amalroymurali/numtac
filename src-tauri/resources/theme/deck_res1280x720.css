@@ -1,0 +1,619 @@
+/* Generic Quarto template deck — shared deck layer.
+
+   The theme (generic.scss) provides the base typography, tables,
+   blockquotes, break slides, footer and page number; this file owns the deck
+   layout, compact typography and reusable figure vocabulary.
+
+   FIGURE PLACEMENT IS DONE IN THE QMD ITSELF via layout attributes
+   (layout engine in deck-head.html):
+     xpos, ypos   px from the slide's top-left (position: absolute)
+     w, h         px size
+     layer        depth: background | default | foreground | <int>
+     pe           pointer-events (e.g. none = click-through overlay)
+   The slide canvas is 1280 x 720 (see template_res1280x720.qmd).
+
+   Decks do not carry their own CSS layer — edit this file instead. */
+
+/* --- design tokens -------------------------------------------------------
+   Compact deck typography shared by generic showcase decks.
+   Every token below is consumed by a rule in this file. */
+:root {
+  --deck-font: 28px;
+  --deck-line-height: 1.35;
+  --deck-tracking: 0.5px;
+  --deck-padding-top: 56px;      /* title clears the corner stripes */
+  --deck-p-margin: 0.6em;
+
+  --deck-h2-size: 30px;
+  --deck-h3-size: 25px;
+  --deck-h4-size: 23px;
+  --deck-h2-padding-left: 2em;    /* title indent — aligns with the 60 px body indent */
+
+  --deck-body-size: 0.68em;
+  --deck-small-size: 0.833em;
+  --deck-table-size: 0.68em;
+  --deck-table-cell-size: 0.85em;
+  --deck-table-margin: 0.9em;
+  --deck-runs-table-size: 0.60em;
+  --deck-katex-size: 0.85em;
+
+  --deck-center-h2-size: 1.35em;
+  --deck-center-p-size: 0.72em;
+  --deck-center-table-margin: 1.4em;
+  --deck-center-align-items: stretch;
+
+  --deck-title-size: 30px;
+  --deck-title-margin-top: 180px;
+  --deck-title-padding-left: 0.6em;
+  --deck-subtitle-size: 0.96em;
+  --deck-subtitle-padding-left: 0.6em;
+  --deck-author-size: 0.68em;
+
+  --deck-content-align: start;
+
+  /* class-specific values a deck may tune without re-asserting the rule */
+  --deck-meshcrit-font: 25px;
+  --deck-meshcrit-table-margin: 0.35em;
+
+  /* neutral quote skin */
+  --deck-blockquote-bg: var(--deck-shade);
+  --deck-blockquote-border: var(--deck-accent);
+  --deck-blockquote-color: var(--deck-fg);
+  --deck-blockquote-padding: 0.3em 0.8em;
+  --deck-blockquote-margin: 0.55em auto 0;
+  --deck-blockquote-font-size: 1em;
+
+  --r-heading-letter-spacing: 0.5px;
+}
+
+/* --- compact typography -------------------------------------------------- */
+.reveal .slides section {
+  font-size: var(--deck-font) !important;
+  line-height: var(--deck-line-height);
+  letter-spacing: var(--deck-tracking);
+  top: 0 !important;
+  padding-top: var(--deck-padding-top);
+}
+/* tighter paragraph rhythm — keeps dense doc/maths slides inside the slide */
+.reveal .slides section p { margin: var(--deck-p-margin) 0; }
+/* captions / thumbs / quotes set their own size — do not shrink their <p> */
+.reveal .slides section :is(div.cap, div.thumb) p { font-size: 1em; margin: 0; }
+.reveal .slides section blockquote p { font-size: 1em; margin: 0.2em 0; }
+/* no !important: class rules such as .valplot.one:has(ul) must win by
+   specificity, while this base still beats the theme's `.reveal h2` */
+.reveal .slides section :is(h1, h2) { font-size: var(--deck-h2-size); }
+.reveal .slides section :is(h3) { font-size: var(--deck-h3-size) !important; }
+.reveal .slides section :is(h4) { font-size: var(--deck-h4-size) !important; }
+section :is(p, ul, ol, table, blockquote) { font-size: var(--deck-body-size); }
+.reveal .slides section small { font-size: var(--deck-small-size); line-height: 1.35; }
+
+/* content-slide title indent (see theme) */
+.reveal .slides section > h2 { padding-left: var(--deck-h2-padding-left); }
+
+/* title slide hierarchy: title > subtitle > author */
+.reveal .slides section#title-slide h1.title {
+  font-size: var(--deck-title-size) !important;
+  margin-top: var(--deck-title-margin-top) !important;
+  padding-left: var(--deck-title-padding-left) !important;
+}
+.reveal .slides section#title-slide .subtitle {
+  font-size: var(--deck-subtitle-size) !important;
+  padding-left: var(--deck-subtitle-padding-left) !important;
+}
+.reveal .slides section#title-slide .quarto-title-authors {
+  font-size: var(--deck-author-size) !important;
+}
+
+/* section-break bands: larger label, balanced band */
+.reveal .slides section[class*="break-"] :is(h1, h2) {
+  font-size: 40px !important;
+  margin-top: 4.4em !important;
+  padding: 0.95em 1.3em !important;
+  letter-spacing: 1.5px;
+}
+
+/* long display equations: never spill past the slide edge */
+.reveal .slides section .math.display {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  font-size: 0.93em;
+}
+
+/* Quarto line numbers: tighten the default 3em gutter, mute the anchors */
+.reveal pre.numberSource {
+  margin-left: 2.4em;
+  border-left: 1px solid #d6dee4;
+  padding-left: 6px;
+}
+.reveal pre.numberSource code > span > a {
+  color: #9aa8b3;
+  text-decoration: none;
+}
+
+/* --- static title band --------------------------------------------------
+   Content slides are top-aligned so the h2 stays at --deck-padding-top
+   regardless of how much body material follows.  Slides that place anything
+   with xpos/ypos keep their absolute layout; section-break bands stay
+   centred (see the rule below). */
+.reveal .slides section:not(.center):not(#title-slide):not([class*="break-"]):not(.free):not(.runs):not(.tables):not(.meshes):not(.yplus):not(.platcmp):not(.dash):not(.noz):not(.valplot):not(.opt):not(.chunking):not(.meshcrit):not(.obj-table):not(.shot):not(.conv):not(.convfull):not(.convnote):not(:has(iframe)):not(:has(img)):not(:has(div[xpos])):not(:has(div[data-xpos])) {
+  display: flex !important;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+.reveal .slides section:not(#title-slide):not([class*="break-"]):not(.free):not(.floatimg):not(.meshcrit):not(.shot):not(:has(img)):not(:has(iframe)):not(:has(div[xpos])):not(:has(div[data-xpos])) {
+  align-content: var(--deck-content-align);
+}
+/* Section-break bands keep their centred layout. */
+.reveal .slides section[class*="break-"] {
+  align-content: center;
+}
+/* Content titles are pinned to the top of the content box: the body flows
+   below them instead of carrying the title with its vertical centring. */
+.reveal .slides section:not(#title-slide):not([class*="break-"]) > h2 {
+  margin-top: 0 !important;
+}
+section strong { font-weight: bold !important; }
+
+/* --- tables -------------------------------------------------------------- */
+section table {
+  font-size: var(--deck-table-size) !important;
+  width: auto !important;
+  font-variant-numeric: tabular-nums lining-nums;
+  /* reveal's `table { margin: auto }` wins on specificity; vertical auto
+     margins become free space in a flex slide — pin them */
+  margin-top: var(--deck-table-margin) !important;
+  margin-bottom: var(--deck-table-margin) !important;
+}
+section table :is(th, td) { font-size: var(--deck-table-cell-size) !important; text-align: center; }
+section table .katex { font-size: 1em !important; }
+/* the reveal theme drops the bottom border of the last row — close every
+   table with the heavy rule of the booktabs look */
+.reveal .slides section table tbody tr:last-child :is(th, td) {
+  border-bottom: 2px solid var(--deck-rule);
+}
+/* pandoc pipe tables force 50/50 columns via a colgroup — let the content
+   size the columns */
+section table colgroup col { width: auto !important; }
+/* tables inside fixed-width positioned blocks (e.g. the three run tables)
+   keep the compact size — the qmd slot height is fixed */
+section :is(div[xpos], div[data-xpos]) table {
+  font-size: 0.68em !important;
+  width: 100% !important;       /* fill the fixed-width card slot */
+  margin-top: 0.6em !important;
+  margin-bottom: 0.6em !important;
+}
+section :is(div[xpos], div[data-xpos]) table :is(th, td) {
+  font-size: 0.85em !important;
+  padding: 0.2em 0.4em;
+}
+
+/* --- compact comparison table (10 rows + quote + takeaway on one slide) -- */
+section table.summary-table { font-size: 0.55em !important; }
+section table.summary-table :is(th, td) { padding: 0.07em 0.34em; }
+
+/* --- summary slide: quote + 10-row table + takeaway on one page --------- */
+section.summary { display: flex !important; flex-direction: column; justify-content: flex-start; }
+section.summary blockquote { margin-top: 0.25em; padding: 0.2em 0.7em; }
+section.summary table.summary-table { margin-top: 0.5em !important; margin-bottom: 0.5em !important; }
+section.summary table.summary-table :is(th, td) { padding: 0.07em 0.34em; }
+
+/* --- text helpers -------------------------------------------------------- */
+section .hl { color: var(--deck-accent); font-weight: bold; }
+section .hlbg {
+  background: var(--deck-shade);
+  color: var(--deck-red);
+  font-weight: bold;
+  padding: 0 0.18em;
+  border-radius: 0.12em;
+}
+section .katex { font-size: var(--deck-katex-size); }
+section blockquote .katex { font-size: 1em; }
+
+/* --- centered content slides (two-column grid, h2 + p span) -------------- */
+section.center:not(#title-slide) {
+  display: grid !important;
+  grid-template-columns: auto auto;
+  justify-content: center;
+  align-content: start;
+  align-items: var(--deck-center-align-items);
+  column-gap: 1.5em;
+}
+section.center:not(#title-slide) :is(h1, h2) {
+  grid-column: 1 / -1;
+  justify-self: stretch;
+  text-align: left;
+  font-size: var(--deck-center-h2-size) !important;
+  margin: 0 0 0.3em 0;
+}
+section.center:not(#title-slide) :is(p) {
+  grid-column: 1 / -1;
+  justify-self: stretch;
+  text-align: left;
+  font-size: var(--deck-center-p-size);
+  margin: 0 0 0.6em 0;
+}
+/* a quote after the two code columns reads as one full-width callout */
+section.center:not(#title-slide) blockquote {
+  grid-column: 1 / -1;
+  justify-self: stretch;
+}
+section.center:not(#title-slide) p:has(small) { margin-bottom: 0; }
+section.center:not(#title-slide) p small { display: block; margin-top: 0.5em; }
+section.center:not(#title-slide) table { margin-bottom: var(--deck-center-table-margin) !important; }
+
+/* --- positioned images: the theme's 1em image margin shifts them below
+   their xpos/ypos and over the caption — pin the margin to zero --- */
+section img {
+  display: block;
+  margin: 0 auto !important;
+  max-width: 100% !important;
+  max-height: none !important;
+}
+.reveal .slides section img:is([xpos], [data-xpos]) { margin: 0 !important; }
+
+/* --- caption divs positioned with xpos/ypos (layout engine) -------------- */
+section div.cap {
+  font-size: 0.6em;
+  line-height: 1.22;
+  text-align: center;
+  color: var(--deck-fg);
+}
+.reveal .slides section div.cap small { color: var(--deck-muted); font-size: 0.88em; }
+
+/* --- dashboard button ---------------------------------------------------- */
+section a.dashbtn {
+  background: var(--deck-accent);
+  color: #fff !important;
+  font-weight: bold;
+  padding: 0.25em 0.9em;
+  border-radius: 0.3em;
+  text-decoration: none;
+  font-size: 0.72em;
+}
+
+/* --- thumbnail row (4 captioned thumbs, xpos/ypos positioned) ------------ */
+section div.thumb {
+  font-size: 0.6em;
+  text-align: center;
+  line-height: 1.25;
+}
+section div.thumb .katex { font-size: 1.25em; }
+
+/* ==========================================================================
+   REUSABLE FIGURE / LAYOUT VOCABULARY
+   Opt-in slide classes; they do not affect slides that do not use them.
+   ========================================================================== */
+
+/* --- plot slot geometry --------------------------------------------------
+   Slide space: 1280 x 720.  A figure shown enlarged keeps h/w in
+   [0.618, 1.0] per subplot (golden-aspect rule).  The iframe must match
+   the fixed Bokeh/Plotly page size exactly. */
+:root {
+  --caption-pos: bottom;      /* plot captions: top | bottom */
+  --noz-plot-w: 1040px;       /* .noz plot slot grid track = bokeh page width */
+  --noz-plot-h: 507px;        /* .noz plot slot height (per-slide .bhkNNN) */
+  --val-plot-w: 1020px;       /* .valplot.one slot width */
+  --val-plot-h: 510px;        /* .valplot.one slot height */
+  --caption-font: 0.55em;     /* .noz caption font size */
+  --noz-nozzle-h: 77px;       /* floating nozzle img height */
+}
+
+/* .noz — 1x2 Bokeh figure with an overlaid nozzle image and caption. */
+section.noz { display: grid !important; grid-template-columns: 1fr var(--noz-plot-w) 1fr; grid-template-rows: auto 1fr auto auto 1fr; gap: 0.3em 0.8em; align-content: stretch; }
+section.noz :is(h1, h2) { grid-column: 1 / -1; }
+/* caption p (bold text + <br><small>): target by :has(> strong) because the
+   nozzle img lives in its own <p> in pandoc output */
+section.noz p:has(> strong) { grid-column: 1 / -1; grid-row: 4; font-size: var(--caption-font, 0.55em); text-align: center; line-height: 1.2; margin: 0.2em 0 0 0; }
+/* nozzle: overlay on the plot (same grid cell as the iframe), riding the
+   plot's top-left corner; pointer-events: none keeps the plot interactive */
+section.noz > img.nozimg { grid-column: 2; grid-row: 3; justify-self: start; align-self: start; z-index: 5; pointer-events: none; }
+section.noz img.nozimg { height: var(--noz-nozzle-h) !important; width: auto !important; margin: 0 0 0 -35px !important; }
+/* axis-validation pages (.nozaxis): the Bokeh legend spans the full page
+   width, so the nozzle thumbnail is shifted left to clear its first column */
+section.noz.nozaxis img.nozimg { margin-left: -100px !important; }
+section.noz iframe { grid-column: 2; grid-row: 3; width: 100%; height: var(--noz-plot-h, 100%); max-height: 100%; max-width: none !important; border: none; margin: 0 auto; }
+/* per-slide bokeh page heights (fixed-page templates) */
+section.noz.bhk396 { --noz-plot-h: 396px; }
+section.noz.bhk412 { --noz-plot-h: 412px; }
+section.noz.bhk507 { --noz-plot-h: 507px; }
+
+/* .valplot — generic two-column figure slide, plus variants. */
+section.valplot { display: grid !important; grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr auto; gap: 0.3em 0.5em; justify-content: center; align-content: start; align-items: center; }
+section.valplot :is(h1, h2) { grid-column: 1 / -1; }
+section.valplot img { display: block; margin: 0 auto; }
+.reveal .slides section.valplot p { font-size: 0.55em; text-align: center; line-height: 1.2; margin: 0; }
+section.valplot p:has(strong) { font-size: 0.72em; }
+section.valplot p small { font-size: 0.75em; color: #888; }
+section.valplot.one { grid-template-rows: auto auto auto; }  /* caption right under the plot */
+section.valplot.one.bhk { --val-plot-w: 1040px; }  /* bokeh page width */
+section.valplot.one.bhk iframe { width: var(--val-plot-w); height: 507px; }
+section.valplot.one iframe { grid-row: 2; height: var(--val-plot-h); max-width: var(--val-plot-w); margin: 0 auto; }
+section.valplot.one p { grid-column: 1 / -1; grid-row: 3; }
+/* the strong caption under a .valplot.one plot sits tight to the frame */
+.reveal .slides section.valplot.one > p:has(strong) { margin: 0.1em 0 0 0; }
+section.valplot.one img { grid-column: 1 / -1; }
+/* .valplot.one slides with a bullet list: explicit rows so the h2 stays on
+   row 1 and nothing gets auto-placed below the slide. */
+section.valplot.one:has(ul) { grid-template-rows: auto auto auto auto auto; gap: 0.2em 0.5em; }
+section.valplot.one:has(ul) > :is(h1, h2) { grid-row: 1; font-size: 0.8em; margin-bottom: 0.05em; }
+section.valplot.one:has(ul) > p:has(~ iframe) { grid-row: 2; font-size: 0.5em; line-height: 1.2; margin: 0.1em 0; }
+section.valplot.one:has(ul) > ul { grid-column: 1 / -1; grid-row: 3; font-size: 0.44em; line-height: 1.2; margin: 0.1em auto; max-width: var(--val-plot-w); padding-left: 1.6em; text-align: left; column-count: 2; column-gap: 1.5em; }
+section.valplot.one:has(ul) > ul + iframe { grid-row: 4; }
+section.valplot.one:has(ul) > iframe:not(ul + iframe) { grid-row: 3; }
+section.valplot.one:has(ul) > p:not(:has(~ iframe)) { grid-row: 4; font-size: 0.55em; margin: 0.15em 0 0 0; }
+section.valplot.one:has(ul) > ul:not(:has(+ iframe)) { grid-row: 5; }
+section.valplot.duo { grid-template-columns: 420px 1fr; }
+section.valplot.duo p { align-self: center; }
+/* .floatimg — appendix line plot in the flow, caption attached below, nozzle
+   floating at the far left riding the plot's row. */
+section.valplot.floatimg { display: grid !important; grid-template-columns: 1fr var(--noz-plot-w) 1fr; grid-template-rows: auto auto auto; gap: 0.3em 0.8em; align-content: start; }
+section.valplot.floatimg :is(h1, h2) { margin-bottom: 0.3em; grid-column: 1 / -1; }
+section.valplot.floatimg div.quarto-figure:has(img[width]) { grid-column: 2; grid-row: 3; }
+section.valplot.floatimg p:has(> strong) { grid-column: 1 / -1; grid-row: 4; font-size: var(--caption-font, 0.55em); text-align: center; line-height: 1.2; margin: 0.2em 0 0 0; }
+section.valplot.floatimg div.quarto-figure:has(img[height]) { grid-column: 1; grid-row: 3; justify-self: start; align-self: start; margin-left: -40px; z-index: 1; }
+section.valplot.floatimg div.quarto-figure:has(img[height]) img { display: block; }
+section.valplot.floatimg figcaption { display: none; }
+section.valplot.stack { grid-template-columns: 1fr; grid-template-rows: auto 1fr 1fr auto; }
+section.valplot.stack p { grid-column: 1 / -1; }
+.reveal .slides section.valplot blockquote { margin: 0.2em auto 0; padding: 0.15em 0.6em; font-size: 1em; grid-column: 1 / -1; }
+section.valplot iframe { grid-column: 1 / -1; grid-row: 3; width: 100%; height: 546px; max-height: 100%; border: none; display: block; }
+section.valplot.one iframe { grid-row: 2; height: var(--val-plot-h, 100%); }
+:root[data-caption-pos="top"] section.valplot.one iframe { grid-row: 3; }
+:root[data-caption-pos="top"] section.valplot.one p { grid-row: 2; }
+:root[data-caption-pos="top"] section.noz p:has(> strong) { grid-row: 2; }
+
+/* --- image / table grids ------------------------------------------------ */
+section.meshes { display: grid !important; grid-template-columns: repeat(2, 1fr); gap: 0.8em; justify-content: center; align-content: start; }
+section.meshes :is(h1, h2) { grid-column: 1 / -1; }
+section.meshes img { height: 200px; width: auto; max-width: 100%; display: block; margin: 0 auto; }
+section.meshes p { font-size: 0.55em; text-align: center; line-height: 1.2; margin: 0; }
+section.meshes p .katex { font-size: 1.25em; }
+
+section.yplus { display: grid !important; grid-template-columns: 1fr 1fr; gap: 0.8em; justify-content: center; align-content: start; }
+section.yplus :is(h1, h2) { grid-column: 1 / -1; }
+section.yplus img { width: 100%; height: auto; display: block; margin: 0 auto; }
+section.yplus p { font-size: 0.55em; text-align: center; line-height: 1.2; margin: 0; }
+
+/* a dense .tables slide is a tall table plus a quote; keep the quote compact
+   so it clears the footer (the quote still uses the theme's blockquote skin) */
+section.tables { display: grid !important; grid-template-columns: auto; justify-content: center; align-content: start; --deck-blockquote-font-size: 0.85em; }
+section.tables :is(h1, h2, p) { grid-column: 1 / -1; }
+section.tables table :is(th:nth-child(n+2), td:nth-child(n+2)) { text-align: left; }
+
+section.platcmp { display: grid !important; grid-template-columns: auto; justify-content: center; align-content: start; }
+section.platcmp :is(h1, p) { grid-column: 1 / -1; }
+section.platcmp table { margin-top: 0.35em; margin-bottom: 0.35em; }
+.reveal .slides section.platcmp table :is(th, td) { padding: 0.06em 0.45em; }
+
+section.chunking table { margin-top: 0.4em; margin-bottom: 0.4em; }
+.reveal .slides section.chunking table :is(th, td) { padding: 0.08em 0.4em; }
+
+section.meshcrit { align-content: start; }
+.reveal .slides section.meshcrit { font-size: var(--deck-meshcrit-font) !important; }
+section.meshcrit .katex-display { font-size: 1.15em; margin: 0.25em 0; }
+.reveal .slides section.meshcrit p { margin: 0.3em 0; }
+section.meshcrit table {
+  margin-top: var(--deck-meshcrit-table-margin) !important;
+  margin-bottom: var(--deck-meshcrit-table-margin) !important;
+}
+.reveal .slides section.meshcrit blockquote { margin: 0.4em auto 0; padding: 0.2em 0.6em; font-size: 1em; }
+section.meshcrit p:has(> strong:first-child):has(em) { font-size: 0.5em; }
+section.obj-table p:has(> strong:first-child):has(em) { font-size: 0.5em; }
+section.obj-table table :is(th:nth-child(2), td:nth-child(2)) { text-align: left; }
+
+/* .runs — three run tables separated by arrow paragraphs.  The tables keep
+   their rows on one line, so the columns are constrained to the slide and
+   the table font is compact enough for three cards to fit side by side. */
+section.runs {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  justify-content: center;
+  align-content: start;
+  column-gap: 0.5em;
+}
+section.runs :is(h1, h2) { grid-column: 1 / -1; }
+section.runs p { align-self: center; font-size: 1.5em; color: var(--deck-accent); margin: 0; }
+section.runs table { white-space: nowrap; font-size: var(--deck-runs-table-size) !important; }
+section.runs table :is(th:nth-child(2), td:nth-child(2)) { text-align: left; }
+
+section.opt { display: grid !important; grid-template-columns: 1fr 1fr; grid-template-rows: auto auto auto; column-gap: 1.5em; row-gap: 0.4em; align-content: start; align-items: center; }
+section.opt :is(h1, h2) { grid-column: 1 / -1; }
+section.opt p:has(img) { grid-column: 1; grid-row: 2; }
+section.opt p:has(img) img { display: block; margin: 0 auto; }
+section.opt p:not(:has(img)) { grid-column: 1; grid-row: 3; font-size: 0.6em; text-align: center; margin-top: 0; }
+section.opt p small { display: block; color: #888; font-size: 0.75em; }
+section.opt ul { grid-column: 2; grid-row: 2 / 4; align-self: center; margin-top: 0; }
+
+/* --- dashboard grid ------------------------------------------------------ */
+section.dash { display: grid !important; grid-template-columns: 1fr 1fr; gap: 0.5em; justify-content: center; align-content: start; }
+section.dash :is(h1, h2) { grid-column: 1 / -1; }
+section.dash a.dashbtn { grid-column: 1 / -1; justify-self: start; background: var(--deck-accent); color: #fff !important; font-weight: bold; padding: 0.25em 0.9em; border-radius: 0.3em; text-decoration: none; font-size: 0.72em; margin: 0.15em 0 0.4em 0; }
+section.dash img { width: 100%; height: auto; display: block; margin: 0 auto; }
+section.dash iframe { width: 100%; border: none; display: block; margin: 0 auto; }
+section.dash p { grid-column: 1 / -1; font-size: 0.55em; text-align: center; line-height: 1.2; margin: 0.3em 0 0 0; }
+section.dash.finish { grid-template-columns: 1.4fr 1fr; }
+section.dash.finish img { width: 100%; }
+section.dash.finish p { grid-column: 1 / -1; }
+
+/* --- free-form slides (.free): px positioning via layout attributes ------ */
+section.free { display: block !important; align-content: start !important; }
+section.free .cap { font-size: 0.55em; text-align: center; line-height: 1.2; }
+section.free .cap small { font-size: 0.833em; }
+section.free iframe { max-width: none !important; margin-bottom: 0; }
+
+/* --- vanilla text slide: title at the top, body centred below -----------
+   A plain `## Title` + markdown is the default text archetype: the title
+   stays pinned at --deck-padding-top and the body block is centred in
+   the space that is left, indented clear of the title edge, at a
+   comfortable reading size (the tokens are relative, so the heading
+   keeps its own size). Uses the same "content slide" selector as the
+   layout rule above, so every opt-in layout class keeps its own rules. */
+.reveal .slides section:not(.center):not(#title-slide):not([class*="break-"]):not(.free):not(.runs):not(.tables):not(.meshes):not(.yplus):not(.platcmp):not(.dash):not(.noz):not(.valplot):not(.opt):not(.chunking):not(.meshcrit):not(.obj-table):not(.shot):not(.conv):not(.convfull):not(.convnote):not(:has(iframe)):not(:has(img)):not(:has(div[xpos])):not(:has(div[data-xpos])) {
+  --deck-body-size: 0.85em;
+  --deck-katex-size: 1.0em;
+}
+.reveal .slides section:not(.center):not(#title-slide):not([class*="break-"]):not(.free):not(.runs):not(.tables):not(.meshes):not(.yplus):not(.platcmp):not(.dash):not(.noz):not(.valplot):not(.opt):not(.chunking):not(.meshcrit):not(.obj-table):not(.shot):not(.conv):not(.convfull):not(.convnote):not(:has(iframe)):not(:has(img)):not(:has(div[xpos])):not(:has(div[data-xpos])) > h2 + * {
+  margin-top: auto;
+}
+.reveal .slides section:not(.center):not(#title-slide):not([class*="break-"]):not(.free):not(.runs):not(.tables):not(.meshes):not(.yplus):not(.platcmp):not(.dash):not(.noz):not(.valplot):not(.opt):not(.chunking):not(.meshcrit):not(.obj-table):not(.shot):not(.conv):not(.convfull):not(.convnote):not(:has(iframe)):not(:has(img)):not(:has(div[xpos])):not(:has(div[data-xpos])) > *:last-child {
+  margin-bottom: auto;
+}
+.reveal .slides section:not(.center):not(#title-slide):not([class*="break-"]):not(.free):not(.runs):not(.tables):not(.meshes):not(.yplus):not(.platcmp):not(.dash):not(.noz):not(.valplot):not(.opt):not(.chunking):not(.meshcrit):not(.obj-table):not(.shot):not(.conv):not(.convfull):not(.convnote):not(:has(iframe)):not(:has(img)):not(:has(div[xpos])):not(:has(div[data-xpos])) > :is(p, ul, ol) {
+  margin-left: 60px;
+}
+
+/* --- display-mode restoration: these opt-in classes own their layout and
+   must keep display:grid even if another deck layer forces flex. --------- */
+.reveal .slides section.meshes,
+.reveal .slides section.yplus,
+.reveal .slides section.runs,
+.reveal .slides section.tables,
+.reveal .slides section.platcmp,
+.reveal .slides section.dash,
+.reveal .slides section.noz,
+.reveal .slides section.valplot,
+.reveal .slides section.conv,
+.reveal .slides section.convfull,
+.reveal .slides section.opt,
+.reveal .slides section.center:not(#title-slide),
+.reveal .slides section.chunking,
+.reveal .slides section.meshcrit,
+.reveal .slides section.obj-table,
+.reveal .slides section.shot {
+  display: grid !important;
+}
+.reveal .slides section.free { display: block !important; align-content: start !important; }
+
+/* --- trip-study image grids --------------------------------------------- */
+/* a plain .shot slide is a single centred figure block */
+.reveal .slides section.shot { align-content: start; }
+.reveal .slides section.shot.three,
+.reveal .slides section.shot.trips {
+  gap: 0.3em;
+  justify-content: center;
+  align-items: center;
+}
+.reveal .slides section.shot.three {
+  grid-template-columns: 1fr 1fr 1fr;
+  grid-template-rows: auto 1fr auto;
+}
+.reveal .slides section.shot.three > :is(h1, h2) { grid-column: 1 / -1; }
+.reveal .slides section.shot.three img { max-width: 97%; max-height: 62vh; }
+.reveal .slides section.shot.three > :nth-child(2) { grid-column: 1; grid-row: 2; }
+.reveal .slides section.shot.three > :nth-child(3) { grid-column: 2; grid-row: 2; }
+.reveal .slides section.shot.three > :nth-child(4) { grid-column: 3; grid-row: 2; }
+.reveal .slides section.shot.three > * { margin-top: 0 !important; margin-bottom: 0 !important; }
+.reveal .slides section.shot.trips {
+  grid-template-columns: repeat(4, 1fr);
+  grid-template-rows: auto auto 1fr;
+}
+.reveal .slides section.shot.trips > :is(h1, h2) { grid-column: 1 / -1; }
+.reveal .slides section.shot.trips > :nth-child(2) { grid-column: 1 / -1; }
+.reveal .slides section.shot.trips > :nth-child(2) img { max-width: 90%; }
+.reveal .slides section.shot.trips img { max-width: 96%; max-height: 40vh; }
+.reveal .slides section.shot.trips > * { margin-top: 0 !important; margin-bottom: 0 !important; }
+.reveal .slides section.shot.three figcaption,
+.reveal .slides section.shot.three p,
+.reveal .slides section.shot.trips figcaption,
+.reveal .slides section.shot.trips p { text-align: center; margin-top: 0.15em; }
+
+/* --- reveal-menu hamburger button (bottom-left toolbar, quarto default) --- */
+.reveal .slide-menu-button { left: 8px; bottom: 8px; }
+
+/* --- print-to-PDF: reveal's print stylesheet (html.reveal-print ...) forces
+   every section to display:block!important with padding:0!important.  That
+   collapses the deck's grid/flex layouts: the caption moves above the plot
+   and the plot flows below the 720 px slide box, so the PDF cuts it at the
+   page edge.  Restore the screen layout at higher specificity; the print
+   rule has (0,3,2), the per-class rules below have (0,4,2). --- */
+html.reveal-print .reveal .slides section {
+  display: flex !important;
+  flex-direction: column;
+  padding: 50px !important;
+  padding-top: var(--deck-padding-top) !important;
+}
+html.reveal-print .reveal .slides section#title-slide,
+html.reveal-print .reveal .slides section.lead,
+html.reveal-print .reveal .slides section.free {
+  display: block !important;
+}
+html.reveal-print .reveal .slides section.meshes,
+html.reveal-print .reveal .slides section.yplus,
+html.reveal-print .reveal .slides section.runs,
+html.reveal-print .reveal .slides section.tables,
+html.reveal-print .reveal .slides section.platcmp,
+html.reveal-print .reveal .slides section.dash,
+html.reveal-print .reveal .slides section.noz,
+html.reveal-print .reveal .slides section.valplot,
+html.reveal-print .reveal .slides section.conv,
+html.reveal-print .reveal .slides section.convfull,
+html.reveal-print .reveal .slides section.opt,
+html.reveal-print .reveal .slides section.center:not(#title-slide),
+html.reveal-print .reveal .slides section.chunking,
+html.reveal-print .reveal .slides section.meshcrit,
+html.reveal-print .reveal .slides section.obj-table,
+html.reveal-print .reveal .slides section.shot {
+  display: grid !important;
+}
+/* the densest .center slide is 7 px over 720 with the 50 px print padding —
+   42 px keeps it on one page without changing the screen */
+html.reveal-print .reveal .slides section.center:not(#title-slide) {
+  padding: 42px 50px !important;
+}
+
+/* ==========================================================================
+   PPrimeJet story classes
+   (content-specific table marks, probe-convergence pages, Vreman slide,
+   summary-table sort arrows — formerly decks/pprime3d.css)
+   ========================================================================== */
+
+/* --- content-specific table marks --------------------------------------- */
+section.chunking.est table { color: #909090; }  /* FWH chunking = estimate */
+section.runs table:nth-of-type(3) { color: #909090; }
+section.tables table tbody > tr:nth-child(9) :is(th, td) { border: 2px solid var(--deck-accent); }
+section.tables table tbody > tr:nth-child(7) :is(th, td) { border: 2px solid #d32f2f; }
+
+/* --- probe-convergence figure pages ------------------------------------- */
+section.conv { display: grid !important; grid-template-columns: 1fr; gap: 0.3em 0.5em; align-content: start; }
+section.conv :is(h1, h2) { grid-column: 1 / -1; }
+section.conv iframe { width: 100%; height: 495px; max-height: none !important; border: none; margin: 0 auto; }
+.reveal .slides section.conv p { grid-column: 1 / -1; font-size: 0.5em; text-align: center; line-height: 1.2; margin: 0.1em 0 0 0; }
+
+section.convfull { display: grid !important; grid-template-columns: 1fr; justify-content: center; align-content: start; }
+section.convfull :is(h1, h2) { grid-column: 1 / -1; }
+section.convfull iframe { width: 100%; height: 535px; max-height: none !important; border: none; margin: 0 auto; }
+.reveal .slides section.convfull p { font-size: 0.5em; text-align: center; line-height: 1.2; margin: 0.1em 0 0 0; }
+
+.reveal .slides section.convnote { font-size: 0.51em !important; line-height: 1.10; text-align: left; }
+/* print: the convergence-criterion text slide is ~4% over one 720 px page */
+html.reveal-print .reveal .slides section.convnote { font-size: 0.47em !important; line-height: 1.08; }
+.reveal .slides section.convnote p { margin: 0.15em 0; }
+section.convnote ul { margin: 0.15em 0 0 1.1em; padding: 0; }
+section.convnote li { margin: 0.08em 0; }
+section.convnote .katex-display { margin: 0.15em 0; }
+
+/* --- .valplot.one variants used by the validation pages ------------------ */
+section.valplot.one:has(ul) { gap: 0.08em 0.5em; }
+section.valplot.one:has(ul) > ul { line-height: 1.1; margin: 0 auto; }
+/* the fixed-page iframe is sized inline by the qmd; just lift the theme cap */
+section.valplot.one:has(ul) iframe { max-height: none; }
+.reveal .slides section.valplot.one > p:has(strong) { font-size: 0.62em; }
+section.valplot p small { font-size: 0.72em; }
+
+/* --- Vreman SGS model slide --------------------------------------------- */
+section.vreman { display: flex !important; flex-direction: column; gap: 0.25em; }
+section.vreman :is(h1, h2) { flex: 0 0 auto; }
+section.vreman .vform { font-size: 0.63em; line-height: 1.24; }
+section.vreman .vform p { margin: 0.12em 0; }
+section.vreman .vform .katex-display { margin: 0.18em 0; }
+section.vreman table { font-size: 0.53em; line-height: 1.18; width: 100%; table-layout: fixed; margin: 0.15em 0 0 0; }
+section.vreman table :is(th, td) { padding: 0.16em 0.35em; vertical-align: top; text-align: left; }
+section.vreman table th:nth-child(1) { width: 20%; }
+section.vreman table code { font-size: 0.95em; }
+section.vreman .vnote { font-size: 0.55em; color: #444; line-height: 1.2; margin: 0.2em 0 0 0; }
+
+/* --- summary table (10 rows + quote + takeaway must fit one page) ------- */
+section table.summary-table th.sort-asc::after { content: " ▲"; font-size: 0.75em; }
+section table.summary-table th.sort-desc::after { content: " ▼"; font-size: 0.75em; }

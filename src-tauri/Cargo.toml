@@ -1,7 +1,7 @@
 [package]
 name = "numtacstudio"
 version = "0.1.0"
-description = "NumTacStudio — local macOS studio for Quarto-based computational studies"
+description = "NumTacStudio — local desktop studio for Quarto-based computational studies"
 authors = ["NumTacStudio"]
 license = "MIT"
 edition = "2021"

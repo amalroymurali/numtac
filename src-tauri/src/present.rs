@@ -52,6 +52,34 @@ const CERFACS_ASSETS: [&str; 4] = [
     "cerfacs_theme.css",
     "deck-head.html",
 ];
+
+/// The generic theme files staged when no external CERFACS template exists.
+const GENERIC_ASSETS: [&str; 5] = [
+    "deck_res2560x1440.css",
+    "deck_res1280x720.css",
+    "deck.css",
+    "generic.scss",
+    "deck-head.html",
+];
+
+/// Brand-neutral fallback theme embedded in the binary (used on Linux installs
+/// and any machine without the COLIBRI checkout).
+const EMBEDDED_GENERIC_THEME: [(&str, &str); 5] = [
+    (
+        "deck_res2560x1440.css",
+        include_str!("../resources/theme/deck_res2560x1440.css"),
+    ),
+    (
+        "deck_res1280x720.css",
+        include_str!("../resources/theme/deck_res1280x720.css"),
+    ),
+    ("deck.css", include_str!("../resources/theme/deck.css")),
+    ("generic.scss", include_str!("../resources/theme/generic.scss")),
+    (
+        "deck-head.html",
+        include_str!("../resources/theme/deck-head.html"),
+    ),
+];
 const DECK_LOCAL_PATHS_FILE: &str = "deck-local-paths.html";
 /// The file:// path shim shipped with the CERFACS profile. Over http it does
 /// nothing; from disk it points `/plots/<chapter>/…` at the chapter plots.
@@ -1770,13 +1798,28 @@ fn localise_theme_paths(site: &Path, frontmatter: &str) -> String {
                         .split(',')
                         .filter_map(|part| localise_asset_entry(site, key, part.trim()))
                         .collect();
-                    if key == "theme" && parts.len() == 1 {
+                    if key == "theme"
+                        && parts.len() == 1
+                        && parts[0] == "default"
+                        && site.join("generic.scss").is_file()
+                        && !site.join("cerfacs_theme.css").is_file()
+                    {
+                        out.push(format!("{indent}{key}: [default, generic.scss]"));
+                    } else if key == "theme" && parts.len() == 1 {
                         out.push(format!("{indent}{key}: {}", parts[0]));
                     } else {
                         out.push(format!("{indent}{key}: [{}]", parts.join(", ")));
                     }
                 } else if let Some(localised) = localise_asset_entry(site, key, value) {
-                    out.push(format!("{indent}{key}: {localised}"));
+                    if key == "theme"
+                        && localised == "default"
+                        && site.join("generic.scss").is_file()
+                        && !site.join("cerfacs_theme.css").is_file()
+                    {
+                        out.push(format!("{indent}{key}: [default, generic.scss]"));
+                    } else {
+                        out.push(format!("{indent}{key}: {localised}"));
+                    }
                 }
                 handled = true;
                 break;
@@ -1797,7 +1840,9 @@ fn localise_asset_entry(site: &Path, key: &str, entry: &str) -> Option<String> {
     let raw = Path::new(unquoted);
     // Files the app already staged into the site under their template name.
     if let Some(base) = raw.file_name().and_then(|name| name.to_str()) {
-        if CERFACS_ASSETS.contains(&base) && site.join(base).is_file() {
+        if (CERFACS_ASSETS.contains(&base) || GENERIC_ASSETS.contains(&base))
+            && site.join(base).is_file()
+        {
             return Some(base.to_string());
         }
         if key == "theme" && base == "cerfacs.scss" && site.join("cerfacs_theme.css").is_file() {
@@ -2005,6 +2050,16 @@ fn ensure_cerfacs_assets_with(_chapter: &Path, site: &Path, template: Option<&Pa
                 // that canonicalise outside the site.
                 let _ = fs::remove_file(&dest);
                 atomic_write(&dest, &bytes)?;
+            }
+        }
+    } else {
+        for (name, contents) in EMBEDDED_GENERIC_THEME {
+            let dest = site.join(name);
+            let bytes = contents.as_bytes();
+            let same = fs::read(&dest).map(|old| old == bytes).unwrap_or(false);
+            if !same {
+                let _ = fs::remove_file(&dest);
+                atomic_write(&dest, bytes)?;
             }
         }
     }
@@ -2500,14 +2555,39 @@ pub fn export_pdf(chapter: &Path, slide: Option<&str>, base_url: &str) -> AppRes
             "the PDF render finished but wrote no file",
         ));
     }
-    if cfg!(target_os = "macos") {
-        let _ = Command::new("open").arg(&pdf_path).spawn();
+    if let Some(program) = open_program() {
+        let _ = Command::new(program).arg(&pdf_path).spawn();
     }
     Ok(pdf_path.to_string_lossy().into_owned())
 }
 
-/// The Python that has Playwright. `NUMTAC_PDF_PYTHON` overrides it; the
-/// project's plotting venv is the default; `python3` is the fallback.
+fn open_program() -> Option<&'static str> {
+    #[cfg(target_os = "macos")]
+    {
+        Some("open")
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Some("xdg-open")
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+fn pdf_python_candidates(home: &str) -> Vec<PathBuf> {
+    let home = Path::new(home);
+    vec![
+        home.join("src/madhavam39/bin/python"),
+        home.join(".venvs/numtac/bin/python"),
+        home.join(".venvs/calypso-plots/bin/python"),
+        home.join(".local/bin/python3"),
+    ]
+}
+
+/// The Python that has Playwright. `NUMTAC_PDF_PYTHON` overrides it; common
+/// virtualenv locations are tried next; `python3` is the fallback.
 fn pdf_python() -> String {
     if let Ok(custom) = std::env::var("NUMTAC_PDF_PYTHON") {
         let custom = custom.trim();
@@ -2516,9 +2596,10 @@ fn pdf_python() -> String {
         }
     }
     let home = std::env::var("HOME").unwrap_or_default();
-    let known = Path::new(&home).join("src/madhavam39/bin/python");
-    if known.is_file() {
-        return known.to_string_lossy().into_owned();
+    for candidate in pdf_python_candidates(&home) {
+        if candidate.is_file() {
+            return candidate.to_string_lossy().into_owned();
+        }
     }
     "python3".to_string()
 }
@@ -3377,6 +3458,34 @@ mod tests {
     }
 
     #[test]
+    fn embedded_generic_theme_is_staged_when_no_template_is_available() {
+        let tmp = tempfile::tempdir().unwrap();
+        let site = tmp.path().join("_site/chapter-01");
+        fs::create_dir_all(&site).unwrap();
+        ensure_cerfacs_assets_with(Path::new("/tmp"), &site, None).unwrap();
+        for name in GENERIC_ASSETS {
+            let path = site.join(name);
+            assert!(path.is_file(), "{name} was not staged");
+            assert!(
+                !fs::symlink_metadata(&path).unwrap().file_type().is_symlink(),
+                "{name} must be a real file, not a symlink"
+            );
+        }
+        let frontmatter = "format: revealjs\ntheme: default\ncss: [deck.css]\ninclude-in-header: [deck-head.html]\ninclude-after-body: [deck-local-paths.html]\n";
+        let localised = localise_theme_paths(&site, frontmatter);
+        assert!(localised.contains("theme: [default, generic.scss]"), "{localised}");
+        assert!(localised.contains("css: [deck.css]"), "{localised}");
+        assert!(localised.contains("include-in-header: [deck-head.html]"), "{localised}");
+        assert!(localised.contains("include-after-body: [deck-local-paths.html]"), "{localised}");
+
+        let array_theme = localise_theme_paths(&site, "theme: [default]\n");
+        assert!(
+            array_theme.contains("theme: [default, generic.scss]"),
+            "{array_theme}"
+        );
+    }
+
+    #[test]
     fn an_absolute_theme_and_an_escaping_css_are_pointed_at_site_local_symlinks() {
         let tmp = tempfile::tempdir().unwrap();
         let site = tmp.path().join("_site").join("chapter-01");
@@ -3422,6 +3531,27 @@ mod tests {
         let master = format!("---\ntitle: Talk\n{frontmatter}---\n\n## A\n");
         let render = render_master_text(&site, &master, &[]).unwrap();
         assert!(render.contains("numtac-asset-"), "{render}");
+    }
+
+    #[test]
+    fn pdf_python_looks_in_portable_venv_locations() {
+        let candidates: Vec<String> = pdf_python_candidates("/home/alice")
+            .into_iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        assert!(candidates.iter().any(|p| p.ends_with("src/madhavam39/bin/python")));
+        assert!(candidates.iter().any(|p| p.ends_with(".venvs/numtac/bin/python")));
+        assert!(candidates.iter().any(|p| p.ends_with(".local/bin/python3")));
+    }
+
+    #[test]
+    fn pdf_export_uses_the_platform_opener() {
+        #[cfg(target_os = "macos")]
+        assert_eq!(open_program(), Some("open"));
+        #[cfg(all(unix, not(target_os = "macos")))]
+        assert_eq!(open_program(), Some("xdg-open"));
+        #[cfg(not(unix))]
+        assert_eq!(open_program(), None);
     }
 
     #[test]

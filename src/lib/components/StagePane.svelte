@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Violation } from '../api'
   import { agentPin } from '../agentPin.svelte'
+  import { shortcutText } from '../keybindings.svelte'
   import { startColumnDrag } from '../drag'
   import { agentPinKey, isPinnedStage, isProseStage } from '../stages'
   import { study } from '../study.svelte'
@@ -83,7 +84,7 @@
         the <code>code/</code>, <code>data/</code> and <code>plots/</code>
         folders.
       </p>
-      <p class="muted">Use <kbd>⌘O</kbd> or the button in the toolbar.</p>
+      <p class="muted">Use <kbd>{shortcutText('open-study')}</kbd> or the button in the toolbar.</p>
     </div>
   {:else if !chapter}
     <div class="empty">

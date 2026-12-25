@@ -9,6 +9,7 @@
     type PresentSourceFile,
   } from '../api'
   import { describeError } from '../errors'
+  import { shortcutText } from '../keybindings.svelte'
   import type { EditorHandle } from '../editor/handle'
   import { ui } from '../ui.svelte'
   import OutlinePane from './OutlinePane.svelte'
@@ -234,7 +235,7 @@
         class="save"
         disabled={!canSave}
         onclick={() => void save()}
-      >Save <kbd>⌘S</kbd></button>
+      >Save <kbd>{shortcutText('save')}</kbd></button>
     </div>
 
     {#if error}

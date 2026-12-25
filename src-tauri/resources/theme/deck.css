@@ -1,0 +1,9 @@
+/* deck.css — alias for deck_res1280x720.css (the base profile).
+
+   Kept so every existing deck keeps working unchanged: RESOLUTIONS.md Rule 8
+   says the untagged name resolves to the base profile.  A deck at another
+   canvas loads the tagged layer instead, e.g. _common/deck_res2560x1440.css.
+
+   The import resolves relative to this file, so the pair must stay in the
+   same folder (they do, in the theme). */
+@import url("deck_res1280x720.css");
